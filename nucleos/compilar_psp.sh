@@ -68,7 +68,7 @@ done
 EXPORTADAS="$(sed -n "s/^EXPORTADAS=//p" "$RAIZ/nucleos/compilar.sh" | tr -d "\"'" )"
 if [ -n "${PRUEBAS:-}" ]; then SALIDA="$TRABAJO/prueba.js"; else SALIDA="$RAIZ/public/nucleos/ppsspp.js"; fi
 # «Mejorar imagen» (v0.177.0): el puente le da a PPSSPP el framebuffer de los filtros (nucleos/mejora/mejora.js)
-emcc -O3 -fwasm-exceptions -DPF_GL -DPF_MEJORA -DPF_MEJORA_MARCO -I"$RAIZ/nucleos" -c "$RAIZ/nucleos/puente.c" -o "$CONSTRUCCION/puente.o"
+emcc -O3 -fwasm-exceptions -DPF_GL -DPF_TRUCOS_PROG -DPF_MEJORA -DPF_MEJORA_MARCO -I"$RAIZ/nucleos" -c "$RAIZ/nucleos/puente.c" -o "$CONSTRUCCION/puente.o"
 em++ -O2 -fwasm-exceptions -c "$RAIZ/nucleos/psp/red.cpp" -o "$CONSTRUCCION/red.o"
 # --profiling-funcs: con los nombres de las funciones, un fallo en el iPhone dice dónde ha sido
 # -sALLOW_TABLE_GROWTH: el código traducido se apunta en la tabla de funciones del núcleo

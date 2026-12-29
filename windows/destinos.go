@@ -494,6 +494,8 @@ func (d *destinoDolphin) Preparar() error {
 	return cambiarIni(filepath.Join(d.e.Datos, "Config", "Dolphin.ini"), "Core", "SlotA", "8")
 }
 
+// suyas: las partidas del juego que hay en la carpeta, una de cada. Si hay dos ficheros de la misma (una copia hecha a mano, una
+// bajada), vale la última; la otra ni se lleva ni se toca (v0.181.0)
 func (d *destinoDolphin) suyas(j *Conocido) (map[string][]byte, error) {
 	r := map[string][]byte{}
 	if len(j.Serie) < 4 {
@@ -513,8 +515,49 @@ func (d *destinoDolphin) suyas(j *Conocido) (map[string][]byte, error) {
 		if err != nil {
 			return nil, err
 		}
-		if esGci(b) && codigoGci(b) == j.Serie[:4] {
+		if !esGci(b) || codigoGci(b) != j.Serie[:4] {
+			continue
+		}
+		sigue := true
+		for q, otra := range r {
+			if nombreGci(otra) != nombreGci(b) {
+				continue
+			}
+			if fechaGci(b).After(fechaGci(otra)) {
+				delete(r, q)
+			} else {
+				sigue = false
+			}
+		}
+		if sigue {
 			r[p] = b
+		}
+	}
+	return r, nil
+}
+
+// enCrudas: las que Dolphin aún tiene en la tarjeta de un solo fichero. Mientras no exista la carpeta, son las que valen
+func (d *destinoDolphin) enCrudas(j *Conocido) (map[string][]byte, error) {
+	r := map[string][]byte{}
+	if len(j.Serie) < 4 || esCarpeta(d.carpeta(regionGc(j.Serie))) {
+		return r, nil
+	}
+	for _, c := range d.crudas(regionGc(j.Serie)) {
+		b, err := leerSiHay(c)
+		if err != nil {
+			return nil, fmt.Errorf("no se puede leer la tarjeta de Dolphin: %w", err)
+		}
+		if len(bytes.TrimLeft(b, "\xff\x00")) == 0 {
+			continue
+		}
+		gs, err := partidasDeTarjetaGc(b)
+		if err != nil {
+			return nil, err
+		}
+		for _, g := range gs {
+			if n := nombreGci(g); codigoGci(g) == j.Serie[:4] && (r[n] == nil || fechaGci(g).After(fechaGci(r[n]))) {
+				r[n] = g
+			}
 		}
 	}
 	return r, nil
@@ -531,6 +574,16 @@ func (d *destinoDolphin) Leer(j *Conocido) ([]Fichero, time.Time, error) {
 		r = append(r, Fichero{nombreGci(b), b})
 		if i, err := os.Stat(p); err == nil && i.ModTime().After(fecha) {
 			fecha = i.ModTime()
+		}
+	}
+	crudas, err := d.enCrudas(j)
+	if err != nil {
+		return nil, fecha, err
+	}
+	for n, b := range crudas {
+		r = append(r, Fichero{n, b})
+		if f := fechaGci(b); f.After(fecha) {
+			fecha = f
 		}
 	}
 	return ordenar(r), fecha, nil
@@ -604,18 +657,24 @@ func (d *destinoDuck) tipo() string {
 	return leerIni(filepath.Join(d.e.Datos, "settings.ini"))["MemoryCards/Card1Type"]
 }
 
-// llevaSerie: si alguna partida de la tarjeta es de ese disco («BESLES-02965…»)
+// llevaSerie: si las partidas de la tarjeta son de ese disco («BESLES-02965…»), o al menos la mayoría. En la de un juego puede
+// haber alguna de otro: la de Suikoden II lleva copiada la de Suikoden (v0.181.0)
 func llevaSerie(b []byte, serie string) bool {
 	if len(b) != 0x20000 || len(serie) < 9 {
 		return false
 	}
+	suyas, otras := 0, 0
 	for i := 1; i < 16; i++ {
-		e := b[i*128 : (i+1)*128]
-		if e[0]&0xf0 == 0x50 && strings.Contains(codigo(textoC(e[10:31])), serie) {
-			return true
+		// 0x51, el primer bloque de cada partida: los demás no llevan nombre
+		if e := b[i*128 : (i+1)*128]; e[0] != 0x51 {
+			continue
+		} else if strings.Contains(codigo(textoC(e[10:31])), serie) {
+			suyas++
+		} else {
+			otras++
 		}
 	}
-	return false
+	return suyas > otras
 }
 
 // fichero: la tarjeta del juego, por su nombre o por lo que lleva dentro. Puede haber más de una, la que puso este programa

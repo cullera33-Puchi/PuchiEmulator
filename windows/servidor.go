@@ -472,5 +472,8 @@ func (p *Programa) sincronizar(elegido map[string]string, procesos Procesos) (*s
 	} else if err != nil {
 		return nil, err
 	}
+	if len(p.noLeidas) > 0 {
+		r.Avisos = append(r.Avisos, "No se ha podido leer la partida de "+strings.Join(p.noLeidas, ", ")+": no va en el fichero para el iPhone.")
+	}
 	return r, nil
 }

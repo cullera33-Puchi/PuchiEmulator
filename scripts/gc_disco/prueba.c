@@ -93,6 +93,9 @@ static void cambiar_codigo(void)
 #endif
 
 /* ------------------------------------------------------------------------------------------
+ * La primera copia de la imagen, encima de la cola de órdenes (prueba-gc-cola.iso, compilado con PISA_COLA): el fondo sale en su color
+ * si las órdenes que ya estaban en la cola se leen, y en rojo si la copia las borra antes, como en Resident Evil (v0.181.0).
+ *
  * La caché de los 4 GB de direcciones (prueba-gc-cache.iso, compilado con VACIA_CACHE)
  *
  * Hay juegos que al arrancar vacían la caché de todas las direcciones, con memoria o sin ella: 130
@@ -1717,8 +1720,24 @@ void principal(void)
     bp(BP_BORRADO_GB, (fondo >> 8) & 0xFFFF);
     bp(BP_BORRADO_Z, 0xFFFFFF);
     /* Borrado inicial del EFB (copia a un XFB que aún no se enseña) */
+#ifdef PISA_COLA
+    /* La copia cae encima de la cola de órdenes y lo que sigue está ya en ella, sin leer (Resident Evil): el fondo de siempre, que con
+       la cola pisada se queda en rojo */
+    bp(BP_BORRADO_AR, 0xFFC0);
+    bp(BP_BORRADO_GB, 0);
+    bp(BP_COPIA_DESTINO, FIFO_FIS >> 5);
+    bp(BP_COPIA, 0x4803);
+    for (int i = 0; i < 6; i++)
+        bp(BP_BORRADO_Z, 0xFFFFFF);
+    bp(BP_BORRADO_AR, 0xFF00 | (fondo >> 24));
+    bp(BP_BORRADO_GB, (fondo >> 8) & 0xFFFF);
+    /* Y se manda todo: la tubería va de 32 en 32 bytes */
+    for (int i = 0; i < 14; i++)
+        bp(BP_BORRADO_Z, 0xFFFFFF);
+#else
     bp(BP_COPIA_DESTINO, XFB1_FIS >> 5);
     bp(BP_COPIA, 0x4803);
+#endif
 
     uint32_t xfb = XFB1_FIS, botones_antes = 0, contador = e[E_TARJETA_ACTUAL];
     uint32_t guardado_visto = 0, guardado_mal = 0;

@@ -282,13 +282,45 @@ describe('el diario en la copia de partidas (formato 6)', () => {
     // Después se termina y se le pone nota
     await cambiarEstado(a.id, 'terminado', 1000)
     await ponerNota(a.id, 7)
-
+    // El reloj de esta prueba va por detrás del de la copia: se terminó antes, aunque se apuntara después
     const r = await importarCopia(copia!.fichero)
     expect((await leerJuego(a.id))?.estado).toBe('jugando')
     expect(await leerDiario(a.id)).toBeUndefined()
     await r.deshacerEstadosYNotas()
     expect(await leerJuego(a.id)).toMatchObject({ estado: 'terminado', terminado: 1000 })
     expect(await leerDiario(a.id)).toMatchObject({ estado: 'terminado', fecha: 1000, nota: 7 })
+  })
+
+  it('lo terminado después de hacer la copia se queda con su nota (v0.181.0)', async () => {
+    const a = await anadir('prueba.gba')
+    await marcarJugando(a.id, true)
+    await guardarPartida({ id: a.id, datos: new Uint8Array([1]).buffer, fecha: 1 })
+    const copia = await prepararCopia(false, '0.153.0')
+    const luego = Date.now() + 60_000
+    await cambiarEstado(a.id, 'terminado', luego)
+    await ponerNota(a.id, 9)
+    await importarCopia(copia!.fichero)
+    expect(await leerJuego(a.id)).toMatchObject({ estado: 'terminado', terminado: luego })
+    expect(await leerDiario(a.id)).toMatchObject({ estado: 'terminado', fecha: luego, nota: 9 })
+  })
+
+  it('un juego que ya no estaba al hacer la copia: si ahora se está jugando, su entrada no vuelve; si no, vuelve con su estado', async () => {
+    const { importarDiario } = await import('./almacen')
+    const a = await anadir('prueba.gba')
+    const b = await anadir('prueba.gb')
+    const copia = await crearArchivo(false, '0.153.0')
+    copia.fichas = []
+    copia.diario = [a, b].map((j) => ({ id: j.id, nombre: j.nombre, sistema: j.sistema, estado: 'terminado' as const, fecha: 500, nota: 8 }))
+    await marcarJugando(a.id, true)
+    await importarDiario([])
+    const r = await importarArchivo(JSON.stringify(copia))
+    expect((await leerJuego(a.id))?.estado).toBe('jugando')
+    expect(await leerDiario(a.id)).toBeUndefined()
+    expect(await leerJuego(b.id)).toMatchObject({ estado: 'terminado', terminado: 500 })
+    expect(await leerDiario(b.id)).toMatchObject({ nota: 8 })
+    await r.deshacerEstadosYNotas()
+    expect(await leerDiario(b.id)).toBeUndefined()
+    expect((await leerJuego(b.id))?.estado).not.toBe('terminado')
   })
 
   it('una entrada del diario mal formada hace que la copia se rechace entera', async () => {

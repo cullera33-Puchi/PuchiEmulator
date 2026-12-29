@@ -59,6 +59,8 @@ export interface ConexionMotor {
   idDisco(): Promise<string>
   cambiarDisco(indice: number, ya?: boolean): Promise<boolean>
   ponerTrucos(codigos: string[]): Promise<number>
+  /** La suma del ejecutable del disco (PlayStation 2, v0.181.0) o su revisión (GameCube), o '' */
+  sumaDisco(): Promise<string>
   ponerMando(tipo: number): Promise<void>
   /** Adelantar la imagen para jugar en la tele (v0.83.0); la ROM, solo si la pide */
   ponerAdelanto(n: number, material?: MaterialAdelanto, sinLimite?: boolean): Promise<ResultadoAdelanto>
@@ -128,6 +130,7 @@ class ConexionLocal implements ConexionMotor {
   idDisco = async () => this.usar().idDisco()
   cambiarDisco = async (indice: number, ya?: boolean) => this.usar().cambiarDisco(indice, ya)
   ponerTrucos = async (codigos: string[]) => this.usar().ponerTrucos(codigos)
+  sumaDisco = async () => this.usar().sumaDisco()
   ponerMando = async (tipo: number) => this.usar().ponerMando(tipo)
   ponerAdelanto = async (n: number, material?: MaterialAdelanto, sinLimite?: boolean) => this.usar().ponerAdelanto(n, material, sinLimite)
   capturarFotograma = async () => this.usar().capturarFotograma()
@@ -363,6 +366,7 @@ class ConexionHilo implements ConexionMotor {
   idDisco = () => this.h.llamar<string>('idDisco')
   cambiarDisco = (indice: number, ya?: boolean) => this.h.llamar<boolean>('cambiarDisco', [indice, ya])
   ponerTrucos = (codigos: string[]) => this.h.llamar<number>('ponerTrucos', [codigos])
+  sumaDisco = () => this.h.llamar<string>('sumaDisco', [])
   ponerMando = (tipo: number) => this.h.llamar<void>('ponerMando', [tipo])
   // Todo viaja sin copiarse. En las pruebas de Neo Geo, la misma BIOS va dos veces: se transfiere una
   ponerAdelanto = (n: number, material?: MaterialAdelanto, sinLimite?: boolean) =>

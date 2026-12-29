@@ -225,7 +225,31 @@ static bool imagenGL = false;
  */
 static int resultado = 0;
 
-#ifdef PF_TRUCOS
+/*
+ * Trucos con el motor de la app. PSP y Dreamcast (v0.181.0), con el de programas (trucos_prog.h): el núcleo da su RAM y dice qué
+ * código deja de valer. Las demás, con el de siempre (trucos.h).
+ */
+#ifdef PF_TRUCOS_PROG
+#define PF_TRUCOS
+uint8_t *puchi_trucos_ram(uint32_t *tam);
+bool puchi_trucos_sitio(uint32_t dir, uint32_t tam, uint32_t *off);
+void puchi_trucos_cambia(uint32_t off, uint32_t tam);
+uint32_t puchi_trucos_botones(void);
+#include "trucos_prog.h"
+static uint8_t *puchi_ram(uint32_t *tam) { return puchi_trucos_ram(tam); }
+static bool puchi_sitio(uint32_t dir, uint32_t tam, uint32_t *off) { return puchi_trucos_sitio(dir, tam, off); }
+static void puchi_cambia(uint32_t off, uint32_t tam) { puchi_trucos_cambia(off, tam); }
+static uint32_t puchi_botones(void) { return puchi_trucos_botones(); }
+/* j y jal de la PSP. La Dreamcast salta con un puntero, que ya se mira aparte */
+static uint32_t puchi_salto(uint32_t off, uint32_t instr) { return (void) off, (instr >> 27) == 1 ? (instr & 0x3ffffff) << 2 : 0; }
+static void trVaciar(void) { trpVaciar(); }
+static bool trPoner(const char *s) { return trpPoner(s); }
+static void trAplicar(void) { trpAplicar(); }
+static size_t trTam(void) { return trpTam(); }
+static void trGuardar(uint8_t *destino) { trpGuardar(destino); }
+static size_t trBuscar(const uint8_t *origen, size_t tam) { return trpBuscar(origen, tam); }
+static void trCargado(const uint8_t *lista, size_t tam) { trpCargado(lista, tam); }
+#elif defined(PF_TRUCOS)
 #include "trucos.h"
 #endif
 
@@ -676,11 +700,15 @@ void pf_descargar(void) {
 
 EMSCRIPTEN_KEEPALIVE
 void pf_reiniciar(void) {
-#ifdef PF_TRUCOS
+#ifdef PF_TRUCOS_PROG
+	trpReinicia();
+#elif defined(PF_TRUCOS)
 	trDeshacer();
 #endif
 	retro_reset();
-#ifdef PF_TRUCOS
+#ifdef PF_TRUCOS_PROG
+	trpOlvida(true);
+#elif defined(PF_TRUCOS)
 	trOlvidar(true);
 #endif
 }
@@ -820,7 +848,9 @@ EMSCRIPTEN_KEEPALIVE bool pf_guardar_estado(void *destino, size_t tam) {
 }
 EMSCRIPTEN_KEEPALIVE bool pf_cargar_estado(const void *origen, size_t tam) {
 	size_t extra = trBuscar(origen, tam);
+#ifndef PF_TRUCOS_PROG
 	trDeshacer();
+#endif
 	resultado = retro_unserialize(origen, tam - extra) ? 1 : 0;
 	if (resultado) trCargado((const uint8_t *) origen + tam - extra, extra);
 	return resultado != 0;

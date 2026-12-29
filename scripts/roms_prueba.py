@@ -2829,6 +2829,9 @@ def ps2_elf(dibujos: int = 0, texturas: int = 0, codigo: bool = False, redondeo:
         # Una orden de vídeo de la IPU que se queda esperando datos que no llegan (v0.172.0), como deja Manhunt 2 tras su último
         # vídeo: FDEC con la cola vacía. Seguir desde un estado con ella cerraba el juego
         *([*_li('t0', 0x10002010), ('lui', 't1', 0x4000), ('sw', 't1', 0, 't0'), *_li('t0', 0x10002000), ('sw', 't1', 0, 't0')] if truco == 'ipu' else []),
+        # Otra a medias de verdad (v0.181.0): SETIQ lee 64 bytes y aquí solo le llegan 32. Los demás, a las 600 imágenes
+        *([*_li('t0', 0x10002010), ('lui', 't1', 0x4000), ('sw', 't1', 0, 't0'), *_li('t0', 0x10002000), ('lui', 't1', 0x5000), ('sw', 't1', 0, 't0'),
+           *_li('t0', 0x10007010), *([('sw', 't1', 0, 't0')] * 8)] if truco == 'ipu-mitad' else []),
         *(_ps2_en_linea_preparar() if en_linea else []),
         # SetupThread, como el arranque de cualquier juego: sin hilo principal, la app no puede pararlo
         *([('addiu', 'v1', 'zero', 0x3C), ('addu', 'a0', 'zero', 'zero'), *_li('a1', 0x00700000), *_li('a2', 0x10000),
@@ -2880,6 +2883,14 @@ def ps2_elf(dibujos: int = 0, texturas: int = 0, codigo: bool = False, redondeo:
         # (con alfa de destino, el fondo con alfa 0: solo el cuadrado verde lo lleva)
         ('andi', 't1', 's0', 0xFF), ('lui', 't2', 0x0080 if alfa_destino else 0x8080), ('ori', 't2', 't2', 0x2000),
         ('addu', 't1', 't1', 't2'), ('sw', 't1', 0, 's2'),
+        # (la palabra es sltiu t1,s0,620) Llegan 48 bytes: 32 acaban la orden y sobra un grupo de 16 (IPU_CTRL, 1). Verde; si la orden ha vuelto a empezar, rojo
+        *([('addiu', 't1', 'zero', 600), ('bne', 's0', 't1', 'ipu_mira'), ('nop',),
+           *_li('t0', 0x10007010), *([('sw', 't1', 0, 't0')] * 12),
+           'ipu_mira:', ('.word', 0x2E09026C), ('bne', 't1', 'zero', 'ipu_sigue'), ('nop',),
+           *_li('t0', 0x10002010), ('lw', 't1', 0, 't0'), ('addiu', 't2', 'zero', 1), ('bne', 't1', 't2', 'ipu_mal'), ('nop',),
+           *_li('t1', 0x8000FF00), ('beq', 'zero', 'zero', 'ipu_sigue'), ('sw', 't1', 0, 's2'),
+           'ipu_mal:', *_li('t1', 0x800000FF), ('sw', 't1', 0, 's2'),
+           'ipu_sigue:'] if truco == 'ipu-mitad' else []),
         # Los campos impares, media línea más arriba: OFY a 8 dieciseisavos (la palabra es sll t1,t1,3)
         *([('andi', 't1', 's0', 1), ('.word', 0x000948C0), *_li('t0', PS2_PAQUETE + 16 * 3 + 4), ('sw', 't1', 0, 't0')] if truco == 'campos' else []),
         *_li('t0', 0x1000A000),                                      # DMA de la GIF (canal 2)
@@ -3058,7 +3069,7 @@ def main() -> None:
     # y los objetos pintados en capas (v0.135.0), los que leen el alfa de la
     # imagen, las imágenes pequeñas dibujadas a la vez que la pantalla y las páginas borradas a medias (v0.138.0)
     # y las sombras contadas en el alfa y la imagen suavizada por tiras de Jak and Daxter (v0.150.0)
-    for truco in ('bytes', 'memoria', 'mezclas', 'capas', 'vanas', 'esperas', 'apartes', 'mitades', 'columnas', 'huecos', 'trozos', 'montones', 'pareja', 'video', 'curva-suma', 'ipu', 'letras', 'solo-altos', 'alfa-fila', 'copia', 'niveles', 'niveles-juego', 'niveles-dibujados', 'alfa-nula', 'espera-pura', 'campos',
+    for truco in ('bytes', 'memoria', 'mezclas', 'capas', 'vanas', 'esperas', 'apartes', 'mitades', 'columnas', 'huecos', 'trozos', 'montones', 'pareja', 'video', 'curva-suma', 'ipu', 'ipu-mitad', 'letras', 'solo-altos', 'alfa-fila', 'copia', 'niveles', 'niveles-juego', 'niveles-dibujados', 'alfa-nula', 'espera-pura', 'campos',
                   'sombras', 'tiras', 'tira-suelta', 'descartados', 'media-z'):
         (SALIDA / f'prueba-ps2-{truco}.iso').write_bytes(ps2_iso(truco=truco))
     # Dos formatos en la misma zona de profundidad (v0.130.0, Need for Speed: Most Wanted)

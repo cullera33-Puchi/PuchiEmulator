@@ -7,6 +7,7 @@
  * texto entero empieza por «#». Letras: w escribe siempre, u una vez, y e, n, m y g son condiciones para la
  * orden siguiente. Un código que no se entiende da null y no se manda.
  */
+import { programaDc, programaGc, programaPs2, programaPsp } from './codigosProgramas'
 import type { Sistema } from './sistemas'
 
 const h = (n: number) => (n >>> 0).toString(16).toUpperCase()
@@ -146,8 +147,11 @@ function neoGeo(codigo: string): string[] | null {
   return r.length ? r : null
 }
 
+/** Consolas con el motor de trucos con programa (v0.181.0, `nucleos/trucos_prog.h`; los códigos, en codigosProgramas.ts) */
+export const conPrograma = (s: Sistema) => s === 'ps2' || s === 'gc' || s === 'psp' || s === 'dc'
+
 /** Consolas en las que todos los códigos van al motor de la app */
-export const conMotorPropio = (s: Sistema) => s === 'n64' || s === 'saturn' || s === 'mcd' || s === 'neogeo'
+export const conMotorPropio = (s: Sistema) => s === 'n64' || s === 'saturn' || s === 'mcd' || s === 'neogeo' || conPrograma(s)
 
 /** Las órdenes de un código, o null si no se entiende o no hace nada (los maestros, los del botón) */
 export function ordenesDe(codigo: string, sistema: Sistema): string[] | null {
@@ -162,6 +166,14 @@ export function ordenesDe(codigo: string, sistema: Sistema): string[] | null {
       const partes = codigo.split('+').map((p) => memoriaSega(p, true))
       return partes.length && partes.every((p) => p !== null) ? (partes as string[]) : null
     }
+    case 'ps2':
+      return programaPs2(codigo)
+    case 'gc':
+      return programaGc(codigo)
+    case 'psp':
+      return programaPsp(codigo)
+    case 'dc':
+      return programaDc(codigo)
     default:
       return null
   }

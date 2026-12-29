@@ -1,5 +1,40 @@
 # Cambios
 
+## 0.181.0 (29/12/2026)
+
+Trucos en PlayStation 2, GameCube, PSP y Dreamcast, pedidos por el usuario con una condición: que al quitarlos todo quede como estaba. Resident Evil arranca en GameCube. Y revisión de lo publicado desde la v0.153.0.
+
+**Trucos**
+
+- Motor propio con programas (`nucleos/trucos_prog.h`): punteros, condiciones de varias líneas, copias, sumas y código nuevo del juego. `src/lib/codigosProgramas.ts` traduce los códigos (PCSX2 y Action Replay en claro, Gecko y Action Replay, CWCheat, Action Replay de Dreamcast); lo que no se entiende entero, o está cifrado, no se pone.
+- Al quitar un truco vuelve lo que había, salvo donde el juego ya ha escrito otra cosa. Se tiene en cuenta que el juego cargue otra zona encima, que cambie él mismo el valor y que el truco ponga código nuevo: se quita el salto y la rutina se queda en su hueco, porque el procesador puede estar dentro.
+- Un estado guardado con trucos lleva detrás lo que había: al cargarlo se deshace antes de nada.
+- Búsqueda sola por el disco: PlayStation 2, por la suma de su ejecutable, como PCSX2, y por su código; GameCube, los ficheros de Dolphin de la versión, del juego y de todas las regiones; PSP y Dreamcast, por su código. Si no hay de esa versión, los de otras, con aviso.
+- Banco de pruebas propio (`nucleos/trucos_banco`), con partidas al azar en los dos órdenes de bytes. En las cuatro consolas se comprueba en la app: poner, quitar, estado con el truco puesto, reiniciar y volver a abrir.
+
+**GameCube**
+
+- Resident Evil (versión europea) se quedaba en negro al arrancar: copia la imagen encima de la cola de órdenes de dibujo antes de que se hayan leído todas. En la consola ya estaban dentro de la tarjeta gráfica; aquí se borraban. Disco propio: `prueba-gc-cola.iso`.
+- La espera a que no quede ningún sombreador compilándose (v0.171.0) miraba una cuenta que podía no llegar nunca a cero: pregunta por los que quedan, una vez por imagen.
+- La tapa del disco se cierra si un estado no se puede cargar.
+
+**PlayStation 2**
+
+- Un estado guardado en mitad de una orden de vídeo sigue por donde iba; antes empezaba otra vez y pedía datos de más. Disco propio: `prueba-ps2-ipu-mitad.iso`.
+- Un programa de la VU0 que despierta con una señal y no acaba enseguida: el procesador le espera, como en la consola.
+- Copias de una imagen a otra dentro de la memoria de la GS: solo el rectángulo pedido y no la imagen entera, y queda apuntado como dibujado.
+- Las curvas de color reconocidas a medias se olvidan al reiniciar y al cargar un estado. El alfa que se devuelve a la memoria, en dos casos más, solo donde se ha escrito.
+
+**Nintendo DS**
+
+- El código que no se podía traducir se vuelve a mirar cada medio minuto y al cargar un estado: si el juego había cargado ahí otra cosa, se quedaba en el intérprete para siempre.
+
+**Partidas, copias y Windows**
+
+- Al traer de Windows una partida más nueva, el punto donde se dejó el juego pasa a una ranura libre, si se había jugado después de guardar dentro del juego.
+- Al recuperar una copia, un juego terminado después de hacerla conserva su estado y su nota.
+- PuchiSincro: avisa de las partidas que no puede leer, coge la más nueva si Dolphin tiene dos iguales, y dos envíos en el mismo minuto no se pisan.
+
 ## 0.180.0 (29/12/2026)
 
 Imagen panorámica, a 16:9, en las consolas de sobremesa con juegos en 3D. Pedida por el usuario, con sus tres valores.

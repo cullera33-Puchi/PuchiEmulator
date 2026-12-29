@@ -680,6 +680,56 @@ EMSCRIPTEN_KEEPALIVE int gc_disco_dol(int i)
 }
 
 // Un campo de vídeo; el primero arranca la consola. 0 si bien.
+/*
+ * Trucos (v0.181.0), con el motor de la app (nucleos/trucos_prog.h), después de cada campo. El código nuevo de los de Gecko (C2) va
+ * entre 0x80001800 y 0x80003000, donde Dolphin pone el suyo y ningún juego guarda nada.
+ */
+#define TRP_GRANDE 1
+#define TRP_CODIGO_LO 0x1800u
+#define TRP_CODIGO_HI 0x3000u
+#include "../trucos_prog.h"
+static bool s_truco_en_codigo = false;
+// Las veces que un truco ha cambiado código traducido: la app no las cuenta como cambios del juego
+static u32 s_trucos_codigo = 0;
+static uint8_t* puchi_ram(uint32_t* tam)
+{
+  if (!s_arrancado || s_terminado)
+    return nullptr;
+  auto& memoria = Core::System::GetInstance().GetMemory();
+  *tam = memoria.GetRamSizeReal();
+  return memoria.GetRAM();
+}
+static bool puchi_sitio(uint32_t dir, uint32_t tam, uint32_t* off)
+{
+  const uint32_t todo = Core::System::GetInstance().GetMemory().GetRamSizeReal();
+  *off = dir & 0x3FFFFFFF;
+  return ((dir >> 28) == 0x8 || (dir >> 28) == 0xC) && *off < todo && tam <= todo - *off;
+}
+static void puchi_cambia(uint32_t off, uint32_t tam)
+{
+  // Como el «icbi» del juego: fuera lo que Dolphin y la app tengan traducido de ahí
+  const u32 lo = off & ~31u;
+  Core::System::GetInstance().GetJitInterface().InvalidateICache(0x80000000 | lo, (off + tam - lo + 31) & ~31u, true);
+  const u32 texto = Puchi::g_tr_lo & 0x01FFFFFF;
+  if (off + tam > texto && off < texto + Puchi::g_tr_len)
+  {
+    s_truco_en_codigo = true;
+    s_trucos_codigo++;
+  }
+}
+static uint32_t puchi_botones(void) { return 0; }
+// b y bl
+static uint32_t puchi_salto(uint32_t off, uint32_t instr)
+{
+  return (instr >> 26) == 18 ? 0x80000000u + off + static_cast<uint32_t>(static_cast<int32_t>(instr << 6) >> 6 & ~3) : 0;
+}
+
+// La lista entera de los puestos, un programa por línea
+EMSCRIPTEN_KEEPALIVE void gc_trucos(const char* texto)
+{
+  trpLista(texto);
+}
+
 EMSCRIPTEN_KEEPALIVE int gc_fotograma()
 {
   if (s_terminado)
@@ -722,8 +772,11 @@ EMSCRIPTEN_KEEPALIVE int gc_fotograma()
     return 1;
   s_campos++;
   SacarSonido(Core::System::GetInstance());
-  if (Puchi::g_tr_activo && static_cast<u64>(s_campos) % 60 == 0)
+  trpAplicar();
+  // Lo que un truco cambia en el código del juego se mira al momento
+  if (Puchi::g_tr_activo && (static_cast<u64>(s_campos) % 60 == 0 || s_truco_en_codigo))
     Puchi::TraducidoComprobar(Core::System::GetInstance());
+  s_truco_en_codigo = false;
   return 0;
 }
 
@@ -878,9 +931,11 @@ EMSCRIPTEN_KEEPALIVE int gc_estado_guardar(const char* ruta)
   if (!s_arrancado || s_terminado)
     return 1;
   Common::UniqueBuffer<u8> datos;
-  std::size_t n;
+  std::size_t n, trucos;
   {
     PausaDibujo pausa;
+    // Primero la lista de la app: quitar un truco en el menú y guardar en seguida
+    trucos = trpTam();
     n = State::PuchiGuardarEstado(Core::System::GetInstance(), datos);
   }
   if (!n)
@@ -891,6 +946,14 @@ EMSCRIPTEN_KEEPALIVE int gc_estado_guardar(const char* ruta)
   File::IOFile f(ruta, "wb");
   if (!f || !f.WriteBytes(datos.data(), n))
     return 3;
+  // Detrás, lo que había antes de los trucos (v0.181.0). Es de este mismo momento: nada ha corrido entre medias
+  std::vector<u8> pie(trucos);
+  if (trucos)
+  {
+    trpGuardar(pie.data());
+    if (!f.WriteBytes(pie.data(), pie.size()))
+      return 3;
+  }
   return 0;
 }
 
@@ -907,13 +970,14 @@ EMSCRIPTEN_KEEPALIVE int gc_estado_cargar(const char* ruta)
     if (!f.ReadBytes(datos.data(), datos.size()))
       return 2;
   }
+  const size_t trucos = trpBuscar(datos.data(), datos.size());
+  const std::vector<u8> pie(datos.end() - trucos, datos.end());
+  datos.resize(datos.size() - trucos);
   // Con la tapa abierta (a mitad de un cambio de disco), el estado se encontraría la unidad vacía (v0.175.0)
-  if (s_discos.size() > 1)
-  {
-    auto& di = Core::System::GetInstance().GetDVDInterface();
-    if (!di.IsDiscInside())
-      di.PuchiPonerDisco(di.PuchiDiscoPuesto());
-  }
+  auto& di = Core::System::GetInstance().GetDVDInterface();
+  const bool tapa = s_discos.size() > 1 && !di.IsDiscInside();
+  if (tapa)
+    di.PuchiPonerDisco(di.PuchiDiscoPuesto());
   bool bien;
   {
     PausaDibujo pausa;
@@ -921,9 +985,13 @@ EMSCRIPTEN_KEEPALIVE int gc_estado_cargar(const char* ruta)
   }
   if (!bien)
   {
+    // El juego sigue, y nadie más le iba a decir que la tapa ya está cerrada (v0.181.0)
+    if (tapa)
+      di.PuchiCerrar();
     s_error = "El estado no es de esta versión o de este juego.";
     return 3;
   }
+  trpCargado(pie.data(), pie.size());
   // El código del estado puede no ser el traducido (v0.113.0)
   Puchi::TraducidoComprobar(Core::System::GetInstance());
   s_muestras_pendientes = 0;
@@ -937,6 +1005,7 @@ EMSCRIPTEN_KEEPALIVE int gc_reiniciar()
 {
   if (!s_arrancado || s_terminado)
     return 1;
+  trpReinicia();
   Core::System::GetInstance().GetProcessorInterface().ResetButton_Tap();
   return 0;
 }
@@ -944,6 +1013,12 @@ EMSCRIPTEN_KEEPALIVE int gc_reiniciar()
 EMSCRIPTEN_KEEPALIVE const char* gc_error()
 {
   return s_error.c_str();
+}
+
+// La revisión del disco (v0.181.0): los trucos de Dolphin pueden ser de una sola
+EMSCRIPTEN_KEEPALIVE int gc_revision()
+{
+  return SConfig::GetInstance().GetRevision();
 }
 
 EMSCRIPTEN_KEEPALIVE const char* gc_id()
@@ -1138,6 +1213,8 @@ EMSCRIPTEN_KEEPALIVE double gc_medida(int cual)
     return static_cast<double>(Puchi::g_cortes);
   case 90:  // copias de la imagen pedidas al abrir (v0.179.0)
     return static_cast<double>(Puchi::g_copias_pedidas);
+  case 92:  // veces que un truco ha cambiado código traducido (v0.181.0)
+    return static_cast<double>(s_trucos_codigo);
   case 91:  // si el juego dibuja en panorámico, por sus proyecciones (v0.180.0)
     return g_widescreen && g_widescreen->IsGameWidescreen() ? 1 : 0;
   case 86:  // sombreadores propios de Dolphin compilados esperando en mitad de la partida

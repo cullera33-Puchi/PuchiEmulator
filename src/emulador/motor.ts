@@ -821,6 +821,10 @@ export class Motor {
   }
 
   /** Código del disco que ha cargado el núcleo (PlayStation, v0.51.0) */
+  sumaDisco(): string {
+    return this.nucleo.sumaDisco?.() ?? ''
+  }
+
   idDisco(): string {
     return this.nucleo.idDisco()
   }

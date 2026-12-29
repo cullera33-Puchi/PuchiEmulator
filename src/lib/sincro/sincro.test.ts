@@ -3,7 +3,7 @@ import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { zlibSync } from 'fflate'
 import { beforeEach, describe, expect, it } from 'vitest'
 import { desempaquetarTarjeta, empaquetarTarjeta } from '../../emulador/tarjetaCarpeta'
-import { _reiniciarConexion, guardarEstado, guardarJuego, guardarPartida, guardarSesionJuego, leerEstado, leerPartida, type Juego } from '../almacen'
+import { _reiniciarConexion, guardarEstado, guardarJuego, guardarPartida, guardarSesionJuego, importarSesiones, leerEstado, leerPartida, type Juego } from '../almacen'
 import type { Sistema } from '../sistemas'
 import { aFicheros, deFicheros, huella, type FicheroPartida } from './formas'
 import { conHuella, decidir, hacerPaquete, leerPaquete, rutaSegura, type PartidaSincro } from './paquete'
@@ -207,6 +207,37 @@ describe('entre el iPhone y Windows', () => {
     expect(await semillaDe()).toBe(3)
     expect(await leerEstado('j1', 'auto')).toBeTruthy()
     expect((await llegar([partidas[0].huella], 5)).llegadas[0].decision).toBe('entra')
+  })
+
+  it('si se había jugado después de guardar, el punto donde se dejó pasa a una ranura libre (v0.181.0)', async () => {
+    await guardarJuego(juego('j1', 'gba', 'Golden Sun'))
+    await guardarPartida({ id: 'j1', datos: buf(gba(3)), fecha: 1000 })
+    await guardarEstado({ id: 'j1', ranura: 'auto', datos: buf(gba(1)), fecha: 9_000_000 })
+    await guardarEstado({ id: 'j1', ranura: '1', datos: buf(gba(2)), fecha: 5 })
+    await importarSesiones([{ juegoId: 'j1', nombre: 'Golden Sun', sistema: 'gba', inicio: 1000, fin: 9_000_000, ms: 7_200_000 }])
+    const antes = leerPaquete(new Uint8Array(await (await prepararLlevar())!.fichero.arrayBuffer())).partidas[0].huella
+    const p = await llegar([antes], 5)
+    const { puestas, apartados, deshacer } = await traerPartidas(p.llegadas)
+    expect([puestas, apartados]).toEqual([1, ['Golden Sun']])
+    expect(await leerEstado('j1', 'auto')).toBeUndefined()
+    expect(await leerEstado('j1', '2')).toMatchObject({ fecha: 9_000_000, nombre: 'Antes de traer de Windows' })
+    expect(await leerEstado('j1', '1')).toMatchObject({ fecha: 5 })
+    await deshacer()
+    expect(await leerEstado('j1', 'auto')).toBeTruthy()
+    expect(await leerEstado('j1', '2')).toBeUndefined()
+    // Sin ninguna libre, ese juego no se cambia
+    for (const r of ['2', '3', '4', '5', '6', '7', '8', '9'] as const) await guardarEstado({ id: 'j1', ranura: r, datos: buf(gba(2)), fecha: 5 })
+    expect(await traerPartidas((await llegar([antes], 5)).llegadas)).toMatchObject({ puestas: 0, sinSitio: ['Golden Sun'] })
+    expect(await semillaDe()).toBe(3)
+  })
+
+  it('cada fichero lleva un nombre posterior al de antes, aunque el reloj vuelva atrás', async () => {
+    await guardarJuego(juego('j1', 'gba', 'Golden Sun'))
+    await guardarPartida({ id: 'j1', datos: buf(gba(3)), fecha: 5 })
+    const nombre = async (h: number) => (await prepararLlevar(new Date(2027, 0, 5, h, 0, 59)))!.fichero.name
+    expect(await nombre(18)).toBe('Partidas del iPhone 2027-01-05 18.00.59.zip')
+    expect(await nombre(14)).toBe('Partidas del iPhone 2027-01-05 18.01.00.zip')
+    expect(await nombre(19)).toBe('Partidas del iPhone 2027-01-05 19.00.59.zip')
   })
 
   it('si se ha jugado en los dos, se pregunta, y lo elegido va por delante', async () => {

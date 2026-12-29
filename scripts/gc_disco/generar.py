@@ -20,6 +20,7 @@ Salida (en tests/fixtures):
     prueba-gc-ahorro.iso el programa que copia la imagen a una textura una sola vez (v0.122.0)
     prueba-gc-borrados.iso el programa que borra y copia trozos de la imagen (v0.138.0)
     prueba-gc-aparte.iso   el programa que dibuja en un trozo solo para copiarlo (v0.141.0)
+    prueba-gc-cola.iso     el programa con la primera copia de la imagen encima de la cola de órdenes (v0.181.0)
     prueba-gc-cache.iso    el programa que vacía la caché de los 4 GB de direcciones al arrancar (v0.171.0)
     prueba-gc-disco1.iso y prueba-gc-disco2.iso  un juego de dos discos (v0.175.0)
 """
@@ -298,6 +299,7 @@ def main():
         dol_juntar, _ = compilar(obj, suma, 'JUNTAR')
         dol_ancho, _ = compilar(obj, suma, 'PANORAMICO')
         dol_cache, _ = compilar(obj, suma, 'VACIA_CACHE')
+        dol_cola, _ = compilar(obj, suma, 'PISA_COLA')
         dol_discos, _ = compilar(obj, suma, 'DOS_DISCOS')
         dol, cargador = compilar(obj, suma)
     for nombre, modo, ejecutable in (('prueba-gc.iso', 0, dol), ('prueba-gc-carga.iso', 1, dol),
@@ -307,7 +309,8 @@ def main():
                                      ('prueba-gc-aparte.iso', 0, dol_aparte),
                                      ('prueba-gc-juntar.iso', 0, dol_juntar),
                                      ('prueba-gc-panoramico.iso', 0, dol_ancho),
-                                     ('prueba-gc-cache.iso', 0, dol_cache)):
+                                     ('prueba-gc-cache.iso', 0, dol_cache),
+                                     ('prueba-gc-cola.iso', 0, dol_cola)):
         imagen, colocados = disco(ejecutable, cargador, [('config.bin', configuracion(modo)),
                                                          ('textura.bin', tex)])
         (salida / nombre).write_bytes(imagen)

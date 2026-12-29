@@ -678,8 +678,11 @@ export function Juego({ id, reanudar, cargar, alSalir }: Props) {
         if (tieneTrucos(juego.sistema)) {
           const guardados = await leerTrucos(juego.id).catch(() => undefined)
           if (!cancelado && guardados?.trucos.some((t) => t.activo)) {
-            await creada.ponerTrucos(guardados.trucos)
-            setTrucosPuestos(guardados.trucos.filter((t) => t.activo).length)
+            // Un fallo al ponerlos no deja el juego sin abrir (v0.181.0)
+            await creada.ponerTrucos(guardados.trucos).then(
+              () => setTrucosPuestos(guardados.trucos.filter((t) => t.activo).length),
+              (e: unknown) => registrar('error', 'No se pudieron poner los trucos al abrir', e instanceof Error ? e.message : String(e)),
+            )
           }
         }
         // Abierto con uno de sus estados (v0.86.0): se carga encima, con el juego aún parado, y «Deshacer»
@@ -1718,6 +1721,7 @@ export function Juego({ id, reanudar, cargar, alSalir }: Props) {
               region: sesion.current?.juego.region,
               romset: sistema === 'neogeo' ? sesion.current?.juego.nombreFichero.replace(/\.zip$/i, '') : undefined,
             }}
+            suma={sistema === 'ps2' || sistema === 'gc' ? async () => (await sesion.current?.sumaDisco()) ?? '' : undefined}
             alPoner={async (t) => {
               const r = (await sesion.current?.ponerTrucos(t)) ?? { puestos: 0, fuera: [] }
               setTrucosPuestos(t.filter((x) => x.activo && !r.fuera.includes(x)).length)

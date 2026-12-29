@@ -2399,6 +2399,14 @@ bool instanciar(const std::vector<Codigo>& cuerpos, const std::vector<u32>& casi
 
 u8& marca(u32 clave) { return Marcas[fisica(clave & ~1u) >> 1]; }
 
+std::vector<u32> nuncas;
+u32 olvido = 0;
+void nunca(u32 clave)
+{
+    marca(clave) = kNunca;
+    nuncas.push_back(clave);
+}
+
 // Las instrucciones desde una clave hasta un salto, algo que no se traduce u otro bloque de la región
 bool junta(const Lector& l, u32 k, Bloque& b, const std::map<u32, Bloque>* cortes)
 {
@@ -2441,7 +2449,8 @@ void quitar(Region& r)
         rapida[hueco(k)] = {};
         // Lo que cambia a cada momento se queda en el intérprete
         if (!pronto) tiradas.erase(k);
-        marca(k) = pronto && ++tiradas[k] > 4 ? kNunca : 1;
+        marca(k) = 1;
+        if (pronto && ++tiradas[k] > 4) nunca(k);
     }
     for (u32 k : r.dentro) if (marca(k) == kDentro) marca(k) = 1;
     for (const Region::Trozo& x : r.trozos)
@@ -2529,7 +2538,7 @@ void traduce()
         }
         if (!juntos.count(primera))
         {
-            marca(primera) = kNunca; // empieza por algo que no se traduce
+            nunca(primera); // empieza por algo que no se traduce
             continue;
         }
         // 2. Otra vez, cortando donde empieza otro
@@ -2613,7 +2622,7 @@ void traduce()
                 Region& r = *regiones.back();
                 const std::vector<u32> suyas = r.entradas;
                 quitar(r);
-                for (u32 k : suyas) { marca(k) = kNunca; tiradas[k] = 100; }
+                for (u32 k : suyas) { nunca(k); tiradas[k] = 100; }
             }
         }
     }
@@ -2653,6 +2662,7 @@ void Vacia()
     calientes.clear();
     tiradas.clear();
     veces.clear();
+    nuncas.clear();
     memset(Marcas, 0, kFin >> 1);
     medidas.vaciados++;
     medidas.bytes = 0;
@@ -2669,6 +2679,12 @@ void Repasa() // la memoria ha cambiado de golpe (un estado): se queda lo que si
         if (it != resumenes.end()) resumenes.erase(it);
         r.nacida = 0;
         quitar(r);
+    }
+    // Los que esperaban vuelven a contar: ya no llegarían justo al número y no volverían a la cola (v0.181.0)
+    for (u32 k : calientes)
+    {
+        if (marca(k) == ajustes[1]) marca(k) = 0;
+        veces.erase(k);
     }
     calientes.clear();
     sucio = true;
@@ -2688,7 +2704,7 @@ void Empieza(ARMv5* a)
     }
     if (!Marcas)
     {
-        Marcas = (u8*)calloc(kFin >> 1, 1);
+        Marcas = (u8*)calloc((kFin >> 1) + 1, 1);
         tabL = (u32*)calloc(1 << 20, 4);
         tabE = (u32*)calloc(1 << 20, 4);
         if (!Marcas || !tabL || !tabE) { ajustes[0] = 0; return; }
@@ -2703,6 +2719,14 @@ void Empieza(ARMv5* a)
     {
         fotograma = NDS::NumFrames;
         msFotograma = 0;
+        // Lo que no se podía traducir se mira otra vez cada medio minuto: el juego puede haber cargado ahí otra cosa (v0.181.0)
+        if (fotograma - olvido >= 1800)
+        {
+            olvido = fotograma;
+            for (u32 k : nuncas) if (marca(k) == kNunca) marca(k) = 0;
+            nuncas.clear();
+            tiradas.clear();
+        }
     }
     if (msFotograma < ajustes[5] && (calientes.size() >= 8 || ++espera > 2000)) traduce();
 }

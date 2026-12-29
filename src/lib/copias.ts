@@ -380,10 +380,12 @@ interface Resto {
   notas: Nota[]
   fichas: FichaJuego[]
   diario: EntradaDiario[]
+  /** Cuándo se hizo la copia: lo terminado después no se toca */
+  creada?: number
 }
 
 /** Lo común a los dos formatos: sesiones, notas, fichas y diario, comprobados */
-function leerResto(a: { version?: number; sesiones?: unknown; notas?: unknown; fichas?: unknown; diario?: unknown }): Resto {
+function leerResto(a: { version?: number; fecha?: unknown; sesiones?: unknown; notas?: unknown; fichas?: unknown; diario?: unknown }): Resto {
   // En las copias de antes del diario, un juego estaba en «jugando» con solo abrirlo: ahora eso es «probando»
   const deAntes = (a.version ?? 0) < VERSION_DIARIO
   const sesiones: SesionJuego[] = []
@@ -408,7 +410,7 @@ function leerResto(a: { version?: number; sesiones?: unknown; notas?: unknown; f
     const nota = typeof e.nota === 'number' && Number.isFinite(e.nota) ? ajustarNota(e.nota) : undefined
     diario.push({ id: e.id, nombre: String(e.nombre ?? '').slice(0, 200), sistema: e.sistema, estado: e.estado, fecha: e.fecha, ...(nota === undefined ? {} : { nota }) })
   }
-  return { sesiones, notas, fichas, diario }
+  return { sesiones, notas, fichas, diario, creada: Number.isFinite(a.fecha) ? (a.fecha as number) : undefined }
 }
 
 const nombreEstado = (v: unknown) => (typeof v === 'string' && v.trim() ? v.slice(0, 60) : undefined)
@@ -500,7 +502,7 @@ async function aplicar(
   resto: Resto,
   alAvanzar?: Avance,
 ): Promise<Recuperada> {
-  const { sesiones, notas, fichas, diario } = resto
+  const { sesiones, notas, fichas, diario: entrantes, creada } = resto
   // Lo que la copia va a sustituir, para «Deshacer» (v0.30.0): los estados (con su nombre) y las notas
   const notasPrevias = await Promise.all(notas.map((n) => leerNota(n.id)))
   const previos: EstadoPrevio[] = []
@@ -544,6 +546,25 @@ async function aplicar(
     }
     throw e
   }
+  /*
+   * Lo terminado o abandonado después de hacer la copia se queda, con su nota (v0.181.0). Y una entrada sin su ficha, de un juego
+   * que entonces no estaba en la biblioteca, no vuelve si ahora está y se está jugando: saldría a la vez como terminado. Si
+   * está sin más, vuelve con su estado
+   */
+  const conFicha = new Set(fichas.map((f) => f.id))
+  const diario = (
+    await Promise.all(
+      entrantes.map(async (e) => {
+        const [suya, j] = await Promise.all([leerDiario(e.id), leerJuego(e.id)])
+        if (creada !== undefined && suya && suya.fecha > creada) return []
+        if (j && !conFicha.has(e.id) && !esFinal(j.estado)) {
+          if (j.estado === 'jugando') return []
+          fichas.push({ id: e.id, favorito: j.favorito, estado: e.estado, terminado: e.estado === 'terminado' ? e.fecha : undefined })
+        }
+        return [e]
+      }),
+    )
+  ).flat()
   // El estado de cada juego y el diario van juntos (v0.153.0): lo que había de los dos, para «Deshacer»
   const tocados = [...new Set([...fichas.map((f) => f.id), ...diario.map((e) => e.id)])]
   const diarioPrevio = await Promise.all(tocados.map((id) => leerDiario(id)))
@@ -559,7 +580,7 @@ async function aplicar(
   await importarNotas(notas)
   await importarDiario(diario)
   // Favorito y estado, en los juegos que ya están en la biblioteca; el diario queda de acuerdo con el estado
-  await aplicarFichas(fichas)
+  await aplicarFichas(fichas, creada)
   const nuevas = await importarSesiones(sesiones)
   return { partidas: partidas.length, estados: estados.length, sesiones: nuevas, notas: notas.length, deshacerEstadosYNotas }
 }

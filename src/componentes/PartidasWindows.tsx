@@ -111,15 +111,19 @@ export function PartidasWindows() {
   const traer = async () => {
     setOcupado('Guardando las partidas')
     try {
-      const { puestas, fallos, deshacer } = await traerPartidas(elegidas, seQuedan)
+      const { puestas, fallos, apartados, sinSitio, deshacer } = await traerPartidas(elegidas, seQuedan)
       setVerAbierto(false)
       avisarJuegosCambiados()
+      const resto =
+        (fallos.length ? `. No se entiende la de ${fallos.join(', ')}` : '') +
+        (sinSitio.length ? `. ${sinSitio.join(', ')}: has jugado después de guardar y no queda ninguna ranura libre para conservarlo` : '') +
+        (apartados.length ? `. Lo que tenías sin guardar en ${apartados.join(', ')} está en sus estados guardados` : '')
       if (puestas)
-        avisar(`${plural(puestas, 'partida actualizada', 'partidas actualizadas')}${fallos.length ? `. No se entiende la de ${fallos.join(', ')}` : ''}`, {
+        avisar(`${plural(puestas, 'partida actualizada', 'partidas actualizadas')}${resto}`, {
           texto: 'Deshacer',
           fn: () => void deshacer().then(avisarJuegosCambiados),
         })
-      else avisar(fallos.length ? `No ha cambiado ninguna: no se entiende la de ${fallos.join(', ')}` : 'No ha cambiado ninguna partida')
+      else avisar(`No ha cambiado ninguna partida${resto}`)
     } catch (e) {
       registrar('error', 'No se pudieron traer las partidas de Windows', (e as Error).message)
       avisar('No se ha cambiado nada: no se han podido guardar las partidas')

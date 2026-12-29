@@ -1,5 +1,15 @@
 [
   {
+    "version": "0.181.0",
+    "fecha": "29/12/2026",
+    "cambios": [
+      "Trucos en PlayStation 2, GameCube, PSP y Dreamcast: en el menú del juego, como en las demás consolas.",
+      "Al quitar un truco, el juego vuelve a como estaba, también en los estados guardados con él puesto.",
+      "Resident Evil ya arranca en GameCube.",
+      "Al traer una partida de Windows, el punto donde lo dejaste en el iPhone se guarda aparte. Vuelve a descargar PuchiSincro en la Ally."
+    ]
+  },
+  {
     "version": "0.180.0",
     "fecha": "29/12/2026",
     "cambios": [

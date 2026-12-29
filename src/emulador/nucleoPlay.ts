@@ -60,6 +60,8 @@ interface ModuloPlay {
   _ps2_mando(mascara: number, lx: number, ly: number, rx: number, ry: number): void
   /** Lo apretados que van ✕ y □ (v0.131.0), de 1 a 255; 0, el botón normal, del todo */
   _ps2_presion?(equis: number, cuadrado: number): void
+  _ps2_trucos?(texto: number): void
+  _ps2_suma?(): number
   /** El programa del disco, como «SCES_517.19;1» */
   _ps2_ejecutable?(): number
   _ps2_audio_copiar(destino: number, max: number): number
@@ -1416,8 +1418,25 @@ export class NucleoPlay implements NucleoMotor {
   }
   ponerMando(): void {}
   puntero(): void {}
-  ponerTrucos(): number {
-    return 0
+  /** La lista entera, un programa por línea (v0.181.0): la coge el hilo del procesador antes de su siguiente fotograma */
+  ponerTrucos(codigos: string[]): number {
+    if (!this.m._ps2_trucos) return 0
+    // Con ccall iría en la pila, y una lista de trucos puede no caber
+    const texto = new TextEncoder().encode(codigos.map((c) => c.replace(/^#/, '')).join('\n'))
+    const p = this.m._malloc(texto.length + 1)
+    if (!p) return 0
+    // El otro hilo puede haber ampliado la memoria: un texto de más pone al día la vista (como en memoriaEstado)
+    this.m.ccall('ps2_suma', 'number', ['string'], ['x'])
+    this.m.HEAPU8.set(texto, p)
+    this.m.HEAPU8[p + texto.length] = 0
+    this.m._ps2_trucos(p)
+    this.m._free(p)
+    return codigos.length
+  }
+  /** La suma del ejecutable del disco, en hexadecimal: así nombra PCSX2 cada versión de un juego */
+  sumaDisco(): string {
+    const n = (this.m._ps2_suma?.() ?? 0) >>> 0
+    return n ? n.toString(16).toUpperCase().padStart(8, '0') : ''
   }
   idDisco(): string {
     return this.serie

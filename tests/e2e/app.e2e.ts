@@ -1644,6 +1644,28 @@ test('PlayStation 2: se sigue una partida guardada con una orden de vídeo a med
   expect(registro).not.toMatch(/El emulador ha fallado|No se pudo/)
 })
 
+// Una orden de vídeo que ya ha leído la mitad de sus datos. Al cargar el estado empezaba otra vez y pedía datos de más: el vídeo se paraba
+test('PlayStation 2: un estado guardado en mitad de una orden de vídeo sigue por donde iba (v0.181.0)', async ({ page, browserName }) => {
+  test.skip(browserName === 'webkit', SIN_WEBGL_HILO)
+  test.setTimeout(150_000)
+  // En el centro hay un cuadrado verde siempre
+  const fondo = () => tono(page, [0.05, 0.05])
+  await page.goto('/')
+  await selector(page).setInputFiles(rom('prueba-ps2-ipu-mitad.iso'))
+  await entrar(page, 'PlayStation 2')
+  await page.getByRole('button', { name: /^prueba-ps2-ipu-mitad, PlayStation 2/ }).first().click()
+  await expect(page.getByText('Cargando…')).toBeHidden({ timeout: 60_000 })
+  await page.getByRole('button', { name: 'Guardar rápido', exact: true }).click()
+  await expect(page.getByText('Guardado rápido', { exact: true })).toBeVisible({ timeout: 20_000 })
+  // Aún sin acabar
+  expect(['verde', 'rojo']).not.toContain(await fondo())
+  await expect.poll(() => fondo(), { timeout: 40_000 }).toBe('verde')
+  await page.getByRole('button', { name: 'Cargar rápido', exact: true }).click()
+  await expect(page.getByText('Guardado rápido cargado')).toBeVisible({ timeout: 20_000 })
+  await expect.poll(() => fondo(), { timeout: 10_000 }).not.toBe('verde')
+  await expect.poll(() => fondo(), { timeout: 40_000 }).toBe('verde')
+})
+
 test('PlayStation 2 y GameCube se juegan desde un fichero de Archivos, sin copiarlo (v0.136.0)', async ({ page, browserName }) => {
   test.skip(browserName === 'webkit', 'El WebKit de Linux no tiene OPFS')
   test.setTimeout(150_000)
@@ -4154,8 +4176,8 @@ test('la tarjeta gráfica pinta las disposiciones de DS igual que el 2D, píxel 
 })
 
 /** Color que domina en el centro de la pantalla (Nintendo 64 lo dibuja con WebGL y no da valores exactos). */
-async function tono(page: Page): Promise<string> {
-  const [r, g, b] = await colorCentral(page)
+async function tono(page: Page, donde?: [number, number]): Promise<string> {
+  const [r, g, b] = await (donde ? colorEn(page, ...donde) : colorCentral(page))
   const alto = (v: number) => v > 180
   const bajo = (v: number) => v < 70
   if (alto(r) && alto(g) && alto(b)) return 'blanco'
@@ -7218,8 +7240,8 @@ test('la letra de la app sigue el tamaño elegido en el iPhone, sin tocar el jue
  * Trucos con el motor de la app (v0.84.0): poner uno (el fondo del programa de prueba sale de la memoria y
  * el truco lo cambia a rojo), quitarlo y ver que vuelve lo de antes, y lo mismo con un estado guardado con él
  */
-async function probarTruco(page: Page, nombre: string) {
-  await expect.poll(() => tono(page), { timeout: 25_000 }).toBe('azul')
+async function probarTruco(page: Page, nombre: string, leer: () => Promise<string> = () => tono(page), sin = 'azul', con = 'rojo', aviso = true) {
+  await expect.poll(leer, { timeout: 25_000 }).toBe(sin)
   const cambiar = async (activo: boolean, aviso = false) => {
     await page.getByRole('button', { name: 'Menú' }).click()
     await page.getByRole('button', { name: /^Trucos/ }).click()
@@ -7231,32 +7253,32 @@ async function probarTruco(page: Page, nombre: string) {
     await expect(page.getByRole('switch', { name: nombre })).toHaveAttribute('aria-checked', activo ? 'true' : 'false')
     await page.getByRole('button', { name: 'Volver al menú' }).click()
     await page.getByRole('button', { name: 'Seguir jugando' }).click()
-    await expect.poll(() => tono(page), { timeout: 15_000 }).toBe(activo ? 'rojo' : 'azul')
+    await expect.poll(leer, { timeout: 15_000 }).toBe(activo ? con : sin)
   }
   const cargar = async (color: string) => {
     await page.getByRole('button', { name: 'Cargar rápido' }).click()
     await page.waitForTimeout(700)
-    await expect.poll(() => tono(page), { timeout: 15_000 }).toBe(color)
+    await expect.poll(leer, { timeout: 15_000 }).toBe(color)
   }
-  await cambiar(true, true)
+  await cambiar(true, aviso)
   await cambiar(false)
   // Guardado con el truco puesto: sin él, el estado vuelve limpio; con él, sigue puesto y se quita bien
   await cambiar(true)
   await page.getByRole('button', { name: 'Guardar rápido', exact: true }).click()
   await expect(page.getByText('Guardado rápido', { exact: true })).toBeVisible()
   await cambiar(false)
-  await cargar('azul')
+  await cargar(sin)
   await cambiar(true)
-  await cargar('rojo')
+  await cargar(con)
   await cambiar(false)
   // Un estado de antes de poner el truco, cargado con él puesto: el truco se pone y, al quitarlo, vuelve lo
   // de ese estado (v0.94.1)
   await page.getByRole('button', { name: 'Guardar rápido', exact: true }).click()
   await expect(page.getByText('Guardado rápido', { exact: true })).toBeVisible()
   await cambiar(true)
-  await cargar('rojo')
+  await cargar(con)
   await cambiar(false)
-  await cargar('azul')
+  await cargar(sin)
 }
 
 /** El fichero de trucos que descarga la app, de mentira; devuelve la dirección que ha pedido */
@@ -7270,6 +7292,81 @@ async function ponerFicheroTrucos(page: Page, sistema: string, indice: object, t
   return () => pedido
 }
 const unCht = (...trucos: [string, string][]) => `cheats = ${trucos.length}\n\n${trucos.map(([n, c], i) => `cheat${i}_desc = "${n}"\ncheat${i}_code = "${c}"\ncheat${i}_enable = false\n`).join('\n')}`
+
+/**
+ * Las consolas con trucos con programa (v0.181.0): el truco cambia una instrucción del juego, que es lo más delicado, porque lo que la app
+ * tenga traducido de ahí deja de valer al ponerlo y al quitarlo
+ */
+async function colorEn(page: Page, x: number, y: number): Promise<[number, number, number]> {
+  return page.getByTestId('pantalla').evaluate((c: HTMLCanvasElement, [x, y]: number[]) => {
+    const t = document.createElement('canvas')
+    t.width = c.width
+    t.height = c.height
+    const g = t.getContext('2d')!
+    g.drawImage(c, 0, 0)
+    const d = g.getImageData(Math.floor(c.width * x), Math.floor(c.height * y), 1, 1).data
+    return [d[0], d[1], d[2]] as [number, number, number]
+  }, [x, y])
+}
+/** «apagado» es el gris de los cuadros de los programas de prueba; «rojo», el mismo con el rojo al máximo */
+async function gris(page: Page, x: number, y: number): Promise<string> {
+  const [r, g, b] = await colorEn(page, x, y)
+  return r > 180 && g < 100 && b < 100 ? 'rojo' : Math.abs(r - g) < 12 && Math.abs(g - b) < 12 && r < 100 ? 'apagado' : `otro (${r}, ${g}, ${b})`
+}
+
+for (const c of [
+  {
+    consola: 'PlayStation 2', sistema: 'ps2', ficheros: ['prueba-ps2.iso'],
+    indice: { carpeta: 'ps2', nombres: ['Prueba (USA)', 'Prueba (Europe)'], ficheros: ['c/SLUS-00001_00000000', 'c/SLES-99999_6566EC8F'] },
+    texto: 'gametitle=Prueba\n[Cuadro rojo]\npatch=1,EE,201010B0,extended,800000FF\n\n[Otro fondo]\npatch=1,EE,20100098,extended,3C0A8000\n',
+    pedido: 'pcsx2_cheats_collection/main/cheats/SLES-99999_6566EC8F.pnach', titulo: 'Prueba (Europe)',
+  },
+  {
+    consola: 'GameCube', sistema: 'gc', ficheros: ['prueba-gc.iso'],
+    indice: { carpeta: 'gc', nombres: ['Prueba (Europe)', 'Prueba (USA)'], ficheros: ['ZPCP99', 'ZPCE99'] },
+    texto: '# ZPCE99 - Prueba\n[ActionReplay]\n$Cuadros rojos\n040052C8 3FA0FF40\n[Gecko]\n$Con código nuevo [Autor]\nC20052C8 00000001\n3FA0FF40 00000000\n',
+    pedido: 'Data/Sys/GameSettings/ZPC', titulo: 'Prueba',
+  },
+  {
+    consola: 'PSP', sistema: 'psp', ficheros: ['prueba-psp.iso'],
+    indice: { carpeta: 'Sony - PlayStation Portable', nombres: ['Prueba [ULUS-00000]', 'Prueba [PUCH-00001]'] },
+    texto: unCht(['Fondo azul', '_L 0x2000504C 0x3C02FFC0']),
+    pedido: 'Prueba [PUCH-00001].cht', titulo: 'Prueba [PUCH-00001]',
+  },
+  {
+    consola: 'Dreamcast', sistema: 'dc', ficheros: ['prueba-dc.gdi', 'prueba-dc-01.bin', 'prueba-dc-02.raw', 'prueba-dc-03.bin'],
+    indice: { carpeta: 'Sega - Dreamcast', nombres: ['Prueba (USA)', 'Prueba (Europe)'], series: { T00000N: 'Prueba (Europe)' } },
+    texto: unCht(['Fondo rojo', '02011FEC+FFC00000']),
+    pedido: 'Prueba (Europe).cht', titulo: 'Prueba (Europe)',
+  },
+]) {
+  test(`${c.consola}: trucos de la versión del disco, que se quitan y no se quedan en los estados (v0.181.0)`, async ({ page, browserName }) => {
+    test.skip(browserName === 'webkit', SIN_WEBGL_HILO)
+    test.setTimeout(180_000)
+    const pedido = await ponerFicheroTrucos(page, c.sistema, c.indice, c.texto)
+    await page.goto('/')
+    await selector(page).setInputFiles(c.ficheros.map(rom))
+    await expect(page.getByText(`Juego añadido a ${c.consola}`)).toBeVisible({ timeout: 20_000 })
+    await entrar(page, c.consola)
+    await page.getByRole('button', { name: new RegExp(`^${c.ficheros[0].replace(/\.\w+$/, '')}, `) }).first().click()
+    await expect(page.getByText('Cargando…')).toBeHidden({ timeout: 60_000 })
+    await expect.poll(() => page.evaluate(() => localStorage.getItem('puchiemulator-registro') ?? '')).toMatch(/Rendimiento|Código del disco|Arranque de GameCube/)
+    const leer = c.sistema === 'gc' ? () => gris(page, 60 / 640, 240 / 480) : () => tono(page, c.sistema === 'ps2' ? undefined : [0.02, 0.98])
+    const [sin, con] = c.sistema === 'ps2' ? ['verde', 'rojo'] : c.sistema === 'dc' ? ['azul', 'rojo'] : c.sistema === 'psp' ? ['rojo', 'azul'] : ['apagado', 'rojo']
+    await expect.poll(leer, { timeout: 40_000 }).toBe(sin)
+    await page.getByRole('button', { name: 'Menú' }).click()
+    await page.getByRole('button', { name: /^Trucos/ }).click()
+    await expect(page.getByText(`De «${c.titulo}`)).toBeVisible()
+    expect(pedido()).toContain(c.pedido)
+    const nombres = await page.getByTestId('trucos').getByRole('switch').evaluateAll((l) => l.map((x) => x.getAttribute('aria-label')!))
+    await page.getByRole('button', { name: 'Volver al menú' }).click()
+    await page.getByRole('button', { name: 'Seguir jugando' }).click()
+    await probarTruco(page, nombres[0], leer, sin, con)
+    // Una instrucción del bucle principal en PlayStation 2, y código nuevo al que salta el juego (Gecko, C2) en GameCube
+    const azul = async () => ((await colorEn(page, 0.02, 0.98))[2] > 90 ? 'con azul' : 'sin azul')
+    if (nombres[1]) await probarTruco(page, nombres[1], c.sistema === 'ps2' ? azul : leer, c.sistema === 'ps2' ? 'con azul' : sin, c.sistema === 'ps2' ? 'sin azul' : con, false)
+  })
+}
 
 test('Nintendo 64: trucos de la región y la revisión del cartucho, que se quitan y no se quedan en los estados (v0.84.0)', async ({ page, browserName }) => {
   test.skip(browserName === 'webkit', SIN_WEBGL_HILO)
@@ -9532,6 +9629,24 @@ test('GameCube: un juego a 60 que no llega a su velocidad dibuja la mitad de im�
   const detalle = async () => (await deRegistro(page, 'Rendimiento')).map((r) => r.detalle ?? {}).filter((d) => d.menosImagenes === 1 && d.imagenesSinDibujar > 0.2).length
   await expect.poll(detalle, { timeout: 100_000 }).toBeGreaterThan(0)
 })
+
+for (const [cuantos, pone] of [['uno', ''], ['dos hilos', 'dosHilosGc']])
+  test(`GameCube: una copia de la imagen encima de la cola de órdenes no borra las que quedan por leer, con ${cuantos} (v0.181.0)`, async ({ page, browserName }) => {
+    const nucleo = fileURLToPath(new URL('../../public/nucleos/dolphin.wasm', import.meta.url))
+    test.skip(!existsSync(nucleo), 'Sin el núcleo de Dolphin')
+    test.skip(browserName === 'webkit', SIN_WEBGL_HILO)
+    test.setTimeout(120_000)
+    if (pone) await page.addInitScript((k) => localStorage.setItem('puchiemulator-ajustes', JSON.stringify({ bienvenidaVista: true, ultimaCopia: Date.now(), [k]: true })), pone)
+    await page.goto('/')
+    await selector(page).setInputFiles(rom('prueba-gc-cola.iso'))
+    await expect(page.getByText('Juego añadido a GameCube')).toBeVisible({ timeout: 20_000 })
+    await entrar(page, 'GameCube')
+    await page.getByRole('button', { name: /^prueba-gc-cola, GameCube/ }).first().click()
+    await expect(page.getByText('Cargando…')).toBeHidden({ timeout: 90_000 })
+    // Resident Evil esperaba para siempre: el fondo, en su azul oscuro; en rojo si la copia ha borrado lo que venía detrás
+    const cerca = (a: number[], b: number[]) => a.every((v, i) => Math.abs(v - b[i]) <= 20)
+    await expect.poll(async () => cerca(await colorEn(page, 0.5, 0.02), [24, 24, 64]), { timeout: 40_000 }).toBe(true)
+  })
 
 test('GameCube: un juego que vacía la caché de los 4 GB de direcciones al arrancar no se queda en negro (v0.171.0)', async ({ page, browserName }) => {
   const nucleo = fileURLToPath(new URL('../../public/nucleos/dolphin.wasm', import.meta.url))

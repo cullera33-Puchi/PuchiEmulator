@@ -944,10 +944,10 @@ index 0000000..65f56b3
 +extern int puchiAjustes[8];
 diff --git a/core/rec-wasm/puchi_base.cpp b/core/rec-wasm/puchi_base.cpp
 new file mode 100644
-index 0000000..f3da7dc
+index 0000000..cccb47f
 --- /dev/null
 +++ b/core/rec-wasm/puchi_base.cpp
-@@ -0,0 +1,132 @@
+@@ -0,0 +1,131 @@
 +// PuchiEmulator: lo que Flycast pide al sistema y aquí no existe (memoria protegida, red, hilos)
 +#include "types.h"
 +#include "puchi.h"
@@ -1015,24 +1015,23 @@ index 0000000..f3da7dc
 +void common_linux_setup() {}
 +void os_SetThreadName(const char *name) {}
 +
-+// Trucos de la app (nucleos/trucos.h): la RAM de la consola, en su orden (el byte bajo primero)
-+extern "C" uint32_t puchi_leer(uint32_t dir, int tam)
++// Trucos de la app (v0.181.0, nucleos/trucos_prog.h): la RAM de la consola, en su orden (el byte bajo primero)
++extern "C" uint8_t *puchi_trucos_ram(uint32_t *tam)
 +{
-+	dir &= RAM_MASK;
-+	if (&mem_b[0] == nullptr || dir + tam > RAM_SIZE)
-+		return 0;
-+	u32 v = 0;
-+	memcpy(&v, &mem_b[dir], tam);
-+	return v;
++	*tam = RAM_SIZE;
++	return &mem_b[0];
 +}
-+extern "C" void puchi_escribir(uint32_t dir, uint32_t valor, int tam)
++extern "C" bool puchi_trucos_sitio(uint32_t dir, uint32_t tam, uint32_t *off)
 +{
-+	dir &= RAM_MASK;
-+	if (&mem_b[0] == nullptr || dir + tam > RAM_SIZE)
-+		return;
-+	memcpy(&mem_b[dir], &valor, tam);
-+	puchiEscrito(&mem_b[dir], tam);
++	// El área 3, por cualquiera de sus espejos (P0, P1 y P2)
++	*off = dir & RAM_MASK;
++	return (dir & 0x1C000000) == 0x0C000000 && tam <= RAM_SIZE - *off;
 +}
++extern "C" void puchi_trucos_cambia(uint32_t off, uint32_t tam)
++{
++	puchiEscrito(&mem_b[off], tam);
++}
++extern "C" uint32_t puchi_trucos_botones(void) { return 0; }
 +
 +// Sin red: ni módem ni adaptador
 +namespace net::modbba

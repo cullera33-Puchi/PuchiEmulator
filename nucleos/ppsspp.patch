@@ -2623,7 +2623,7 @@ index 3fd90a5..48047bb 100644
  		extern GLuint g_defaultFBO;
  		g_defaultFBO = hw_render_.get_current_framebuffer();
 diff --git a/libretro/libretro.cpp b/libretro/libretro.cpp
-index 2bc9921..5a99048 100644
+index 2bc9921..d547e0a 100644
 --- a/libretro/libretro.cpp
 +++ b/libretro/libretro.cpp
 @@ -82,6 +82,13 @@
@@ -2640,18 +2640,35 @@ index 2bc9921..5a99048 100644
  #define SAMPLERATE 44100
  
  /* AUDIO output buffer */
-@@ -132,6 +139,10 @@ namespace Libretro
+@@ -132,6 +139,27 @@ namespace Libretro
  
     bool g_pendingBoot = false;
     std::string g_bootErrorString;
 +#ifdef __EMSCRIPTEN__
 +   // Por qué no ha arrancado el juego (v0.88.1), o vacío
 +   extern "C" __attribute__((used, export_name("puchi_error"))) const char *puchi_error() { return g_bootErrorString.c_str(); }
++   // Trucos de la app (v0.181.0, nucleos/trucos_prog.h): la RAM del juego, cuando ya está arrancado y sin un estado por cargar
++   extern "C" uint8_t *puchi_trucos_ram(uint32_t *tam) {
++      if (g_pendingBoot || unserialize_data || !gpu || !Memory::IsActive() || !currentMIPS)
++         return nullptr;
++      *tam = Memory::g_MemorySize;
++      return Memory::GetPointerWriteUnchecked(0x08000000);
++   }
++   extern "C" bool puchi_trucos_sitio(uint32_t dir, uint32_t tam, uint32_t *off) {
++      *off = (dir & 0x3FFFFFFF) - 0x08000000;
++      return *off < Memory::g_MemorySize && tam <= Memory::g_MemorySize - *off;
++   }
++   // Lo traducido de ese sitio se quita al seguir, como cuando lo pide el juego
++   extern "C" void puchi_trucos_cambia(uint32_t off, uint32_t tam) {
++      const u32 lo = off & ~3u;
++      currentMIPS->InvalidateICacheRangeDeferred(0x08000000 + lo, (off + tam - lo + 3) & ~3u);
++   }
++   extern "C" uint32_t puchi_trucos_botones(void) { return __CtrlPeekButtons(); }
 +#endif
  
     // Rumble: hand PPSSPP's emulated vibration (set by the CwCheat 0xA0/0xA1
     // codes, which plugins can drive by writing to RAM) to the frontend.
-@@ -628,7 +639,11 @@ static void check_variables(CoreParameter &coreParam)
+@@ -628,7 +656,11 @@ static void check_variables(CoreParameter &coreParam)
         g_Config.iCpuCore = (int)CPUCore::IR_INTERPRETER;
     }
  #else
@@ -2664,7 +2681,7 @@ index 2bc9921..5a99048 100644
  #endif
  
     var.key = "ppsspp_fast_memory";
-@@ -746,7 +761,13 @@ static void check_variables(CoreParameter &coreParam)
+@@ -746,7 +778,13 @@ static void check_variables(CoreParameter &coreParam)
     {
        iInternalResolution_prev = g_Config.iInternalResolution;
  
@@ -2679,7 +2696,7 @@ index 2bc9921..5a99048 100644
           g_Config.iInternalResolution = 1;
        else if (!strcmp(var.value, "960x544"))
           g_Config.iInternalResolution = 2;
-@@ -1160,8 +1181,8 @@ static void check_variables(CoreParameter &coreParam)
+@@ -1160,8 +1198,8 @@ static void check_variables(CoreParameter &coreParam)
  
     if (g_Config.iInternalResolution != iInternalResolution_prev && backend != RETRO_HW_CONTEXT_NONE)
     {
@@ -2690,7 +2707,7 @@ index 2bc9921..5a99048 100644
  
        if (gpu)
        {
-@@ -1169,9 +1190,10 @@ static void check_variables(CoreParameter &coreParam)
+@@ -1169,9 +1207,10 @@ static void check_variables(CoreParameter &coreParam)
           retro_get_system_av_info(&avInfo);
           environ_cb(RETRO_ENVIRONMENT_SET_SYSTEM_AV_INFO, &avInfo);
           updateAvInfo = false;
@@ -2703,7 +2720,7 @@ index 2bc9921..5a99048 100644
        }
     }
  
-@@ -1394,13 +1416,13 @@ void retro_get_system_av_info(struct retro_system_av_info *info)
+@@ -1394,13 +1433,13 @@ void retro_get_system_av_info(struct retro_system_av_info *info)
  
     _dbg_assert_(g_Config.iInternalResolution != 0);
  
@@ -2722,7 +2739,7 @@ index 2bc9921..5a99048 100644
  
     info->geometry.aspect_ratio = (float)info->geometry.base_width / (float)info->geometry.base_height;
  
-@@ -1453,11 +1475,20 @@ void Libretro::GetFrameSize(unsigned *width, unsigned *height)
+@@ -1453,11 +1492,20 @@ void Libretro::GetFrameSize(unsigned *width, unsigned *height)
  
  unsigned retro_api_version(void) { return RETRO_API_VERSION; }
  
@@ -2743,7 +2760,7 @@ index 2bc9921..5a99048 100644
     static void EmuFrame() {
        ctx->SetRenderTarget();
        Draw::DrawContext *draw = ctx->GetDrawContext();
-@@ -1482,20 +1513,26 @@ namespace Libretro {
+@@ -1482,20 +1530,26 @@ namespace Libretro {
           break;
        }
  
@@ -2773,7 +2790,7 @@ index 2bc9921..5a99048 100644
           gpu->CopyDisplayToOutput(displayLayoutConfig);
        }
  
-@@ -1636,7 +1673,11 @@ bool retro_load_game(const struct retro_game_info *game) {
+@@ -1636,7 +1690,11 @@ bool retro_load_game(const struct retro_game_info *game) {
     Core_SetGraphicsContext(ctx);
     SetGPUBackend((GPUBackend)g_Config.iGPUBackend);
  
@@ -2785,7 +2802,7 @@ index 2bc9921..5a99048 100644
  
     // default to interpreter to allow startup in platforms w/o JIT capability
     // TODO: I guess we should auto detect? And also, default to IR Interpreter...
-@@ -1650,6 +1691,10 @@ bool retro_load_game(const struct retro_game_info *game) {
+@@ -1650,6 +1708,10 @@ bool retro_load_game(const struct retro_game_info *game) {
     coreParam.graphicsContext = ctx;
     coreParam.gpuCore         = ctx->GetGPUCore();
     check_variables(coreParam);
@@ -2796,7 +2813,7 @@ index 2bc9921..5a99048 100644
  
     // TODO: OpenGL goes black when inited with software rendering,
     // therefore start without, set back after init, and reset.
-@@ -1722,6 +1767,7 @@ void retro_unload_game(void) {
+@@ -1722,6 +1784,7 @@ void retro_unload_game(void) {
  }
  
  void retro_reset(void) {
@@ -2804,7 +2821,7 @@ index 2bc9921..5a99048 100644
     // EmuFrame() must not run while the core is torn down; retro_run()
     // restarts the thread.
     if (Libretro::useEmuThread)
-@@ -1920,10 +1966,23 @@ void retro_run(void) {
+@@ -1920,10 +1983,23 @@ void retro_run(void) {
        }
     }
     else
@@ -2829,7 +2846,7 @@ index 2bc9921..5a99048 100644
     upload_output_audio_buffer();
  }
  
-@@ -1973,6 +2032,7 @@ bool retro_serialize(void *data, size_t size) {
+@@ -1973,6 +2049,7 @@ bool retro_serialize(void *data, size_t size) {
  }
  
  bool retro_unserialize(const void *data, size_t size) {

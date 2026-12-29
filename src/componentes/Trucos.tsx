@@ -12,8 +12,8 @@ import { normalizar } from '../lib/biblioteca'
 import { registrar } from '../lib/registro'
 import type { Sistema } from '../lib/sistemas'
 import { listaNeoGeo } from '../lib/biblioteca'
-import { buscarNeoGeo, buscarNeoGeoPorNombre, buscarPorSerie, buscarPorSerieSaturn, buscarTrucos, descargarTrucos, elegirTrucos, esDeRol, juntarTrucos, limpiarCodigo, paisSaturn, porVersion, versionN64, type FicheroTrucos, type PaisJuego } from '../lib/trucos'
-import { conMotorPropio } from '../lib/codigosTrucos'
+import { buscarNeoGeo, buscarNeoGeoPorNombre, buscarPorSerie, buscarPorSerieSaturn, buscarPorDisco, buscarTrucos, descargarTrucos, elegirTrucos, esDeRol, juntarTrucos, limpiarCodigo, paisSaturn, porVersion, versionN64, type FicheroTrucos, type PaisJuego } from '../lib/trucos'
+import { conMotorPropio, conPrograma } from '../lib/codigosTrucos'
 import { Interruptor, useInterfaz } from './Interfaz'
 
 /** Cuántos trucos se pintan como mucho a la vez: un fichero puede traer más de mil */
@@ -26,6 +26,8 @@ interface Props {
    * (v0.84.0), para buscar los trucos de esa versión. `region`: la del disco del Mega CD. `romset`: el de Neo Geo
    */
   juego: { id: string; nombre: string; sistema: Sistema; serie?: string; region?: 'U' | 'E' | 'J'; romset?: string }
+  /** PlayStation 2 (v0.181.0): la suma del ejecutable del disco, que dice la versión exacta; en GameCube, la revisión («r1») */
+  suma?: () => Promise<string>
   /** Manda los trucos al juego en marcha; devuelve los que no caben en esta consola */
   alPoner: (trucos: Truco[]) => Promise<{ fuera: Truco[] }>
   alVolver: () => void
@@ -37,9 +39,19 @@ const EJEMPLO: Partial<Record<Sistema, string>> = {
   saturn: 'Action Replay: 16054334 0009',
   mcd: 'Dirección y valor: FF1512:03E7',
   neogeo: 'Dirección y valor: 10E008:09',
+  ps2: 'Descifrado: 203E5C58 0000270F, o una línea patch= de PCSX2',
+  gc: 'Gecko o Action Replay descifrado: 040F2E3C 60000000',
+  psp: 'CWCheat: _L 0x20123456 0x000003E7',
+  dc: 'Action Replay: 02123456 000003E7',
 }
 
 const PAIS: Record<PaisJuego, string> = { U: 'Estados Unidos', E: 'Europa', J: 'Japón', S: 'España', F: 'Francia', D: 'Alemania', I: 'Italia', A: 'Australia' }
+
+const PUBLICOS: Partial<Record<Sistema, string>> = {
+  neogeo: 'público de FinalBurn Neo',
+  ps2: 'público de PCSX2 o de CheatDevicePS2',
+  gc: 'público de Dolphin',
+}
 
 const tituloDe = (f: FicheroTrucos) => f.titulo ?? nombreVisible(f.nombre)
 
@@ -47,7 +59,7 @@ type Fase = 'cargando' | 'buscando' | 'elegir' | 'lista' | 'sin-conexion'
 
 const campo = 'block w-full rounded-xl bg-zinc-800 px-3 py-2.5 texto-16 text-white outline-none placeholder:text-zinc-500'
 
-export function Trucos({ juego, alPoner, alVolver }: Props) {
+export function Trucos({ juego, suma, alPoner, alVolver }: Props) {
   const { avisar, confirmar } = useInterfaz()
   const [datos, setDatos] = useState<TrucosJuego>({ id: juego.id, trucos: [], fecha: 0 })
   const [fase, setFase] = useState<Fase>('cargando')
@@ -114,6 +126,8 @@ export function Trucos({ juego, alPoner, alVolver }: Props) {
       // PlayStation (v0.51.0): primero por el código del disco, que dice la versión exacta (región e idioma)
       if (automatica && juego.serie && juego.sistema === 'psx' && usarVersion(await buscarPorSerie(juego.serie), base)) return
       if (automatica && juego.serie && juego.sistema === 'saturn' && usarVersion(await buscarPorSerieSaturn(juego.serie), base)) return
+      // PlayStation 2, GameCube, PSP y Dreamcast (v0.181.0): por el código del disco; por el nombre nunca se elige solo
+      if (automatica && conPrograma(juego.sistema) && usarVersion(await buscarPorDisco(juego.sistema, { serie: juego.serie, suma: await suma?.(), nombre: juego.nombre }), base)) return
       const lista = await buscarTrucos(juego.sistema, texto)
       // Nintendo 64, Saturn y Mega CD (v0.84.0): por el nombre, los de la misma región y revisión
       if (automatica && ['n64', 'saturn', 'mcd'].includes(juego.sistema)) {
@@ -125,7 +139,7 @@ export function Trucos({ juego, alPoner, alVolver }: Props) {
         return
       }
       // En PlayStation, por el nombre no se elige solo: cada región tiene sus direcciones (v0.51.0)
-      const segura = automatica && juego.sistema !== 'psx' ? elegirTrucos(texto, lista) : null
+      const segura = automatica && juego.sistema !== 'psx' && !conPrograma(juego.sistema) ? elegirTrucos(texto, lista) : null
       if (segura) return usarFichero(segura, base)
       setCandidatos(lista)
       setFase('elegir')
@@ -385,7 +399,7 @@ export function Trucos({ juego, alPoner, alVolver }: Props) {
         </div>
       )}
 
-      <p className="pie-grupo mt-3">Los trucos vienen del archivo {juego.sistema === 'neogeo' ? 'público de FinalBurn Neo' : 'libre de libretro (CC BY-SA 4.0)'}, en inglés y tal como están. Si uno no hace nada, puede ser de otra versión del juego.</p>
+      <p className="pie-grupo mt-3">Los trucos vienen del archivo {PUBLICOS[juego.sistema] ?? 'libre de libretro (CC BY-SA 4.0)'}, en inglés y tal como están. Si uno no hace nada, puede ser de otra versión del juego.</p>
       <button className="boton-texto mt-2 w-full py-2" onClick={alVolver}>
         Volver al menú
       </button>

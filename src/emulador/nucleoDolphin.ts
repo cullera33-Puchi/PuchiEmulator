@@ -74,6 +74,8 @@ interface ModuloDolphin extends ModuloConTraductor {
   _gc_hz(): number
   _gc_tarjeta_volcar(): number
   _gc_reiniciar(): number
+  _gc_trucos?(texto: number): void
+  _gc_revision?(): number
   _gc_error(): number
   _gc_id(): number
   _gc_medida(cual: number): number
@@ -135,6 +137,8 @@ const INTENTO_AVISO_DOL = 8
 /** Con dos discos (v0.175.0), cuántas veces se pasa a buscar el ejecutable del otro antes de seguir como con uno */
 const MAX_CAMBIOS_DE_DOL = 6
 const MAX_CAMBIOS_DOL = 12
+/** Veces que un truco puede cambiar la misma función antes de dejarla en el intérprete (los hay que la cambian con un botón) */
+const MAX_CAMBIOS_TRUCO = 6
 const AVISOS_CAMBIO_DOL = 4
 /**
  * Si el hilo del traductor no entrega el ejecutable en este tiempo (v0.81.14), se traduce aquí, como antes: que
@@ -189,7 +193,7 @@ const CARPETA_CACHE = '/usuario/Cache'
 const ES_LISTA_SOMBREADORES = /^[\w-]+\.(uidcache|copias)$/
 
 /** Medida acumulada del núcleo (`gc_medida`) */
-const MEDIDA = { msConsola: 0, msGpu: 1, dibujos: 2, sombreadores: 3, discoKb: 4, presentadas: 5, campos: 6, dspCrc: 7, axListas: 8, aiBloques: 9, aiMax: 10, msGpuHilo: 11, msEsperaGpu: 12, dosHilos: 13, listaSombreadores: 14, msListaSombreadores: 15, kbParametros: 16, kbVertices: 17, glOrdenes: 18, sombModo: 23, sombDiferidos: 24, sombListos: 25, sombSaltados: 26, sombPendientes: 27, msSombPedir: 28, msSombConsulta: 29, msSombTerminar: 30, msSombMax: 31, sombFallidos: 32, paletas: 33, texNuevas: 34, copiasReusadas: 35, orden: 36, avisosDibujo: 37, avisosEsperados: 38, lecturasDibujo: 39, glLotes: 40, glDibujos: 41, glFundidos: 42, glSubidas: 43, listaPendientes: 44, alfaSinPoner: 45, kbSubidos: 46, msLotes: 47, msEntrega: 48, carasUnidas: 49, saltadas: 50, copiasSueltas: 51, rematadas: 52, sinAhorro: 53, escala: 57, estrenos: 58, estrenosAplazados: 59, msEstreno: 60, msEstrenoMax: 61, pasadas: 62, despertares: 70, copiasRotas: 72, apartes: 73, pegados: 74, juntados: 78, estrenosEsperados: 85, sombDirectos: 86, msSombDirectos: 87, msSombDirectosMax: 88, cortes: 89, copiasPedidas: 90, panoramico: 91 } as const
+const MEDIDA = { msConsola: 0, msGpu: 1, dibujos: 2, sombreadores: 3, discoKb: 4, presentadas: 5, campos: 6, dspCrc: 7, axListas: 8, aiBloques: 9, aiMax: 10, msGpuHilo: 11, msEsperaGpu: 12, dosHilos: 13, listaSombreadores: 14, msListaSombreadores: 15, kbParametros: 16, kbVertices: 17, glOrdenes: 18, sombModo: 23, sombDiferidos: 24, sombListos: 25, sombSaltados: 26, sombPendientes: 27, msSombPedir: 28, msSombConsulta: 29, msSombTerminar: 30, msSombMax: 31, sombFallidos: 32, paletas: 33, texNuevas: 34, copiasReusadas: 35, orden: 36, avisosDibujo: 37, avisosEsperados: 38, lecturasDibujo: 39, glLotes: 40, glDibujos: 41, glFundidos: 42, glSubidas: 43, listaPendientes: 44, alfaSinPoner: 45, kbSubidos: 46, msLotes: 47, msEntrega: 48, carasUnidas: 49, saltadas: 50, copiasSueltas: 51, rematadas: 52, sinAhorro: 53, escala: 57, estrenos: 58, estrenosAplazados: 59, msEstreno: 60, msEstrenoMax: 61, pasadas: 62, despertares: 70, copiasRotas: 72, apartes: 73, pegados: 74, juntados: 78, estrenosEsperados: 85, sombDirectos: 86, msSombDirectos: 87, msSombDirectosMax: 88, cortes: 89, copiasPedidas: 90, panoramico: 91, trucosCodigo: 92 } as const
 /**
  * Dos hilos con las órdenes en orden (v0.95.1): lo que tarda la consola en cada orden de dibujo, en dieciseisavos de
  * lo que dice Dolphin (16: lo de siempre). Decide cuándo sabe el juego que el dibujo ha acabado
@@ -326,7 +330,10 @@ export class NucleoDolphin implements NucleoMotor {
   private cambiosDol = 0
   /** Las funciones que han cambiado, y las que se dejan fuera por cambiar más de una vez */
   private readonly cambiosEn = new Map<number, number>()
-  private readonly tapadosDol: Tramo[] = []
+  private tapadosDol: Tramo[] = []
+  /** Lo mismo con lo que cambian los trucos (v0.181.0): se olvida al cambiar la lista */
+  private trucosCodigo = 0
+  private readonly cambiosTruco = new Map<number, number>()
   private dolDelDisco: Uint8Array | null = null
   private avisoDol = false
   private textoDiferencia = ''
@@ -754,14 +761,19 @@ export class NucleoDolphin implements NucleoMotor {
     a.cerrar()
     this.aparte = null
     this.traductorAparte = null
-    this.cambiosDol++
+    // Lo que cambia un truco no es que el juego no pare de cambiar: ni cuenta ni se queda en el intérprete a la segunda
+    const trucos = this.m._gc_medida(MEDIDA.trucosCodigo)
+    const deTruco = trucos > this.trucosCodigo
+    this.trucosCodigo = trucos
+    if (!deTruco) this.cambiosDol++
     // Lo que ni cogiéndolo de la memoria queda igual está en una página de datos: fuera a la primera
     if (distintas.length) this.adoptar()
     const datos = new Set(tramosDistintos(this.m, distintas))
     for (const t of distintas.length ? distintas : a.funcionesEn(dir)) {
-      const veces = (this.cambiosEn.get(t.dir) ?? 0) + 1
-      this.cambiosEn.set(t.dir, veces)
-      if (veces > 1 || datos.has(t)) this.tapadosDol.push(t)
+      const cuenta = deTruco ? this.cambiosTruco : this.cambiosEn
+      const veces = (cuenta.get(t.dir) ?? 0) + 1
+      cuenta.set(t.dir, veces)
+      if (veces > (deTruco ? MAX_CAMBIOS_TRUCO : 1) || datos.has(t)) this.tapadosDol.push(t)
     }
     // Si son muchas, el juego estaba a medias de algo: solo para esta partida
     if (datos.size && datos.size <= MAX_TAPADOS_APRENDIDOS) {
@@ -1427,8 +1439,31 @@ export class NucleoDolphin implements NucleoMotor {
   }
   ponerMando(): void {}
   puntero(): void {}
-  ponerTrucos(): number {
-    return 0
+  /**
+   * La lista entera, un programa por línea (v0.181.0). Un truco que cambia código del juego hace que se traduzca otra vez, y esos
+   * cambios los ha pedido el usuario: no cuentan para dar una función por datos ni para dejar de traducir
+   */
+  ponerTrucos(codigos: string[]): number {
+    if (!this.m._gc_trucos) return 0
+    // Con ccall iría en la pila, y una lista de trucos puede no caber
+    const texto = new TextEncoder().encode(codigos.map((c) => c.replace(/^#/, '')).join('\n'))
+    const p = this.m._malloc(texto.length + 1)
+    if (!p) return 0
+    // El otro hilo puede haber ampliado la memoria: un texto de más pone al día la vista
+    this.m.ccall('gc_revision', 'number', ['string'], ['x'])
+    this.m.HEAPU8.set(texto, p)
+    this.m.HEAPU8[p + texto.length] = 0
+    this.m._gc_trucos(p)
+    this.m._free(p)
+    // Lo que se había dejado en el intérprete por un truco, a traducirse otra vez
+    this.tapadosDol = this.tapadosDol.filter((t) => (this.cambiosTruco.get(t.dir) ?? 0) <= MAX_CAMBIOS_TRUCO)
+    this.cambiosTruco.clear()
+    return codigos.length
+  }
+
+  /** La revisión del disco, para los trucos que son de una sola: «r2» */
+  sumaDisco(): string {
+    return this.m._gc_revision ? `r${this.m._gc_revision()}` : ''
   }
 
   /** Los discos del juego (v0.175.0). El puesto puede haber cambiado solo: Dolphin pone el otro cuando el juego lo pide */

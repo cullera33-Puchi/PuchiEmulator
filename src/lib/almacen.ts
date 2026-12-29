@@ -941,13 +941,15 @@ export async function importarNotas(notas: Nota[]): Promise<void> {
 
 /**
  * Recupera favorito y estado de una copia en los juegos que están en la biblioteca. El diario va con el estado (v0.153.0):
- * un juego que queda terminado o abandonado y no está en él entra, y uno que deja de estarlo sale.
+ * un juego que queda terminado o abandonado y no está en él entra, y uno que deja de estarlo sale. Lo terminado después de
+ * `creada`, cuando se hizo la copia, se queda como está.
  */
-export async function aplicarFichas(fichas: FichaJuego[]): Promise<number> {
+export async function aplicarFichas(fichas: FichaJuego[], creada = Infinity): Promise<number> {
   let n = 0
   for (const f of fichas) {
     const r = await modificarConDiario(f.id, (j, e) => {
       if (!j) return {}
+      if (e && e.fecha > creada && e.estado === j.estado) return { juego: { ...j, favorito: f.favorito } }
       const juego: Juego = { ...j, favorito: f.favorito, estado: f.estado, terminado: f.terminado }
       if (f.estado !== 'terminado' && f.estado !== 'abandonado') return { juego, entrada: e ? null : undefined }
       if (e?.estado === f.estado) return { juego }

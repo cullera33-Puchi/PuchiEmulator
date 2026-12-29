@@ -9,7 +9,8 @@
  */
 import { buscarEn, elegirAutomatica, palabras, type Candidato } from './caratulas'
 import type { Truco } from './almacen'
-import { conMotorPropio, leerIniTrucos, ordenesDe, repartirMegaDrive, textoOrdenes } from './codigosTrucos'
+import { conMotorPropio, conPrograma, leerIniTrucos, ordenesDe, repartirMegaDrive, textoOrdenes } from './codigosTrucos'
+import { leerBasePs2, leerChtMemoria, leerIniDolphin, leerPnach } from './ficherosTrucos'
 import type { Sistema } from './sistemas'
 
 /** Consolas con trucos y su carpeta en el archivo. La DS aplica cada truco una sola vez y no deja quitarlo */
@@ -30,6 +31,11 @@ export const CARPETAS_TRUCOS: Partial<Record<Sistema, string>> = {
   mcd: 'Sega - Mega-CD - Sega CD',
   // Neo Geo (v0.84.0): del archivo público de FinalBurn Neo, un fichero por romset
   neogeo: 'FBNeo-cheats',
+  // Con programas (v0.181.0). PlayStation 2: la colección de .pnach por versión y la base de CheatDevicePS2; GameCube: Dolphin
+  ps2: 'ps2',
+  gc: 'gc',
+  psp: 'Sony - PlayStation Portable',
+  dc: 'Sega - Dreamcast',
 }
 
 export const tieneTrucos = (s: Sistema) => s in CARPETAS_TRUCOS
@@ -47,6 +53,10 @@ const LIMITES: Partial<Record<Sistema, { largo: number; partir: boolean }>> = {
   nes: { largo: 1000, partir: true },
 }
 const SIN_TOPE = 4000
+/** En las consolas con programas hay códigos de cientos de líneas: cortarlos los rompería */
+const TOPE_PROGRAMA = 80000
+/** Lo que admite el motor de programas entre todos los puestos (TRP_ORDENES) */
+const MAX_ORDENES_PUESTAS = 16000
 
 /** Un código limpio: sin espacios a los lados ni saltos de línea (que algunos pegan) */
 export function limpiarCodigo(codigo: string): string {
@@ -64,6 +74,7 @@ export function limpiarCodigo(codigo: string): string {
  */
 export function envios(trucos: Truco[], sistema: Sistema): { codigos: string[]; fuera: Truco[] } {
   const { largo, partir } = LIMITES[sistema] ?? { largo: SIN_TOPE, partir: false }
+  let puestas = 0
   const codigos: string[] = []
   const fuera: Truco[] = []
   for (const t of trucos) {
@@ -72,8 +83,10 @@ export function envios(trucos: Truco[], sistema: Sistema): { codigos: string[]; 
     if (!c) continue
     if (conMotorPropio(sistema)) {
       const ordenes = ordenesDe(c, sistema)
-      if (ordenes) codigos.push(textoOrdenes(ordenes))
-      else fuera.push(t)
+      if (ordenes && puestas + ordenes.length <= MAX_ORDENES_PUESTAS) {
+        puestas += ordenes.length
+        codigos.push(textoOrdenes(ordenes))
+      } else fuera.push(t)
       continue
     }
     if (sistema === 'md') {
@@ -118,7 +131,7 @@ function valor(v: string): string {
  * Lee un fichero de trucos de libretro (.cht): «cheatN_desc», «cheatN_code» y «cheatN_enable». Los
  * que no tienen código (los de búsqueda en memoria de RetroArch) se dejan fuera.
  */
-export function leerCht(texto: string): Truco[] {
+export function leerCht(texto: string, tope = SIN_TOPE): Truco[] {
   const porNumero = new Map<number, { nombre?: string; codigo?: string; activo?: boolean }>()
   for (const linea of texto.split(/\r?\n/)) {
     const m = /^\s*cheat(\d+)_(desc|code|enable)\s*=\s*(.*)$/.exec(linea)
@@ -133,8 +146,8 @@ export function leerCht(texto: string): Truco[] {
   }
   return [...porNumero.entries()]
     .sort((a, b) => a[0] - b[0])
-    .filter(([, t]) => t.codigo && limpiarCodigo(t.codigo))
-    .map(([n, t]) => ({ nombre: (t.nombre || `Truco ${n + 1}`).slice(0, 120), codigo: t.codigo!.slice(0, SIN_TOPE), activo: false }))
+    .filter(([, t]) => t.codigo && limpiarCodigo(t.codigo) && (tope === SIN_TOPE || t.codigo.length <= tope))
+    .map(([n, t]) => ({ nombre: (t.nombre || `Truco ${n + 1}`).slice(0, 120), codigo: t.codigo!.slice(0, tope), activo: false }))
 }
 
 /* ---- Índice y búsqueda ---- */
@@ -143,6 +156,8 @@ interface Indice {
   carpeta: string
   nombres: string[]
   normalizados: string[][]
+  /** El fichero de cada nombre, si no se llama igual (PlayStation 2 y GameCube, v0.181.0) */
+  ficheros?: string[]
   /** PlayStation (v0.51.0): código del disco («SLES02965») y su juego sin el disco («Final Fantasy IX (Europe)») */
   series?: Record<string, string>
 }
@@ -155,9 +170,9 @@ function cargarIndice(sistema: Sistema): Promise<Indice> {
     p = fetch(`${import.meta.env.BASE_URL}trucos/${sistema}.json`)
       .then((r) => {
         if (!r.ok) throw new Error('Sin índice de trucos')
-        return r.json() as Promise<{ carpeta: string; nombres: string[]; series?: Record<string, string> }>
+        return r.json() as Promise<{ carpeta: string; nombres: string[]; ficheros?: string[]; series?: Record<string, string> }>
       })
-      .then(({ carpeta, nombres, series }) => ({ carpeta, nombres, normalizados: nombres.map(palabras), series }))
+      .then(({ carpeta, nombres, ficheros, series }) => ({ carpeta, nombres, ficheros, normalizados: nombres.map(palabras), series }))
     p.catch(() => indices.delete(sistema))
     indices.set(sistema, p)
   }
@@ -181,7 +196,11 @@ export async function buscarTrucos(sistema: Sistema, consulta: string): Promise<
   for (const s of sistemas) {
     const indice = await cargarIndice(s).catch(() => null)
     if (!indice) continue
-    lista.push(...buscarEn(indice.nombres, indice.normalizados, consulta, 20).map((c) => ({ ...c, carpeta: indice.carpeta })))
+    // Donde el fichero no se llama como el juego puede haber varios con el mismo nombre: se buscan por su número
+    if (indice.ficheros) {
+      const numeros = indice.nombres.map((n, i) => `${n}#${i}`)
+      lista.push(...buscarEn(numeros, indice.normalizados, consulta, 20).map((c) => conTitulo(indice, Number(c.nombre.slice(c.nombre.lastIndexOf('#') + 1)), c.puntos, c.exacto)))
+    } else lista.push(...buscarEn(indice.nombres, indice.normalizados, consulta, 20).map((c) => ({ ...c, carpeta: indice.carpeta })))
   }
   return lista.sort((a, b) => b.puntos - a.puntos || a.nombre.localeCompare(b.nombre)).slice(0, 20)
 }
@@ -345,6 +364,61 @@ export async function buscarPorSerie(serie: string): Promise<{ juego: string | n
   return trucosPorSerie(serie, indice.nombres, indice.series ?? {}, indice.carpeta)
 }
 
+/* ---- PlayStation 2, GameCube, PSP y Dreamcast: por el código del disco (v0.181.0) ---- */
+
+/** Un fichero que no se llama como el juego, con su nombre para enseñarlo */
+const conTitulo = (indice: Indice, i: number, puntos = 1, exacto = true): FicheroTrucos => ({ nombre: indice.ficheros![i], titulo: indice.nombres[i], carpeta: indice.carpeta, puntos, exacto })
+
+const mismoTitulo = (a: string, b: string) => palabras(a).sort().join(' ') === palabras(b).sort().join(' ')
+
+/** Los ficheros de Dolphin que valen para un disco, del más preciso al que vale para todas las regiones. Como Dolphin, se usan todos */
+const deDolphin = (ficheros: string[], id: string): string[] => (id ? [...new Set([id, id.slice(0, 6), id.slice(0, 3)])].filter((f) => ficheros.includes(f)) : [])
+
+/** Los de otra versión, con la europea delante */
+const porRegion = (a: FicheroTrucos, b: FicheroTrucos) => ordenRegion(a.titulo ?? a.nombre) - ordenRegion(b.titulo ?? b.nombre)
+
+/**
+ * Los trucos de esa versión del juego y, si no hay, los de otras. `suma` es la del ejecutable de PlayStation 2, que es como PCSX2
+ * nombra cada versión; `nombre`, el del juego en la app, por si su código no está en la lista.
+ */
+export function trucosPorDisco(sistema: Sistema, indice: Omit<Indice, 'normalizados'>, disco: { serie?: string; suma?: string; nombre: string }): { juego: string | null; exactos: FicheroTrucos[]; parecidos: FicheroTrucos[] } {
+  const completo = indice as Indice
+  const serie = (disco.serie ?? '').toUpperCase().replace(/[^A-Z0-9]/g, '')
+  const todos = indice.nombres.map((_, i) => i)
+  if (sistema === 'psp') {
+    const fichero = (nombre: string): FicheroTrucos => ({ nombre, carpeta: indice.carpeta, puntos: 1, exacto: true })
+    const con = serie ? `[${serie.slice(0, 4)}-${serie.slice(4)}]` : ''
+    const exactos = con ? indice.nombres.filter((n) => n.includes(con)).map(fichero) : []
+    const parecidos = exactos.length ? [] : indice.nombres.filter((n) => mismoTitulo(n, disco.nombre)).map((n) => ({ ...fichero(n), exacto: false }))
+    return { juego: disco.serie || null, exactos, parecidos }
+  }
+  if (sistema === 'gc') {
+    // «GALE01r2», una revisión; «GFZE01»; y «GFZ», para todas las regiones
+    const exactos = deDolphin(indice.ficheros!, `${serie.slice(0, 6)}${disco.suma ?? ''}`).map((f) => indice.ficheros!.indexOf(f))
+    const parecidos = exactos.length ? [] : todos.filter((i) => (serie && indice.ficheros![i].slice(0, 3) === serie.slice(0, 3)) || mismoTitulo(indice.nombres[i], disco.nombre))
+    return { juego: disco.serie || null, exactos: exactos.slice(0, 1).map((i) => conTitulo(completo, i)), parecidos: parecidos.map((i) => conTitulo(completo, i, 1, false)).sort(porRegion) }
+  }
+  if (sistema === 'ps2') {
+    const f = indice.ficheros!
+    const juego = indice.series?.[serie] ?? null
+    const suma = disco.suma?.toUpperCase()
+    const deEsta = todos.filter((i) => (suma && f[i].endsWith(suma)) || (serie && f[i].replace('-', '').startsWith(`c/${serie}_`)))
+    // Por la suma, primero: hay discos con el mismo código y otro ejecutable
+    deEsta.sort((a, b) => Number(!!suma && f[b].endsWith(suma)) - Number(!!suma && f[a].endsWith(suma)))
+    // La base de CheatDevicePS2 es de discos americanos: vale para uno de esos con el mismo título
+    if (!deEsta.length && juego && /\(USA/.test(juego)) deEsta.push(...todos.filter((i) => f[i].startsWith('b/') && mismoTitulo(indice.nombres[i], juego)).slice(0, 1))
+    const parecidos = deEsta.length ? [] : todos.filter((i) => mismoTitulo(indice.nombres[i], juego ?? disco.nombre))
+    return { juego: juego ?? (disco.serie || null), exactos: deEsta.map((i) => conTitulo(completo, i)), parecidos: parecidos.map((i) => conTitulo(completo, i, 1, false)).sort(porRegion) }
+  }
+  const clave = [serie, serie.replace(/^MK/, ''), `MK${serie}`].find((k) => k && indice.series?.[k])
+  if (clave) return trucosDelJuego(indice.series![clave], indice.nombres, indice.carpeta)
+  return { juego: disco.serie || null, exactos: [], parecidos: [] }
+}
+
+export async function buscarPorDisco(sistema: Sistema, disco: { serie?: string; suma?: string; nombre: string }): Promise<{ juego: string | null; exactos: FicheroTrucos[]; parecidos: FicheroTrucos[] }> {
+  return trucosPorDisco(sistema, await cargarIndice(sistema), disco)
+}
+
 /* ---- Juegos de rol: lo más usado, primero (v0.51.0) ---- */
 
 /**
@@ -358,6 +432,11 @@ export function esDeRol(nombre: string): boolean {
 }
 
 export function urlTrucos(f: { carpeta: string; nombre: string }): string {
+  if (f.carpeta === CARPETAS_TRUCOS.ps2)
+    return f.nombre.startsWith('b/')
+      ? 'https://raw.githubusercontent.com/root670/CheatDevicePS2/master/CheatDatabase.txt'
+      : `https://raw.githubusercontent.com/xs1l3n7x/pcsx2_cheats_collection/main/cheats/${encodeURIComponent(f.nombre.slice(2))}.pnach`
+  if (f.carpeta === CARPETAS_TRUCOS.gc) return `https://raw.githubusercontent.com/dolphin-emu/dolphin/master/Data/Sys/GameSettings/${encodeURIComponent(f.nombre)}.ini`
   if (f.carpeta === CARPETAS_TRUCOS.neogeo) return `https://raw.githubusercontent.com/finalburnneo/FBNeo-cheats/master/cheats/${encodeURIComponent(f.nombre)}.ini`
   return `https://raw.githubusercontent.com/libretro/libretro-database/master/cht/${encodeURIComponent(f.carpeta)}/${encodeURIComponent(f.nombre)}.cht`
 }
@@ -378,6 +457,16 @@ export async function descargarTrucos(f: { carpeta: string; nombre: string }, si
     const { trucos: propios, incluye } = leerIniTrucos(await descargarTexto(f))
     const otros = await Promise.all(incluye.filter((n) => n !== f.nombre).slice(0, 4).map((nombre) => descargarTexto({ ...f, nombre }).then((t) => leerIniTrucos(t).trucos, () => [])))
     trucos = [...propios, ...otros.flat()].map((t) => ({ nombre: t.nombre.slice(0, 120), codigo: t.codigo.slice(0, SIN_TOPE), activo: false }))
+  } else if (sistema && conPrograma(sistema)) {
+    const texto = await descargarTexto(f)
+    let leidos: { nombre: string; codigo: string }[]
+    if (sistema === 'ps2') leidos = f.nombre.startsWith('b/') ? leerBasePs2(texto, f.nombre.slice(2)) : leerPnach(texto)
+    else if (sistema === 'gc') {
+      leidos = leerIniDolphin(texto)
+      for (const otro of deDolphin((await cargarIndice('gc')).ficheros ?? [], f.nombre))
+        if (otro !== f.nombre) leidos.push(...(await descargarTexto({ ...f, nombre: otro }).then(leerIniDolphin, () => [])))
+    } else leidos = [...leerCht(texto, TOPE_PROGRAMA), ...(sistema === 'dc' ? leerChtMemoria(texto) : [])]
+    trucos = leidos.filter((t) => t.codigo.length <= TOPE_PROGRAMA).map((t) => ({ nombre: t.nombre.slice(0, 120), codigo: t.codigo, activo: false }))
   } else trucos = leerCht(await descargarTexto(f))
   return sistema && conMotorPropio(sistema) ? trucos.filter((t) => ordenesDe(limpiarCodigo(t.codigo), sistema)) : trucos
 }

@@ -408,6 +408,12 @@ func TestDolphinConTarjeta(t *testing.T) {
 	var b bytes.Buffer
 	b.ReadFrom(z)
 	poner(t, u+"/GC/MemoryCardA.EUR.raw", b.Bytes())
+	// Sin decir qué hay en la ranura, Dolphin usa la carpeta, pero mientras no exista vale lo de la tarjeta: hay que verlo
+	zelda := &Conocido{Juego: Juego{Sistema: "gc", Serie: "GZLP01"}}
+	poner(t, u+"/Config/Dolphin.ini", []byte("[General]\nX = 1\n"))
+	if f, fecha, err := abrirPrograma().emulador("dolphin").destino.Leer(zelda); err != nil || len(f) != 1 || fecha.IsZero() {
+		t.Fatal("no ve la que Dolphin aún no ha pasado", f, err)
+	}
 	poner(t, u+"/Config/Dolphin.ini", []byte("[Core]\nSlotA = 1\nOtra = 3\n[General]\nX = 1\n"))
 	e := abrirPrograma().emulador("dolphin")
 	if e.destino.Problema() == "" {
@@ -421,6 +427,19 @@ func TestDolphinConTarjeta(t *testing.T) {
 	}
 	if !hay(u + "/GC/EUR/Card A/01-GFZP-f_zero.dat.gci") {
 		t.Fatal("no ha pasado la otra")
+	}
+	// Una copia vieja de la misma partida, hecha a mano: vale la última y la copia no se toca
+	vieja := slices.Clone(f[0].Datos)
+	binary.BigEndian.PutUint32(vieja[0x28:], 5)
+	poner(t, u+"/GC/EUR/Card A/copia.gci", vieja)
+	g, _, err := e.destino.Leer(zelda)
+	bien(t, err)
+	if len(g) != 1 || !bytes.Equal(g[0].Datos, f[0].Datos) {
+		t.Fatal("no se queda con la última")
+	}
+	bien(t, e.destino.Escribir(zelda, f, time.Now()))
+	if leido(t, u+"/GC/EUR/Card A/copia.gci") != string(vieja) {
+		t.Fatal("ha tocado la copia")
 	}
 }
 
@@ -780,6 +799,15 @@ func TestDuckStationConSuTitulo(t *testing.T) {
 	bien(t, e.destino.Escribir(j, []Fichero{{ficheroPartida, tarjeta(3)}}, time.Now().Add(-48*time.Hour)))
 	if f, _, _ = e.destino.Leer(j); f[0].Datos[0x2000] != 3 {
 		t.Fatal("no lee la que se acaba de poner")
+	}
+	// La tarjeta de la segunda parte lleva copiada la partida de la primera: no es la suya
+	otra := tarjeta(9)
+	copy(otra[128+10:], "BASLUS-00958XENO2")
+	otra[256] = 0x51
+	copy(otra[256+10:], "BASLUS-00664XENO")
+	poner(t, b+"/memcards/Xenogears 2 (USA)_1.mcd", otra)
+	if f, _, _ = e.destino.Leer(j); f[0].Datos[0x2000] != 3 {
+		t.Fatal("lee la tarjeta de otro juego")
 	}
 }
 

@@ -2,7 +2,7 @@
  * Llevar las partidas del iPhone a Windows y traerlas de vuelta (v0.164.0), con un fichero en iCloud Drive. Safari no deja
  * que una app web lea o escriba ahí por su cuenta: el usuario guarda y elige el fichero.
  */
-import { borrarSoloPartida, importarProgreso, leerEstado, leerPartida, listarJuegos, listarPartidas, listarSesiones, type Estado, type Juego, type Partida } from '../almacen'
+import { borrarSoloPartida, importarProgreso, leerEstado, leerPartida, listarJuegos, listarPartidas, listarSesiones, RANURAS_USUARIO, resumenEstados, type Estado, type Juego, type Partida } from '../almacen'
 import { normalizar } from '../biblioteca'
 import type { SesionJuego } from '../estadisticas'
 import { registrar } from '../registro'
@@ -77,6 +77,24 @@ const dos = (n: number) => String(n).padStart(2, '0')
 /** Con la fecha y la hora: en iCloud, un fichero con el mismo nombre taparía al anterior */
 export const nombrePaquete = (d = new Date()): string => `Partidas del iPhone ${d.getFullYear()}-${dos(d.getMonth() + 1)}-${dos(d.getDate())} ${dos(d.getHours())}.${dos(d.getMinutes())}.${dos(d.getSeconds())}.zip`
 
+/**
+ * El nombre del fichero de ahora, siempre detrás del anterior: el programa de Windows usa el último por orden, y la hora del
+ * iPhone puede volver atrás (un viaje, el cambio de octubre)
+ */
+function siguienteNombre(ahora: Date): string {
+  const CLAVE_ULTIMO = 'puchiemulator-sincro-ultimo'
+  let nombre = nombrePaquete(ahora)
+  try {
+    const ultimo = localStorage.getItem(CLAVE_ULTIMO) ?? ''
+    const n = ultimo.match(/(\d+)-(\d+)-(\d+) (\d+)\.(\d+)\.(\d+)/)?.slice(1).map(Number)
+    if (n && nombre <= ultimo) nombre = nombrePaquete(new Date(n[0], n[1] - 1, n[2], n[3], n[4], n[5] + 1))
+    localStorage.setItem(CLAVE_ULTIMO, nombre)
+  } catch {
+    // Sin localStorage, por la hora
+  }
+  return nombre
+}
+
 /** El paquete con todas las partidas de los juegos de la biblioteca. Null si no hay ninguna */
 export async function prepararLlevar(ahora = new Date()): Promise<ParaLlevar | null> {
   const [juegos, partidas, sesiones] = await Promise.all([listarJuegos(), listarPartidas(), listarSesiones()])
@@ -105,7 +123,7 @@ export async function prepararLlevar(ahora = new Date()): Promise<ParaLlevar | n
   const datos = hacerPaquete('iphone', lista, ahora.getTime())
   const atras = atrasadas(juegos, fechas, sesiones, ahora.getTime())
   registrar('info', 'Partidas preparadas para Windows', { partidas: n, sinEntender: sinEntender.length, atrasadas: atras.length, kb: Math.round(datos.length / 1024) })
-  return { fichero: new File([datos as BlobPart], nombrePaquete(ahora), { type: 'application/zip' }), partidas: n, atrasadas: atras, sinEntender }
+  return { fichero: new File([datos as BlobPart], siguienteNombre(ahora), { type: 'application/zip' }), partidas: n, atrasadas: atras, sinEntender }
 }
 
 export interface Llegada {
@@ -176,28 +194,47 @@ export const cuentas = (l: Llegada[]): Record<Decision, number> => {
 
 /**
  * Pone las partidas de `elegidas`. Antes se guarda una copia de todas, y si falla no se cambia nada. El punto donde se dejó
- * cada juego lleva dentro la partida de antes, así que se aparta. `seQuedan`, las que ya eran iguales y los choques en que el
+ * cada juego lleva dentro la partida de antes, así que se aparta: a una ranura libre si se había jugado después de guardar dentro del
+ * juego, porque eso no está en ningún otro sitio (v0.181.0). `seQuedan`, las que ya eran iguales y los choques en que el
  * usuario se queda con la del iPhone: desde ahora la de aquí va por delante. Devuelve cómo deshacerlo
  */
-export async function traerPartidas(elegidas: Llegada[], seQuedan: Llegada[] = []): Promise<{ puestas: number; fallos: string[]; deshacer: () => Promise<void> }> {
+export async function traerPartidas(elegidas: Llegada[], seQuedan: Llegada[] = []): Promise<{ puestas: number; fallos: string[]; apartados: string[]; sinSitio: string[]; deshacer: () => Promise<void> }> {
   const nuevas: Partida[] = []
   const previas: (Partida | undefined)[] = []
   const autos: Estado[] = []
   const entran: Llegada[] = []
   const fallos: string[] = []
+  const apartados: Estado[] = []
+  const nombres: string[] = []
+  const sinSitio: string[] = []
+  const sesiones = await listarSesiones()
   for (const l of elegidas) {
     const { juego, llega } = l
     const antes = await leerPartida(juego.id)
+    const auto = await leerEstado(juego.id, 'auto')
+    if (auto && atrasadas([juego], new Map(antes ? [[juego.id, antes.fecha]] : []), sesiones, 0).length) {
+      const ocupadas = new Set((await resumenEstados(juego.id)).map((e) => e.ranura))
+      const libre = RANURAS_USUARIO.find((r) => !ocupadas.has(r))
+      if (!libre) {
+        sinSitio.push(juego.nombre)
+        continue
+      }
+      apartados.push({ ...auto, clave: `${juego.id}:${libre}`, ranura: libre, nombre: 'Antes de traer de Windows' })
+      nombres.push(juego.nombre)
+    }
     try {
       nuevas.push({ id: juego.id, fecha: llega.fecha, ...deFicheros(juego.sistema, llega.contenido, antes) })
     } catch (e) {
       registrar('aviso', 'Partida de Windows que no se entiende', { sistema: juego.sistema, motivo: (e as Error).message })
       fallos.push(juego.nombre)
+      if (apartados.at(-1)?.id === juego.id) {
+        apartados.pop()
+        nombres.pop()
+      }
       continue
     }
     entran.push(l)
     previas.push(antes)
-    const auto = await leerEstado(juego.id, 'auto')
     if (auto) autos.push(auto)
   }
   const h = historias()
@@ -213,16 +250,18 @@ export async function traerPartidas(elegidas: Llegada[], seQuedan: Llegada[] = [
   }
   if (nuevas.length) {
     await crearCopia('previa')
-    await importarProgreso(nuevas, [], autos.map((a) => ({ id: a.id, ranura: 'auto' as const })))
+    await importarProgreso(nuevas, apartados, autos.map((a) => ({ id: a.id, ranura: 'auto' as const })))
   }
   guardarHistorias(h)
-  registrar('info', 'Partidas traídas de Windows', { puestas: nuevas.length, fallos: fallos.length })
+  registrar('info', 'Partidas traídas de Windows', { puestas: nuevas.length, fallos: fallos.length, apartados: apartados.length, sinSitio: sinSitio.length })
   return {
     puestas: nuevas.length,
     fallos,
+    apartados: nombres,
+    sinSitio,
     deshacer: async () => {
       for (const [i, n] of nuevas.entries()) if (!previas[i]) await borrarSoloPartida(n.id)
-      await importarProgreso(previas.filter((p): p is Partida => !!p), autos)
+      await importarProgreso(previas.filter((p): p is Partida => !!p), autos, apartados.map((a) => ({ id: a.id, ranura: a.ranura })))
       guardarHistorias(hAntes)
       registrar('info', 'Traer partidas de Windows deshecho')
     },

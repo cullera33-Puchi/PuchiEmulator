@@ -2174,6 +2174,11 @@ export class Sesion {
   }
 
   /** Código del disco (PlayStation, v0.51.0): la versión exacta del juego, para sus trucos */
+  async sumaDisco(): Promise<string> {
+    if (!this.motor || this.cerrada || this.roto) return ''
+    return this.motor.sumaDisco().catch(() => '')
+  }
+
   async idDisco(): Promise<string> {
     if (!this.motor || this.cerrada) return ''
     return this.motor.idDisco().catch(() => '')

@@ -47,7 +47,7 @@ ninja -C "$CONSTRUCCION" flycast_libretro
 
 EXPORTADAS="$(sed -n "s/^EXPORTADAS=//p" "$RAIZ/nucleos/compilar.sh" | tr -d "\"'" )"
 if [ -n "${PRUEBAS:-}" ]; then SALIDA="$TRABAJO/prueba.js"; else SALIDA="$RAIZ/public/nucleos/flycast.js"; fi
-emcc -O3 -fwasm-exceptions -DPF_GL -DPF_TRUCOS -DPF_GATILLOS -I"$RAIZ/nucleos" -c "$RAIZ/nucleos/puente.c" -o "$CONSTRUCCION/puente.o"
+emcc -O3 -fwasm-exceptions -DPF_GL -DPF_TRUCOS_PROG -DPF_GATILLOS -I"$RAIZ/nucleos" -c "$RAIZ/nucleos/puente.c" -o "$CONSTRUCCION/puente.o"
 # --profiling-funcs: con los nombres de las funciones, un fallo en el iPhone dice dónde ha sido
 # -sALLOW_TABLE_GROWTH: el código traducido se apunta en la tabla de funciones del núcleo
 em++ -O3 -fwasm-exceptions "$CONSTRUCCION/puente.o" -Wl,--start-group $(find "$CONSTRUCCION/" -name '*.a') -Wl,--end-group -o "$SALIDA" \

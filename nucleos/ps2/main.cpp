@@ -38,6 +38,9 @@
 // Ruta base de la configuración de Play! (en la memoria del módulo)
 #include "DefaultAppConfig.h"
 #include "Stream.h"
+#include "zip/ZipArchiveReader.h"
+#include "zip/ZipArchiveWriter.h"
+#include "states/MemoryStateFile.h"
 #include "PtrStream.h"
 #include "filesystem_def.h"
 #include "FrameDump.h"
@@ -809,15 +812,95 @@ extern bool g_puchiEstadoCopia;
 bool PuchiSigueEstado(Framework::CStream&);
 void PuchiOlvidaEstado();
 
+/*
+ * Trucos (v0.181.0), con el motor de la app (nucleos/trucos_prog.h). Todo se hace en el hilo del procesador, entre fotogramas: la app
+ * deja la lista entera (un programa por línea) y se coge antes del siguiente, y antes de guardar o de cargar un estado.
+ */
+#define TRP_GRANDE 0
+#include "../trucos_prog.h"
+void PuchiEeRamWritten(uint32, uint32);
+extern uint32 g_puchiSumaElf;
+extern void (*g_puchiEstadoExtra)(Framework::CZipArchiveWriter*, Framework::CZipArchiveReader*);
+static uint8_t* puchi_ram(uint32_t* tam)
+{
+	*tam = PS2::EE_RAM_SIZE;
+	return maquina ? maquina->m_ee->m_ram : nullptr;
+}
+static bool puchi_sitio(uint32_t dir, uint32_t tam, uint32_t* off)
+{
+	*off = dir & 0x1FFFFFFF;
+	return (*off < PS2::EE_RAM_SIZE) && (tam <= PS2::EE_RAM_SIZE - *off);
+}
+static void puchi_cambia(uint32_t off, uint32_t tam) { PuchiEeRamWritten(off, tam); }
+static uint32_t puchi_botones(void) { return 0; }
+// j y jal
+static uint32_t puchi_salto(uint32_t, uint32_t instr) { return (instr >> 27) == 1 ? (instr & 0x3FFFFFF) << 2 : 0; }
+
+static std::mutex cerrojoTrucos;
+static std::string textoTrucos;
+static std::atomic<bool> hayTrucos{false};
+
+extern "C" EMSCRIPTEN_KEEPALIVE void ps2_trucos(const char* texto)
+{
+	std::lock_guard<std::mutex> guarda(cerrojoTrucos);
+	textoTrucos = texto;
+	hayTrucos = true;
+}
+static void cogerTrucos()
+{
+	if(!hayTrucos) return;
+	std::string texto;
+	{
+		std::lock_guard<std::mutex> guarda(cerrojoTrucos);
+		texto.swap(textoTrucos);
+		hayTrucos = false;
+	}
+	trpLista(texto.c_str());
+}
+static void aplicarTrucos()
+{
+	cogerTrucos();
+	trpAplicar();
+}
+
+#define ESTADO_TRUCOS "puchi_trucos"
+static void estadoTrucos(Framework::CZipArchiveWriter* guarda, Framework::CZipArchiveReader* carga)
+{
+	if(guarda)
+	{
+		static std::vector<uint8> lista;
+		lista.resize(trpTam());
+		if(lista.empty()) return;
+		trpGuardar(lista.data());
+		guarda->InsertFile(std::make_unique<CMemoryStateFile>(ESTADO_TRUCOS, lista.data(), lista.size()));
+		return;
+	}
+	std::vector<uint8> lista;
+	if(carga->GetFileHeader(ESTADO_TRUCOS))
+	{
+		auto fichero = carga->BeginReadFile(ESTADO_TRUCOS);
+		uint8 trozo[4096];
+		while(uint64 n = fichero->Read(trozo, sizeof(trozo))) lista.insert(lista.end(), trozo, trozo + n);
+	}
+	const size_t tam = trpBuscar(lista.data(), lista.size());
+	trpCargado(lista.data() + lista.size() - tam, tam);
+}
+
+// La suma del ejecutable del disco, la que usa PCSX2 para nombrar cada versión
+extern "C" EMSCRIPTEN_KEEPALIVE uint32 ps2_suma() { return g_puchiSumaElf; }
+
 static int hacerEstado(int tipo, const std::string& ruta)
 {
 	try
 	{
+		cogerTrucos();
+		g_puchiEstadoExtra = estadoTrucos;
 		// Con dos hilos, la GS acaba antes lo que tiene pendiente (cargar escribe su memoria y sus registros)
 		maquina->m_ee->m_gs->SendGSCall([]() {}, true, true);
 		if(tipo == 3)
 		{
 			// Reiniciar con el mismo disco (v0.60.0, con dos hilos en el del procesador)
+			trpReinicia();
 			maquina->Pause();
 			maquina->Reset();
 			maquina->m_ee->m_os->BootFromCDROM();
@@ -962,6 +1045,8 @@ extern "C" EMSCRIPTEN_KEEPALIVE int ps2_reiniciar()
 {
 	try
 	{
+		cogerTrucos();
+		trpReinicia();
 		maquina->Pause();
 		maquina->Reset();
 		maquina->m_ee->m_os->BootFromCDROM();
@@ -986,6 +1071,7 @@ extern "C" EMSCRIPTEN_KEEPALIVE int ps2_fotograma(double, int)
 			return 4;
 		}
 		maquina->RunFrame();
+		aplicarTrucos();
 		return 0;
 	}
 	catch(const std::exception& ex)
@@ -1046,6 +1132,7 @@ static void* hiloProcesador(void*)
 			if(maquina->GetStatus() != CVirtualMachine::RUNNING) throw std::runtime_error("la consola se ha parado");
 			double t0 = emscripten_get_now();
 			maquina->RunFrame();
+			aplicarTrucos();
 			uint32 us = static_cast<uint32>((emscripten_get_now() - t0) * 1000.0);
 			usProcesador += us;
 			usProcesadorTotal += us;

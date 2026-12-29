@@ -4,6 +4,7 @@ package main
 import (
 	"errors"
 	"fmt"
+	"hash/crc32"
 	"os"
 	"path/filepath"
 	"slices"
@@ -42,6 +43,8 @@ type Programa struct {
 	c  *Config
 	e  *Estado
 	es []*Emulador
+	// noLeidas: las que no han podido ir en el último fichero para el iPhone
+	noLeidas []string
 }
 
 func abrirPrograma() *Programa {
@@ -144,6 +147,11 @@ func abierto(e *Emulador, procesos map[string]bool) bool {
 }
 
 // leerAqui: la partida del juego en su emulador
+// sinLeer: la partida está, o puede estar, pero no se ha podido leer
+type sinLeer struct{ error }
+
+func (e *sinLeer) Unwrap() error { return e.error }
+
 func (p *Programa) leerAqui(j *Conocido, f *Fila) error {
 	f.e = deSistema(p.es, p.c, j.Sistema)
 	if f.e == nil || f.e.destino == nil {
@@ -155,7 +163,7 @@ func (p *Programa) leerAqui(j *Conocido, f *Fila) error {
 	}
 	fs, fecha, err := f.e.destino.Leer(j)
 	if err != nil {
-		return err
+		return &sinLeer{err}
 	}
 	f.aqui = fs
 	if len(fs) > 0 {
@@ -376,6 +384,7 @@ func (p *Programa) llevar(procesos Procesos) (int, bool, error) {
 		return 0, false, abiertos
 	}
 	var ps []Partida
+	p.noLeidas = nil
 	firma := ""
 	for _, c := range claves {
 		k := p.e.Juegos[c]
@@ -384,6 +393,12 @@ func (p *Programa) llevar(procesos Procesos) (int, bool, error) {
 		}
 		f := Fila{}
 		if err := p.leerAqui(k, &f); err != nil || len(f.aqui) == 0 {
+			// Que falte en el fichero una que ya se llevaba tiene que saberse (v0.181.0)
+			var no *sinLeer
+			if errors.As(err, &no) && len(k.Previas) > 0 {
+				p.noLeidas = append(p.noLeidas, k.Nombre)
+				anotar("No se puede leer la partida de %s: %v", k.Nombre, err)
+			}
 			continue
 		}
 		k.Previas = conHuella(k.Previas, f.huella)
@@ -391,7 +406,7 @@ func (p *Programa) llevar(procesos Procesos) (int, bool, error) {
 		j := k.Juego
 		j.Fecha, j.Huella, j.Previas = f.FechaAqui, f.huella, k.Previas[:len(k.Previas)-1]
 		ps = append(ps, Partida{Juego: j, Contenido: f.aqui})
-		firma += c + "=" + f.huella + "/" + fmt.Sprint(len(k.Previas)) + ";"
+		firma += c + "=" + f.huella + "/" + fmt.Sprintf("%d.%08x", len(k.Previas), crc32.ChecksumIEEE([]byte(strings.Join(k.Previas, " ")))) + ";"
 	}
 	if len(ps) == 0 || firma == p.e.Enviado {
 		return len(ps), false, p.guardar()

@@ -247,6 +247,8 @@ export type NucleoMotor = Pick<
   trabajos?(): number[] | undefined
   /** Medidas propias del núcleo para el registro, desde la última vez (v0.59.3, PlayStation 2) */
   medida?(): Record<string, number | string>
+  /** La suma del ejecutable del disco, en hexadecimal (PlayStation 2, v0.181.0), o su revisión (GameCube) */
+  sumaDisco?(): string
   /** Por qué no ha arrancado el juego, tras el primer fotograma (PSP, v0.88.1), o '' */
   errorArranque?(): string
   /**
