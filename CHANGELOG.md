@@ -1,5 +1,15 @@
 # Cambios
 
+## 0.198.0 (30/12/2026)
+
+Nintendo 3DS con menos trabajo, pedido por el usuario el 30/12 («intenta revisar por dónde podemos optimizar la Nintendo 3DS, focalizados en el consumo»). Núcleo de Nintendo 3DS recompilado.
+
+- El ojo derecho no se dibuja. Para el efecto 3D, muchos juegos hacen la escena de arriba dos veces, aunque el efecto esté apagado, y la app solo enseña la del izquierdo. Azahar sabía saltarse la otra, pero venía apagado y no se había activado nunca. Ahora, también cuando los dos ojos van en la misma imagen o en una del doble de alto, sin la copia de esa imagen a la pantalla. Con programas propios, un tercio menos de dibujos y la imagen idéntica en los tres repartos. Interruptor por juego, «Dibujar los dos ojos», apagado.
+- «Ahorrar batería», en los juegos a 60 imágenes por segundo, deja sin dibujar una de cada dos (`PuchiAhorro`). Hasta ahora se dibujaban todas y solo se dejaba de enseñar la mitad. El juego no se entera: mismos tiempos y mismos avisos. Solo se salta lo que va a una pantalla y el juego borra y dibuja entero cada vez, tras un segundo y medio mirando cómo trabaja; las sombras y los reflejos se dibujan siempre. Si después de una imagen saltada el juego se queda parado (una pausa, una pantalla fija), se dibuja entonces con las órdenes guardadas.
+- Traductor: los accesos seguidos de un bloque con la misma base (los campos de una estructura, la pila) se comprueban una sola vez, y las constantes que van con el código no calculan su página. Entre un 3 y un 8 % menos de tiempo en cuatro programas propios, con el mismo resultado que el intérprete en 2.400 programas al azar, y hasta un 25 % menos de código traducido.
+- «Rendimiento» lleva `ojoDerecho`, `imagenesSinDibujar` e `imagenesRehechas`. Programa de prueba nuevo, `prueba-3ds-ojos.3ds`.
+- Hoja de ruta: descartados por el usuario los logros, el cartucho de 4 MB de la Saturn, los juegos de Windows CE de la Dreamcast y los juegos cifrados de la 3DS.
+
 ## 0.197.0 (30/12/2026)
 
 Los pendientes de «Fuera de la app», con la nota de Metacritic y lo que duran, pedido por el usuario el 30/12.

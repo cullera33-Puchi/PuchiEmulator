@@ -13,6 +13,7 @@
 #include <utility>
 #include "common/puchi_reloj.h"
 #include "common/puchi_pantallas.h"
+#include "video_core/puchi_ahorro.h"
 #include "common/hash.h"
 #include "common/logging/log.h"
 #include "common/zstd_compression.h"
@@ -313,10 +314,17 @@ extern "C" EMSCRIPTEN_KEEPALIVE double puchi_gl(int i) {
                         static_cast<double>(Common::puchi_pantallas.compartidas), puchiGl.msSombMax,
                         static_cast<double>(Common::puchi_reloj.medidos), Common::puchi_reloj.ms[0], Common::puchi_reloj.ms[1],
                         Common::puchi_reloj.ms[2],  Common::puchi_reloj.ms[3], Common::puchi_reloj.ms[4],
-                        Common::puchi_reloj.ms[5],  Common::puchi_reloj.ms[6], puchiGl.borrados, puchiGl.borradosJuntos};
+                        Common::puchi_reloj.ms[5],  Common::puchi_reloj.ms[6], puchiGl.borrados, puchiGl.borradosJuntos,
+                        static_cast<double>(VideoCore::puchi_ahorro.saltadas), static_cast<double>(VideoCore::puchi_ahorro.dibujosSaltados),
+                        static_cast<double>(VideoCore::puchi_ahorro.rehechas), static_cast<double>(VideoCore::puchi_ahorro.ojos)};
     if (i == 22)
         puchiGl.msSombMax = 0; // la más larga desde la medida anterior
     return i >= 0 && i < static_cast<int>(std::size(v)) ? v[i] : 0;
+}
+
+/// «Ahorrar batería»: la mitad de las imágenes, sin dibujar
+extern "C" EMSCRIPTEN_KEEPALIVE void puchi_ahorrar(int si) {
+    VideoCore::puchi_ahorro.Pide(si != 0);
 }
 
 extern "C" EMSCRIPTEN_KEEPALIVE void puchi_sin_esperar(int si) {

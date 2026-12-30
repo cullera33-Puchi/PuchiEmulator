@@ -12102,6 +12102,57 @@ test('Nintendo 3DS: la segunda pantalla con su resolución, sin perder puntos y 
   expect(await page.evaluate(() => localStorage.getItem('puchiemulator-registro') ?? '')).not.toContain('El emulador ha fallado')
 })
 
+test('Nintendo 3DS: ni la imagen del ojo derecho ni, con «Ahorrar batería», la mitad de las imágenes se dibujan (v0.198.0)', async ({ page, browserName }) => {
+  test.skip(browserName === 'webkit', SIN_WEBGL_HILO)
+  test.setTimeout(180_000)
+  await page.addInitScript(() => {
+    const a = JSON.parse(localStorage.getItem('puchiemulator-ajustes') ?? '{}')
+    localStorage.setItem('puchiemulator-ajustes', JSON.stringify({ ...a, limite30: true, resolucion3ds: '1' }))
+  })
+  await page.goto('/')
+  await selector(page).setInputFiles(rom('prueba-3ds-ojos.3ds'))
+  await expect(page.getByText('Juego añadido a Nintendo 3DS')).toBeVisible({ timeout: 20_000 })
+  await entrar(page, 'Nintendo 3DS')
+  await page.getByRole('button', { name: /^prueba-3ds-ojos, Nintendo 3DS/ }).first().click()
+  await expect(page.getByText('Cargando…')).toBeHidden({ timeout: 60_000 })
+  const medidas = async (cual: string) => (await deRegistro(page, 'Rendimiento')).map((r) => Number(r.detalle?.[cual] ?? 0))
+  // De las dos de arriba se dibuja una; y de las imágenes que se enseñan, unas dos de cada tres con las paradas del programa
+  await expect.poll(async () => Math.max(0, ...(await medidas('ojoDerecho'))), { timeout: 60_000 }).toBeGreaterThanOrEqual(1)
+  await expect.poll(async () => Math.max(0, ...(await medidas('imagenesSinDibujar'))), { timeout: 60_000 }).toBeGreaterThan(0.1)
+  // Las dos pantallas, con su fondo y con algo encima
+  const colores = () =>
+    page.getByTestId('pantalla').evaluate((c: HTMLCanvasElement) => {
+      const t = document.createElement('canvas')
+      t.width = c.width
+      t.height = c.height
+      const g = t.getContext('2d')!
+      g.drawImage(c, 0, 0)
+      return [0, 1].map((k) => {
+        const d = g.getImageData(c.width * 0.15, (c.height / 2) * k + 4, c.width * 0.7, c.height / 2 - 8).data
+        const vistos = new Set<number>()
+        for (let i = 0; i < d.length; i += 4) vistos.add((d[i] >> 4) * 256 + (d[i + 1] >> 4) * 16 + (d[i + 2] >> 4))
+        return vistos.size > 20
+      })
+    })
+  await expect.poll(colores, { timeout: 20_000 }).toEqual([true, true])
+  // Un estado guardado entre dos imágenes sigue bien al cargarlo
+  await page.getByRole('button', { name: 'Guardar rápido' }).click()
+  await expect.poll(async () => (await deRegistro(page, 'Guardado rápido')).length, { timeout: 30_000 }).toBeGreaterThan(0)
+  await page.getByRole('button', { name: 'Cargar rápido' }).click()
+  await expect.poll(async () => (await deRegistro(page, 'Estado cargado')).length, { timeout: 30_000 }).toBeGreaterThan(0)
+  await expect.poll(colores, { timeout: 20_000 }).toEqual([true, true])
+  // Y se pueden pedir las dos, sin cerrar el juego
+  await page.getByRole('button', { name: 'Menú' }).click()
+  await page.getByRole('button', { name: /^Pantalla/ }).click()
+  await page.getByRole('switch', { name: 'Dibujar los dos ojos' }).click()
+  await page.getByRole('button', { name: 'Volver al menú' }).click()
+  await page.getByRole('button', { name: 'Seguir jugando' }).click()
+  await expect.poll(async () => (await medidas('ojoDerecho')).at(-1), { timeout: 90_000 }).toBe(0)
+  await expect.poll(colores, { timeout: 20_000 }).toEqual([true, true])
+  expect(await deRegistro(page, 'Juego abierto')).toHaveLength(1)
+  expect(await page.evaluate(() => localStorage.getItem('puchiemulator-registro') ?? '')).not.toContain('El emulador ha fallado')
+})
+
 test('Nintendo 3DS: la palanca derecha del mando es el lápiz, en cada disposición, o la palanca C si se quita (v0.111.0)', async ({ page, browserName }) => {
   test.skip(browserName === 'webkit', SIN_WEBGL_HILO)
   test.setTimeout(120_000)

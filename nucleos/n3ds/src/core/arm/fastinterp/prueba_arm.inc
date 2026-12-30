@@ -83,6 +83,8 @@ struct PuchiPrueba {
         case 8: case 9: case 10: { // ldr, str, con la base y un desplazamiento pequeño
             const u32 pw = a(3); // sin, antes, después
             const u32 p = pw != 2, w = pw == 1;
+            if (a(8) == 0) // una constante del código
+                return cc | 0x05100000 | a(2) << 23 | a(2) << 22 | 15 << 16 | rd << 12 | (a(2) ? a(0x100) : a(0x1000));
             u32 i = cc | 1 << 26 | p << 24 | a(2) << 23 | a(2) << 22 | w << 21 | a(2) << 20 | base() << 16 | rd << 12;
             return i | (a(3) ? a(64) : (1u << 25 | a(3) << 7 | 12));
         }
@@ -163,6 +165,8 @@ struct PuchiPrueba {
             default: return cc | 0x0EB00A00 | a(16) << 16 | S(sd, 12, 22) | a(16);
             }
         case 29: case 30: { // vldr, vstr
+            if (a(8) == 0)
+                return cc | 0x0D900A00 | 15 << 16 | (a(2) ? S(sd, 12, 22) : dd << 12 | 0x100) | a(256);
             return cc | 0x0D000A00 | a(2) << 23 | a(2) << 20 | base() << 16 | (a(2) ? S(sd, 12, 22) : dd << 12 | 0x100) | a(16);
         }
         case 31: { // vldm, vstm
@@ -287,11 +291,12 @@ struct PuchiPrueba {
             e.lazy_flags = LazyFlags{};
             e.lazy_flags.nzcv = a(16) << 28;
             const std::vector<u8> datos0 = datos;
+            const int cruce = a(3) == 0 ? 1 + a(3) : 0; // páginas que no van seguidas en la memoria
             Foto foto[2];
             for (int modo = 0; modo < 2; modo++) {
                 datos = datos0;
                 for (int i = 0; i < 4; i++)
-                    tabla->GetPointerArray()[(DATOS >> 12) + i] = MemoryRef(datos, i * 0x1000);
+                    tabla->GetPointerArray()[(DATOS >> 12) + i] = MemoryRef(datos, (i ^ cruce) * 0x1000);
                 cpu.state_ = e;
                 cpu.cache_.Clear();
                 cpu.puchi_->vaciar();
@@ -316,6 +321,10 @@ struct PuchiPrueba {
                     // traducido no puede tocar: tiene que salir, hacerlo el intérprete y seguir (v0.190.0)
                     cpu.puchi_->lentas.clear();
                     cpu.puchi_->salidas.clear();
+                    cpu.puchi_->cabezas.clear();
+                    cpu.puchi_->nivelJunta.clear();
+                    for (int i = a(2) ? 0x80 : 0; i > 0; i--)
+                        cpu.puchi_->nivelJunta[(CODIGO + i * (esThumb ? 2 : 4)) | static_cast<u32>(esThumb)] = 1;
                     for (int i = a(4) == 0 ? 20 : 0; i > 0; i--)
                         cpu.puchi_->lentas.insert((CODIGO + a(esThumb ? 0x80 : 0x40) * (esThumb ? 2 : 4)) | static_cast<u32>(esThumb));
                     static std::vector<u8*> sombra(1 << 20);

@@ -166,7 +166,7 @@ index 3acf136..02d1ef8 100644
              false, nullptr);
      }
 diff --git a/src/citra_libretro/core_settings.cpp b/src/citra_libretro/core_settings.cpp
-index c3061d2..66b213b 100644
+index c3061d2..df477f5 100644
 --- a/src/citra_libretro/core_settings.cpp
 +++ b/src/citra_libretro/core_settings.cpp
 @@ -4,6 +4,9 @@
@@ -199,7 +199,7 @@ index c3061d2..66b213b 100644
      Settings::values.use_cpu_jit =
  #ifdef IOS
          false;
-@@ -1071,7 +1080,14 @@ static void ParseGraphicsOptions(void) {
+@@ -1071,7 +1080,16 @@ static void ParseGraphicsOptions(void) {
          config::enabled;
  
      auto resolution = LibRetro::FetchVariable(config::graphics::resolution_factor, "1");
@@ -208,6 +208,8 @@ index c3061d2..66b213b 100644
 +    const u32 cuartos = std::clamp(static_cast<int>(std::lround(std::stof(resolution) * 4)), 4, 40);
 +    Common::puchi_escala = Common::PuchiEscala::DeCuartos(cuartos);
 +    Settings::values.resolution_factor = Common::puchi_escala.Entera();
++    // El ojo derecho, que nadie ve: muchos juegos lo dibujan aunque el 3D esté apagado
++    Settings::values.disable_right_eye_render = LibRetro::FetchVariable("citra_puchi_ojo_derecho", "disabled") != config::enabled;
 +    // La de la segunda pantalla: «0», la misma
 +    const float segunda = std::stof(LibRetro::FetchVariable("citra_puchi_segunda", "0"));
 +    Common::puchi_escala_segunda = Common::PuchiEscala::DeCuartos(
@@ -1399,10 +1401,19 @@ index eab1312..5dca5c2 100644
      return result;
  }
 diff --git a/src/video_core/CMakeLists.txt b/src/video_core/CMakeLists.txt
-index 1eafa2d..026f13b 100644
+index 1eafa2d..c92c4b8 100644
 --- a/src/video_core/CMakeLists.txt
 +++ b/src/video_core/CMakeLists.txt
-@@ -147,6 +147,8 @@ if (ENABLE_OPENGL)
+@@ -66,6 +66,8 @@ add_library(video_core STATIC EXCLUDE_FROM_ALL
+     # Needed as a fallback regardless of enabled renderers.
+     renderer_software/sw_blitter.cpp
+     renderer_software/sw_blitter.h
++    puchi_ahorro.cpp
++    puchi_ahorro.h
+     right_eye_disabler.cpp
+     right_eye_disabler.h
+     shader/debug_data.h
+@@ -147,6 +149,8 @@ if (ENABLE_OPENGL)
          renderer_opengl/gl_state.h
          renderer_opengl/gl_stream_buffer.cpp
          renderer_opengl/gl_stream_buffer.h
@@ -1412,7 +1423,7 @@ index 1eafa2d..026f13b 100644
          renderer_opengl/gl_texture_mailbox.h
          renderer_opengl/gl_texture_runtime.cpp
 diff --git a/src/video_core/gpu.cpp b/src/video_core/gpu.cpp
-index ba364a9..b93ce2a 100644
+index ba364a9..c113449 100644
 --- a/src/video_core/gpu.cpp
 +++ b/src/video_core/gpu.cpp
 @@ -2,6 +2,7 @@
@@ -1423,32 +1434,45 @@ index ba364a9..b93ce2a 100644
  #include "common/archives.h"
  #include "common/hacks/hack_manager.h"
  #include "common/microprofile.h"
-@@ -357,6 +358,8 @@ void GPU::SetBufferSwap(u32 screen_id, const Service::GSP::FrameBufferInfo& info
+@@ -18,6 +19,7 @@
+ #include "video_core/pica/regs_lcd.h"
+ #include "video_core/renderer_base.h"
+ #include "video_core/renderer_software/sw_blitter.h"
++#include "video_core/puchi_ahorro.h"
+ #include "video_core/right_eye_disabler.h"
+ #include "video_core/video_core.h"
+ 
+@@ -357,6 +359,9 @@ void GPU::SetBufferSwap(u32 screen_id, const Service::GSP::FrameBufferInfo& info
          MicroProfileFlip();
          impl->system.perf_stats->EndGameFrame();
      }
-+    // PuchiEmulator: also when only the bottom screen changes
-+    Core::PerfStats::game_frames_updated = true;
++    // PuchiEmulator: also when only the bottom screen changes, unless that image was not drawn
++    if (puchi_ahorro.Cambia(*phys_address_left))
++        Core::PerfStats::game_frames_updated = true;
  }
  
  void GPU::SetColorFill(const Pica::ColorFill& fill) {
-@@ -503,6 +506,7 @@ void GPU::SubmitCmdList(u32 index) {
+@@ -503,6 +508,9 @@ void GPU::SubmitCmdList(u32 index) {
          return;
      }
  
 +    PUCHI_MIDE(Dibujo);
++    if (puchi_ahorro.activo)
++        puchi_ahorro.Lista(impl->pica, addr, size);
      impl->pica.ProcessCmdList(addr, size);
      config.trigger[index] = 0;
  }
-@@ -515,6 +519,7 @@ void GPU::MemoryFill(u32 index, u32 intr_index) {
+@@ -515,6 +523,9 @@ void GPU::MemoryFill(u32 index, u32 intr_index) {
      }
  
      // Perform memory fill.
 +    PUCHI_MIDE(Dibujo);
++    if (puchi_ahorro.activo)
++        puchi_ahorro.Relleno(config);
      if (right_eye_disabler->ShouldAllowFill(config.GetStartAddress(), config.GetEndAddress()) &&
          !impl->rasterizer->AccelerateFill(config)) {
          impl->sw_blitter->MemoryFill(config);
-@@ -549,6 +554,7 @@ void GPU::MemoryTransfer() {
+@@ -549,6 +560,7 @@ void GPU::MemoryTransfer() {
      }
  
      MICROPROFILE_SCOPE(GPU_DisplayTransfer);
@@ -1456,6 +1480,114 @@ index ba364a9..b93ce2a 100644
  
      // Notify debugger about the display transfer.
      if (impl->debug_context) {
+@@ -559,6 +571,10 @@ void GPU::MemoryTransfer() {
+     // Perform memory transfer
+     if (config.is_texture_copy) {
+         right_eye_disabler->OnTextureCopy(config.GetPhysicalInputAddress());
++        if (puchi_ahorro.activo) {
++            puchi_ahorro.Lee(config.GetPhysicalInputAddress(), config.texture_copy.size);
++            puchi_ahorro.Escribe(config.GetPhysicalOutputAddress(), config.texture_copy.size);
++        }
+         if (!impl->rasterizer->AccelerateTextureCopy(config)) {
+             impl->sw_blitter->TextureCopy(config);
+         }
+@@ -566,8 +582,10 @@ void GPU::MemoryTransfer() {
+             DelayGenerator::GetCopyMode(config.IsInputVRAM(), config.IsOutputVRAM()), true,
+             config.texture_copy.size);
+     } else {
+-        right_eye_disabler->OnDisplayTransfer(config);
+-        if (!impl->rasterizer->AccelerateDisplayTransfer(config)) {
++        // PuchiEmulator: neither the copy of the right eye nor that of an image that was not drawn
++        const bool sobra = right_eye_disabler->OnDisplayTransfer(config) ||
++                           (puchi_ahorro.activo && puchi_ahorro.Envio(config));
++        if (!sobra && !impl->rasterizer->AccelerateDisplayTransfer(config)) {
+             impl->sw_blitter->DisplayTransfer(config);
+         }
+         delay = DelayGenerator::CalculateDelayNanoseconds(
+@@ -585,6 +603,13 @@ void GPU::VBlankCallback(std::uintptr_t user_data, s64 cycles_late) {
+     impl->signal_interrupt(Service::GSP::InterruptId::PDC0, 0);
+     impl->signal_interrupt(Service::GSP::InterruptId::PDC1, 0);
+ 
++    // PuchiEmulator: an image that was not drawn and stays on screen is drawn now
++    if (puchi_ahorro.activo) {
++        PUCHI_MIDE(Dibujo);
++        if (puchi_ahorro.Campo(impl->pica, *impl->rasterizer))
++            Core::PerfStats::game_frames_updated = true;
++    }
++
+     // Present renderered frame.
+     impl->renderer->SwapBuffers();
+ 
+@@ -644,6 +669,7 @@ void GPU::serialize(Archive& ar, const u32 file_version) {
+     ar & impl->pica;
+     if (Archive::is_loading::value) {
+         right_eye_disabler->Reset();
++        puchi_ahorro.Olvida();
+     }
+ }
+ 
+diff --git a/src/video_core/pica/pica_core.cpp b/src/video_core/pica/pica_core.cpp
+index 60d8f4a..a5744c0 100644
+--- a/src/video_core/pica/pica_core.cpp
++++ b/src/video_core/pica/pica_core.cpp
+@@ -12,6 +12,7 @@
+ #include "video_core/debug_utils/debug_utils.h"
+ #include "video_core/pica/pica_core.h"
+ #include "video_core/pica/vertex_loader.h"
++#include "video_core/puchi_ahorro.h"
+ #include "video_core/rasterizer_interface.h"
+ #include "video_core/shader/shader.h"
+ 
+@@ -256,6 +257,8 @@ static constexpr std::array<u32, 16> ExpandBitsToBytes = {
+  */
+ void PicaCore::ProcessCmdList(PAddr list, u32 size) [[hot]] {
+     const u8* head = memory.GetPhysicalPointer(list);
++    if (VideoCore::puchi_ahorro.activo)
++        head = VideoCore::puchi_ahorro.Cabeza(head, size);
+     cmd_list.Reset(list, head, size);
+ 
+     bool stop_requested = false;
+@@ -576,8 +579,9 @@ void PicaCore::HandleSpecialReg(u32 id, u32 value, bool& stop_requested) {
+         // TODO(PabloMK7): This logic is not fully accurate, but close enough:
+         // https://problemkaputt.de/gbatek-3ds-gpu-internal-registers-finalize-interrupt-registers.htm
+         if (any_byte_match(regs.internal.reg_array[id], regs.internal.irq_compare)) [[likely]] {
+-            signal_interrupt(Service::GSP::InterruptId::P3D,
+-                             delay_generator.CalculateAndResetDelay());
++            if (!VideoCore::puchi_ahorro.rehaciendo)
++                signal_interrupt(Service::GSP::InterruptId::P3D,
++                                 delay_generator.CalculateAndResetDelay());
+             if (regs.internal.irq_autostop) [[likely]] {
+                 stop_requested = true;
+             }
+@@ -613,6 +617,8 @@ void PicaCore::HandleSpecialReg(u32 id, u32 value, bool& stop_requested) {
+         const PAddr addr = regs.internal.pipeline.command_buffer.GetPhysicalAddress(index);
+         const u32 size = regs.internal.pipeline.command_buffer.GetSize(index);
+         const u8* head = memory.GetPhysicalPointer(addr);
++        if (VideoCore::puchi_ahorro.activo)
++            head = VideoCore::puchi_ahorro.Cabeza(head, size);
+         cmd_list.Reset(addr, head, size);
+         break;
+     }
+@@ -624,6 +630,11 @@ void PicaCore::HandleSpecialReg(u32 id, u32 value, bool& stop_requested) {
+         if (track_drawn_targets && TrackRightEyeDraw()) [[unlikely]] {
+             break;
+         }
++        if (VideoCore::puchi_ahorro.activo && VideoCore::puchi_ahorro.Dibujo(regs.internal)) {
++            delay_generator.AddVertices(regs.internal.pipeline.num_vertices,
++                                        regs.internal.pipeline.triangle_topology);
++            break;
++        }
+         DrawArrays(is_indexed);
+         break;
+     }
+@@ -1212,6 +1223,7 @@ bool PicaCore::TrackRightEyeDraw() {
+         (skipped_draws.check_viewport_y && viewport_y != skipped_draws.viewport_y)) {
+         return false;
+     }
++    VideoCore::puchi_ahorro.ojos++;
+     // The draw still takes its time on the emulated GPU.
+     delay_generator.AddVertices(regs.internal.pipeline.num_vertices,
+                                 regs.internal.pipeline.triangle_topology);
 diff --git a/src/video_core/rasterizer_accelerated.cpp b/src/video_core/rasterizer_accelerated.cpp
 index 5f459ea..9d80a98 100644
 --- a/src/video_core/rasterizer_accelerated.cpp
@@ -2060,11 +2192,14 @@ index 0c02521..23849c7 100644
  
  void Driver::FindBugs() {
 diff --git a/src/video_core/renderer_opengl/gl_rasterizer.cpp b/src/video_core/renderer_opengl/gl_rasterizer.cpp
-index d6eb0bb..94bda7c 100644
+index d6eb0bb..024af7d 100644
 --- a/src/video_core/renderer_opengl/gl_rasterizer.cpp
 +++ b/src/video_core/renderer_opengl/gl_rasterizer.cpp
-@@ -12,6 +12,9 @@
+@@ -10,8 +10,12 @@
+ #include "common/microprofile.h"
+ #include "core/loader/loader.h"
  #include "video_core/pica/pica_core.h"
++#include "video_core/puchi_ahorro.h"
  #include "video_core/renderer_opengl/gl_rasterizer.h"
  #include "video_core/renderer_opengl/pica_to_gl.h"
 +#include "common/hash.h"
@@ -2073,7 +2208,7 @@ index d6eb0bb..94bda7c 100644
  #include "video_core/renderer_opengl/renderer_opengl.h"
  #include "video_core/shader/generator/shader_gen.h"
  #include "video_core/texture/texture_decode.h"
-@@ -65,6 +68,9 @@ GLenum MakeAttributeType(Pica::PipelineRegs::VertexAttributeFormat format) {
+@@ -65,6 +69,9 @@ GLenum MakeAttributeType(Pica::PipelineRegs::VertexAttributeFormat format) {
  }
  
  [[nodiscard]] GLsizeiptr TextureBufferSize(const Driver& driver, bool is_lf) {
@@ -2083,7 +2218,7 @@ index d6eb0bb..94bda7c 100644
      // Use the smallest texel size from the texel views
      // which corresponds to GL_RG32F
      GLint max_texel_buffer_size;
-@@ -143,6 +149,11 @@ RasterizerOpenGL::RasterizerOpenGL(Memory::MemorySystem& memory, Pica::PicaCore&
+@@ -143,6 +150,11 @@ RasterizerOpenGL::RasterizerOpenGL(Memory::MemorySystem& memory, Pica::PicaCore&
                            (GLvoid*)offsetof(HardwareVertex, view));
      glEnableVertexAttribArray(ATTRIBUTE_VIEW);
  
@@ -2095,7 +2230,7 @@ index d6eb0bb..94bda7c 100644
      // Allocate and bind texture buffer lut textures
      texture_buffer_lut_lf.Create();
      texture_buffer_lut_rg.Create();
-@@ -173,6 +184,10 @@ RasterizerOpenGL::RasterizerOpenGL(Memory::MemorySystem& memory, Pica::PicaCore&
+@@ -173,6 +185,10 @@ RasterizerOpenGL::RasterizerOpenGL(Memory::MemorySystem& memory, Pica::PicaCore&
  
  RasterizerOpenGL::~RasterizerOpenGL() = default;
  
@@ -2106,7 +2241,7 @@ index d6eb0bb..94bda7c 100644
  void RasterizerOpenGL::TickFrame() {
      res_cache.TickFrame();
  }
-@@ -459,6 +474,11 @@ bool RasterizerOpenGL::SetupGeometryShader() {
+@@ -459,6 +475,11 @@ bool RasterizerOpenGL::SetupGeometryShader() {
          return false;
      }
  
@@ -2118,7 +2253,7 @@ index d6eb0bb..94bda7c 100644
      // Enable the quaternion fix-up geometry-shader only if we are actually doing per-fragment
      // lighting and care about proper quaternions. Otherwise just use standard vertex+fragment
      // shaders
-@@ -494,7 +514,11 @@ bool RasterizerOpenGL::AccelerateDrawBatch(bool is_indexed) {
+@@ -494,7 +515,11 @@ bool RasterizerOpenGL::AccelerateDrawBatch(bool is_indexed) {
  
  bool RasterizerOpenGL::AccelerateDrawBatchInternal(bool is_indexed) {
      const GLenum primitive_mode = MakePrimitiveMode(regs.pipeline.triangle_topology);
@@ -2130,7 +2265,7 @@ index d6eb0bb..94bda7c 100644
  
      if (vertex_array_info.Invalid()) {
          // Do not draw anything if the vertex array is invalid.
-@@ -507,6 +531,10 @@ bool RasterizerOpenGL::AccelerateDrawBatchInternal(bool is_indexed) {
+@@ -507,6 +532,10 @@ bool RasterizerOpenGL::AccelerateDrawBatchInternal(bool is_indexed) {
          return false;
      }
  
@@ -2141,7 +2276,18 @@ index d6eb0bb..94bda7c 100644
      state.draw.vertex_buffer = vertex_buffer.GetHandle();
      state.Apply();
  
-@@ -591,6 +619,24 @@ bool RasterizerOpenGL::Draw(bool accelerate, bool is_indexed) {
+@@ -552,6 +581,10 @@ bool RasterizerOpenGL::AccelerateDrawBatchInternal(bool is_indexed) {
+ void RasterizerOpenGL::DrawTriangles() {
+     if (vertex_batch.empty())
+         return;
++    if (VideoCore::puchi_ahorro.activo && VideoCore::puchi_ahorro.Dibujo(regs)) {
++        vertex_batch.clear();
++        return;
++    }
+     Draw(false, false);
+ }
+ 
+@@ -591,6 +624,24 @@ bool RasterizerOpenGL::Draw(bool accelerate, bool is_indexed) {
          return true;
      }
  
@@ -2166,7 +2312,7 @@ index d6eb0bb..94bda7c 100644
      // Bind the framebuffer surfaces
      if (shadow_rendering) {
          state.image_shadow_buffer = framebuffer->Attachment(SurfaceType::Color);
-@@ -654,6 +700,10 @@ bool RasterizerOpenGL::Draw(bool accelerate, bool is_indexed) {
+@@ -654,6 +705,10 @@ bool RasterizerOpenGL::Draw(bool accelerate, bool is_indexed) {
          curr_shader_manager->UseTrivialVertexShader();
          curr_shader_manager->UseTrivialGeometryShader();
          curr_shader_manager->ApplyTo(state, accurate_mul);
@@ -2177,7 +2323,7 @@ index d6eb0bb..94bda7c 100644
          state.Apply();
  
          std::size_t max_vertices = 3 * (VERTEX_BUFFER_SIZE / (3 * sizeof(HardwareVertex)));
-@@ -666,6 +716,11 @@ bool RasterizerOpenGL::Draw(bool accelerate, bool is_indexed) {
+@@ -666,6 +721,11 @@ bool RasterizerOpenGL::Draw(bool accelerate, bool is_indexed) {
              std::memcpy(vbo, vertex_batch.data() + base_vertex, vertex_size);
              vertex_buffer.Unmap(vertex_size);
  
@@ -2189,7 +2335,7 @@ index d6eb0bb..94bda7c 100644
              glDrawArrays(GL_TRIANGLES, static_cast<GLint>(offset / sizeof(HardwareVertex)),
                           static_cast<GLsizei>(vertices));
          }
-@@ -689,10 +744,12 @@ bool RasterizerOpenGL::Draw(bool accelerate, bool is_indexed) {
+@@ -689,10 +749,12 @@ bool RasterizerOpenGL::Draw(bool accelerate, bool is_indexed) {
  
      vertex_batch.clear();
  
@@ -2202,7 +2348,7 @@ index d6eb0bb..94bda7c 100644
  
      return succeeded;
  }
-@@ -735,6 +792,14 @@ void RasterizerOpenGL::SyncTextureUnits(const Framebuffer* framebuffer) {
+@@ -735,6 +797,14 @@ void RasterizerOpenGL::SyncTextureUnits(const Framebuffer* framebuffer) {
                  Surface& surface = res_cache.GetTextureSurface(texture);
                  surface.flags |= VideoCore::SurfaceFlagBits::ShadowSource;
                  state.image_shadow_texture_px = surface.Handle();
@@ -2217,7 +2363,7 @@ index d6eb0bb..94bda7c 100644
                  continue;
              }
              case TextureType::ShadowCube: {
-@@ -763,8 +828,17 @@ void RasterizerOpenGL::SyncTextureUnits(const Framebuffer* framebuffer) {
+@@ -763,8 +833,17 @@ void RasterizerOpenGL::SyncTextureUnits(const Framebuffer* framebuffer) {
          }
      }
  
@@ -2236,7 +2382,7 @@ index d6eb0bb..94bda7c 100644
      }
  }
  
-@@ -784,6 +858,9 @@ void RasterizerOpenGL::BindShadowCube(const Pica::TexturingRegs::FullTextureConf
+@@ -784,6 +863,9 @@ void RasterizerOpenGL::BindShadowCube(const Pica::TexturingRegs::FullTextureConf
          Surface& surface = res_cache.GetSurface(surface_id);
          surface.flags |= VideoCore::SurfaceFlagBits::ShadowSource;
          state.image_shadow_texture[binding] = surface.Handle();
@@ -2246,7 +2392,30 @@ index d6eb0bb..94bda7c 100644
      }
  }
  
-@@ -964,6 +1041,10 @@ void RasterizerOpenGL::SyncAndUploadLUTsLF() {
+@@ -853,14 +935,22 @@ void RasterizerOpenGL::FlushAll() {
+ }
+ 
+ void RasterizerOpenGL::FlushRegion(PAddr addr, u32 size) {
++    if (VideoCore::puchi_ahorro.activo)
++        VideoCore::puchi_ahorro.Lee(addr, size);
+     res_cache.FlushRegion(addr, size);
+ }
+ 
+ void RasterizerOpenGL::InvalidateRegion(PAddr addr, u32 size) {
++    if (VideoCore::puchi_ahorro.activo)
++        VideoCore::puchi_ahorro.Escribe(addr, size);
+     res_cache.InvalidateRegion(addr, size);
+ }
+ 
+ void RasterizerOpenGL::FlushAndInvalidateRegion(PAddr addr, u32 size) {
++    if (VideoCore::puchi_ahorro.activo) {
++        VideoCore::puchi_ahorro.Lee(addr, size);
++        VideoCore::puchi_ahorro.Escribe(addr, size);
++    }
+     res_cache.FlushRegion(addr, size);
+     res_cache.InvalidateRegion(addr, size);
+ }
+@@ -964,6 +1054,10 @@ void RasterizerOpenGL::SyncAndUploadLUTsLF() {
      if (!pica.lighting.lut_dirty && !pica.fog.lut_dirty) {
          return;
      }
@@ -2257,7 +2426,7 @@ index d6eb0bb..94bda7c 100644
  
      std::size_t bytes_used = 0;
      glBindBuffer(GL_TEXTURE_BUFFER, texture_lf_buffer.GetHandle());
-@@ -1015,6 +1096,10 @@ void RasterizerOpenGL::SyncAndUploadLUTs() {
+@@ -1015,6 +1109,10 @@ void RasterizerOpenGL::SyncAndUploadLUTs() {
      if (!pica.proctex.table_dirty) {
          return;
      }
@@ -2268,7 +2437,7 @@ index d6eb0bb..94bda7c 100644
  
      std::size_t bytes_used = 0;
      glBindBuffer(GL_TEXTURE_BUFFER, texture_buffer.GetHandle());
-@@ -1080,6 +1165,10 @@ void RasterizerOpenGL::SyncAndUploadLUTs() {
+@@ -1080,6 +1178,10 @@ void RasterizerOpenGL::SyncAndUploadLUTs() {
  }
  
  void RasterizerOpenGL::UploadUniforms(bool accelerate_draw) {
@@ -3344,7 +3513,7 @@ index ea883d3..6690766 100644
  struct Traits {
      using Runtime = OpenGL::TextureRuntime;
 diff --git a/src/video_core/renderer_opengl/renderer_opengl.cpp b/src/video_core/renderer_opengl/renderer_opengl.cpp
-index 92121df..e28d13d 100644
+index 92121df..a972c83 100644
 --- a/src/video_core/renderer_opengl/renderer_opengl.cpp
 +++ b/src/video_core/renderer_opengl/renderer_opengl.cpp
 @@ -2,6 +2,8 @@
@@ -3356,7 +3525,7 @@ index 92121df..e28d13d 100644
  #include "common/logging/log.h"
  #include "common/microprofile.h"
  #include "common/settings.h"
-@@ -11,6 +13,8 @@
+@@ -11,8 +13,11 @@
  #include "core/memory.h"
  #include "video_core/pica/pica_core.h"
  #include "video_core/renderer_opengl/gl_state.h"
@@ -3364,8 +3533,11 @@ index 92121df..e28d13d 100644
 +#include "video_core/renderer_opengl/puchi_sombreadores.h"
  #include "video_core/renderer_opengl/gl_texture_mailbox.h"
  #include "video_core/renderer_opengl/post_processing_opengl.h"
++#include "video_core/puchi_ahorro.h"
  #include "video_core/renderer_opengl/renderer_opengl.h"
-@@ -93,19 +97,56 @@ RendererOpenGL::~RendererOpenGL() {
+ #include "video_core/shader/generator/glsl_shader_gen.h"
+ 
+@@ -93,19 +98,56 @@ RendererOpenGL::~RendererOpenGL() {
  }
  
  void RendererOpenGL::SwapBuffers() {
@@ -3424,7 +3596,7 @@ index 92121df..e28d13d 100644
  
      const bool present_to_screen = !Settings::values.use_skip_duplicate_frames.GetValue() ||
                                     Core::PerfStats::game_frames_updated;
-@@ -158,6 +199,9 @@ void RendererOpenGL::SwapBuffers() {
+@@ -158,6 +200,9 @@ void RendererOpenGL::SwapBuffers() {
  }
  
  void RendererOpenGL::LimitFramesAheadOfGpu() {
@@ -3434,7 +3606,31 @@ index 92121df..e28d13d 100644
      const GLsync game_frame_fence = glFenceSync(GL_SYNC_GPU_COMMANDS_COMPLETE, 0);
      glFlush();
      if (previous_game_frame_fence) {
-@@ -299,6 +343,9 @@ void RendererOpenGL::LoadFBToScreenInfo(const Pica::FramebufferConfig& framebuff
+@@ -204,6 +249,10 @@ void RendererOpenGL::PrepareRendertarget() {
+     const auto& framebuffer_config = pica.regs.framebuffer_config;
+     const auto& regs_lcd = pica.regs_lcd;
+     for (u32 i = 0; i < 3; i++) {
++#ifdef __EMSCRIPTEN__
++        if (i == 1)
++            continue; // el ojo derecho no se enseña
++#endif
+         const u32 fb_id = i == 2 ? 1 : 0;
+         const auto& framebuffer = framebuffer_config[fb_id];
+         auto& texture = screen_infos[i].texture;
+@@ -280,10 +329,10 @@ void RendererOpenGL::LoadFBToScreenInfo(const Pica::FramebufferConfig& framebuff
+     if (framebuffer.address_right1 == 0 || framebuffer.address_right2 == 0)
+         right_eye = false;
+ 
+-    const PAddr framebuffer_addr =
++    const PAddr framebuffer_addr = VideoCore::puchi_ahorro.Ensenada(
+         framebuffer.active_fb == 0
+             ? (!right_eye ? framebuffer.address_left1 : framebuffer.address_right1)
+-            : (!right_eye ? framebuffer.address_left2 : framebuffer.address_right2);
++            : (!right_eye ? framebuffer.address_left2 : framebuffer.address_right2));
+ 
+     LOG_TRACE(Render_OpenGL, "0x{:08x} bytes from 0x{:08x}({}x{}), fmt {:x}",
+               framebuffer.stride * framebuffer.height, framebuffer_addr, framebuffer.width.Value(),
+@@ -299,6 +348,9 @@ void RendererOpenGL::LoadFBToScreenInfo(const Pica::FramebufferConfig& framebuff
      // only allows rows to have a memory alignement of 4.
      ASSERT(pixel_stride % 4 == 0);
  
@@ -3444,7 +3640,7 @@ index 92121df..e28d13d 100644
      if (!rasterizer.AccelerateDisplay(framebuffer, framebuffer_addr, static_cast<u32>(pixel_stride),
                                        screen_info)) {
          // Reset the screen info's display texture to its own permanent texture
-@@ -596,7 +643,7 @@ void RendererOpenGL::DrawSingleScreen(const ScreenInfo& screen_info, float x, fl
+@@ -596,7 +648,7 @@ void RendererOpenGL::DrawSingleScreen(const ScreenInfo& screen_info, float x, fl
          break;
      }
  
@@ -3453,7 +3649,7 @@ index 92121df..e28d13d 100644
      const GLuint sampler = samplers[Settings::values.filter_mode.GetValue()].handle;
      glUniform4f(uniform_i_resolution, static_cast<float>(screen_info.texture.width * scale_factor),
                  static_cast<float>(screen_info.texture.height * scale_factor),
-@@ -666,7 +713,7 @@ void RendererOpenGL::DrawSingleScreenStereo(const ScreenInfo& screen_info_l,
+@@ -666,7 +718,7 @@ void RendererOpenGL::DrawSingleScreenStereo(const ScreenInfo& screen_info_l,
          break;
      }
  
@@ -3462,6 +3658,63 @@ index 92121df..e28d13d 100644
      const GLuint sampler = samplers[Settings::values.filter_mode.GetValue()].handle;
      glUniform4f(uniform_i_resolution,
                  static_cast<float>(screen_info_l.texture.width * scale_factor),
+diff --git a/src/video_core/right_eye_disabler.cpp b/src/video_core/right_eye_disabler.cpp
+index f9e6c28..6dd1c03 100644
+--- a/src/video_core/right_eye_disabler.cpp
++++ b/src/video_core/right_eye_disabler.cpp
+@@ -102,9 +102,9 @@ void RightEyeDisabler::OnTopScreenSwap(PAddr left, PAddr right) {
+     }
+ }
+ 
+-void RightEyeDisabler::OnDisplayTransfer(const Pica::DisplayTransferConfig& config) {
++bool RightEyeDisabler::OnDisplayTransfer(const Pica::DisplayTransferConfig& config) {
+     if (!active) {
+-        return;
++        return false;
+     }
+ 
+     const PAddr input = config.GetPhysicalInputAddress();
+@@ -124,15 +124,15 @@ void RightEyeDisabler::OnDisplayTransfer(const Pica::DisplayTransferConfig& conf
+                 UpdateSkippedDraws();
+             }
+         }
+-        return;
++        return false;
+     }
+ 
+     if (!AnyWithin(right_buffers, output, output_end)) {
+-        return;
++        return false;
+     }
+     if (!target) {
+         ResetEye();
+-        return;
++        return false;
+     }
+ 
+     const bool again = target->color_buffer == eye_color_buffer && input == eye_input && !eye_read;
+@@ -162,6 +162,7 @@ void RightEyeDisabler::OnDisplayTransfer(const Pica::DisplayTransferConfig& conf
+ 
+     skipping = layout == Layout::Separate || layout == Layout::Split;
+     UpdateSkippedDraws();
++    return layout != Layout::None;
+ }
+ 
+ void RightEyeDisabler::OnTextureCopy(PAddr input) {
+diff --git a/src/video_core/right_eye_disabler.h b/src/video_core/right_eye_disabler.h
+index b1d1c60..31190d9 100644
+--- a/src/video_core/right_eye_disabler.h
++++ b/src/video_core/right_eye_disabler.h
+@@ -49,7 +49,8 @@ public:
+ 
+     void OnTopScreenSwap(PAddr left, PAddr right);
+ 
+-    void OnDisplayTransfer(const Pica::DisplayTransferConfig& config);
++    /// Returns whether the transfer is not needed: a right eye that is not drawn.
++    bool OnDisplayTransfer(const Pica::DisplayTransferConfig& config);
+ 
+     void OnTextureCopy(PAddr input);
+ 
 diff --git a/src/video_core/shader/generator/glsl_fs_shader_gen.cpp b/src/video_core/shader/generator/glsl_fs_shader_gen.cpp
 index 0259092..cb227ba 100644
 --- a/src/video_core/shader/generator/glsl_fs_shader_gen.cpp

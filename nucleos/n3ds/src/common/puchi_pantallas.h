@@ -57,6 +57,14 @@ public:
         return en_segunda && !en_principal ? otra : puchi_escala;
     }
 
+    /// ¿Esa imagen es la de una de las pantallas?
+    bool EsDePantalla(PAddr color, u32 alto) const {
+        auto it = vistos.find(Clave(color, alto));
+        if (it == vistos.end())
+            it = vistos.find(Clave(color, 0));
+        return it != vistos.end() && (Reciente(it->second[0]) || Reciente(it->second[1]));
+    }
+
     void Campo() {
         campo++;
     }

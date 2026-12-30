@@ -271,7 +271,15 @@ export function segunda3ds(v: Segunda3ds | string | undefined): Segunda3ds {
 /** Como lo pide el núcleo: «0», la misma */
 export const valorSegunda3ds = (v: Segunda3ds | string | undefined): string => (segunda3ds(v) === 'igual' ? '0' : segunda3ds(v))
 
-export const opciones3ds = (c: { resolucion3ds?: Resolucion3ds | string; segunda3ds?: Segunda3ds | string }): Record<string, string> => ({
+/**
+ * El efecto 3D de la consola dibuja la escena dos veces, una por ojo, y muchos juegos lo hacen aunque esté apagado. La app solo
+ * enseña la del izquierdo: desde la v0.198.0, la otra no se dibuja
+ */
+export const OPCION_OJO_3DS = 'citra_puchi_ojo_derecho'
+export const valorOjo3ds = (dos: boolean | undefined): string => (dos ? 'enabled' : 'disabled')
+
+export const opciones3ds = (c: { resolucion3ds?: Resolucion3ds | string; segunda3ds?: Segunda3ds | string; dosOjos3ds?: boolean }): Record<string, string> => ({
   [OPCION_RESOLUCION_3DS]: factor3ds(c.resolucion3ds),
   [OPCION_SEGUNDA_3DS]: valorSegunda3ds(c.segunda3ds),
+  [OPCION_OJO_3DS]: valorOjo3ds(c.dosOjos3ds),
 })

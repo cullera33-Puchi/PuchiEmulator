@@ -26,8 +26,9 @@
 #include "core/memory.h"
 
 PuchiMedidas3ds puchiMedidas;
-// 0: traducir, 1: veces, 2: bloques por región, 3: instrucciones por región, 4: tope de código (MB), 5: salir en los accesos raros
-int puchiAjustes[16] = {1, 60, 96, 3000, 48, 1};
+// 0: traducir, 1: veces, 2: bloques por región, 3: instrucciones por región, 4: tope de código (MB), 5: salir en los accesos raros,
+// 6: una comprobación por base
+int puchiAjustes[16] = {1, 60, 96, 3000, 48, 1, 1};
 std::vector<u32> puchiUsos;
 u32 puchiAhora = 0;
 u32 puchiSalida = 0;
@@ -436,6 +437,7 @@ struct Traductor {
             set(lPc);
         else {
             ponR |= 1u << r;
+            bases[r].vale = false;
             set(locR[r]);
         }
     }
@@ -977,6 +979,193 @@ struct Traductor {
         cerrar();
     }
 
+    // ---- Una comprobación por base (v0.198.0) ----
+    // Los accesos seguidos de un bloque con la misma base y desplazamientos fijos cercanos (los campos de una estructura, la pila)
+    // se comprueban juntos en el primero, que deja dónde están en la memoria del iPhone; los demás son una sola instrucción.
+    // Vale hasta que cambia la base. Qué accesos van juntos se mira antes (`mirarBases`) y es solo una pista: lo que decide es
+    // `bases`, que apunta lo comprobado, y `pr`, que lo olvida
+    struct Base {
+        bool vale = false;
+        int local = 0;
+        s32 desde = 0, hasta = 0; // desplazamientos, sin contar el último
+    };
+    Base bases[16]; // la 15, para las constantes que van con el código: la página entera
+    u32 paginaFija = 0;
+    struct Junta {
+        s32 desde, hasta;
+        int nivel; // 0: en la misma página. 1: en páginas seguidas también en la memoria del iPhone
+    };
+    std::map<u32, Junta> juntas; // por la clave de la primera
+    const std::unordered_map<u32, u8>* nivelJunta = nullptr;
+    std::unordered_set<u32>* cabezas = nullptr;
+
+    // El registro base y los bytes de un acceso con desplazamiento fijo que no cambia la base
+    static bool accesoFijo(const DecodedInst& d, int& rn, s32& desde, s32& bytes) {
+        switch (d.opcode) {
+        case O::Ldr: case O::LdrImm: case O::Str: case O::StrImm: bytes = 4; break;
+        case O::LdrB: case O::LdrBImm: case O::StrB: case O::StrBImm: case O::LdrSB: bytes = 1; break;
+        case O::LdrH: case O::LdrHImm: case O::StrH: case O::StrHImm: case O::LdrSH: bytes = 2; break;
+        case O::VldrS: case O::VstrS: case O::VldrD: case O::VstrD:
+            bytes = d.opcode == O::VldrS || d.opcode == O::VstrS ? 4 : 8;
+            rn = d.vfp.rn;
+            desde = static_cast<s32>(d.vfp.offset);
+            return true;
+        default:
+            return false;
+        }
+        rn = d.ls.rn;
+        desde = d.ls.offset;
+        return d.ls.rm == 0xFF && d.ls.mode == AddrMode::Offset;
+    }
+    // ¿Deja otra cosa en rn? Solo para acertar con las que van juntas
+    static bool cambiaBase(const DecodedInst& d, int rn) {
+        switch (d.opcode) {
+        case O::Str: case O::StrImm: case O::StrB: case O::StrBImm: case O::StrH: case O::StrHImm: case O::Strd:
+            return d.ls.rn == rn && d.ls.mode != AddrMode::Offset;
+        case O::Ldr: case O::LdrImm: case O::LdrB: case O::LdrBImm: case O::LdrH: case O::LdrHImm: case O::LdrSB: case O::LdrSH:
+            return d.rd == rn || (d.ls.rn == rn && d.ls.mode != AddrMode::Offset);
+        case O::Ldrd:
+            return d.rd == rn || d.ls.rt2 == rn || (d.ls.rn == rn && d.ls.mode != AddrMode::Offset);
+        case O::ThumbPush: case O::ThumbPop:
+            return rn == 13 || (d.opcode == O::ThumbPop && ((d.lsm.reg_list >> rn) & 1));
+        case O::Ldm: case O::ThumbLdmia:
+            return ((d.lsm.reg_list >> rn) & 1) || (d.lsm.rn == rn && (d.opcode == O::ThumbLdmia || (d.lsm.flags & 1)));
+        case O::Stm: case O::ThumbStmia:
+            return d.lsm.rn == rn && (d.opcode == O::ThumbStmia || (d.lsm.flags & 1));
+        case O::VldrS: case O::VstrS: case O::VldrD: case O::VstrD:
+            return false;
+        case O::VldmS: case O::VstmS: case O::VldmD: case O::VstmD:
+            return d.vfp.rn == rn && (d.vfp.flags & 1);
+        default:
+            return d.rd == rn;
+        }
+    }
+    void mirarBases(const PuchiBloque& b) {
+        juntas.clear();
+        if (!puchiAjustes[6] || !puchiAjustes[5])
+            return;
+        const std::size_t n = b.ins.size();
+        std::vector<bool> vista(n, false);
+        for (std::size_t k = 0; k < n; k++) {
+            int rn, otra;
+            s32 d, bytes;
+            const u32 mia = b.ins[k].pc | (b.clave & 1);
+            if (vista[k] || conCondicion(b.ins[k].d) || !accesoFijo(b.ins[k].d, rn, d, bytes) || rn == 15 || (lentas && lentas->count(mia)))
+                continue;
+            Junta j{d, d + bytes, 0};
+            int cuantas = 1;
+            std::vector<std::size_t> suyas;
+            if (nivelJunta) {
+                const auto it = nivelJunta->find(mia);
+                if (it != nivelJunta->end())
+                    j.nivel = it->second;
+            }
+            for (std::size_t m = k; m < n; m++) {
+                if (m > k && accesoFijo(b.ins[m].d, otra, d, bytes) && otra == rn && !(lentas && lentas->count(b.ins[m].pc | (b.clave & 1)))) {
+                    const s32 desde = std::min(j.desde, d), hasta = std::max(j.hasta, d + bytes);
+                    if (hasta - desde <= 1024) {
+                        j.desde = desde;
+                        j.hasta = hasta;
+                        cuantas += conCondicion(b.ins[m].d) ? 0 : 1;
+                        suyas.push_back(m);
+                    }
+                }
+                if (cambiaBase(b.ins[m].d, rn))
+                    break;
+            }
+            if (cuantas < 2 + j.nivel)
+                continue;
+            for (std::size_t m : suyas)
+                vista[m] = true;
+            juntas[mia] = j;
+        }
+    }
+    // Deja en la pila dónde está [rn + d] y en `mas` lo que falta por sumar; false si va por el camino de siempre
+    bool porBase(int rn, s32 d, s32 bytes, u32& mas) {
+        if (rn == 15) {
+            // Una constante que va con el código: se sabe la página
+            const u32 dir = tuberia + static_cast<u32>(d);
+            if (lenta || !puchiAjustes[6] || (dir & 0xFFF) + static_cast<u32>(bytes) > 0x1000)
+                return false;
+            Base& b = bases[15];
+            if (!b.vale || paginaFija != dir >> 12) {
+                const int l = temporal();
+                get(lTabla);
+                c.mem(L32, 2, (dir >> 12) * 4);
+                tee(l);
+                c.op(EQZ);
+                fuera();
+                if (condicional) {
+                    get(l);
+                    mas = dir & 0xFFF;
+                    return true;
+                }
+                b = {true, l, 0, 0x1000};
+                paginaFija = dir >> 12;
+            }
+            get(b.local);
+            mas = dir & 0xFFF;
+            return true;
+        }
+        Base& b = bases[rn];
+        if (!b.vale || d < b.desde || d + bytes > b.hasta) {
+            const auto it = juntas.find(esta);
+            if (lenta || condicional || it == juntas.end())
+                return false;
+            const Junta& j = it->second;
+            const int l = temporal(), alto = temporal();
+            const auto suma = [&](s32 n) {
+                gr(rn);
+                if (n) {
+                    c.i32(static_cast<u32>(n));
+                    c.op(ADD);
+                }
+            };
+            if (cabezas)
+                cabezas->insert(esta);
+            if (j.nivel == 0) {
+                suma(j.desde);
+                tee(l);
+                pagina();
+                c.op(EQZ);
+                suma(j.hasta - 1);
+                get(l);
+                c.op(XOR);
+                c.i32(12);
+                c.op(SHR_U);
+                c.op(OR);
+                fuera();
+                enPagina();
+                set(l);
+            } else {
+                suma(j.hasta - 1);
+                pagina();
+                c.op(DROP);
+                enPagina();
+                set(alto);
+                suma(j.desde);
+                pagina();
+                c.op(EQZ);
+                get(alto);
+                enPagina();
+                tee(l);
+                c.op(SUB);
+                c.i32(static_cast<u32>(j.hasta - 1 - j.desde));
+                c.op(NE);
+                c.op(OR);
+                fuera();
+            }
+            b = {true, l, j.desde, j.hasta};
+        }
+        get(b.local);
+        mas = static_cast<u32>(d - b.desde);
+        return true;
+    }
+    void olvidarBases() {
+        for (Base& b : bases)
+            b.vale = false;
+    }
+
     // ---- Operandos ----
     void desplazarFijo(ShiftType t, u8 n) { // con el valor en la pila
         switch (t) {
@@ -1261,6 +1450,21 @@ struct Traductor {
 void Traductor::cargaGuarda(const PuchiInstr& i, u8 op, int ayuda, bool guarda) {
     const DecodedInst& d = i.d;
     const int rn = d.ls.rn;
+    {
+        int base;
+        s32 desde, bytes;
+        u32 mas;
+        if (accesoFijo(d, base, desde, bytes) && porBase(base, desde, bytes, mas)) {
+            if (guarda) {
+                gr(d.rd);
+                c.mem(op, 0, mas);
+            } else {
+                c.mem(op, 0, mas);
+                pr(d.rd);
+            }
+            return;
+        }
+    }
     // La dirección se queda en una temporal: la base puede cambiar antes del acceso
     Valor efectiva;
     const bool par = d.opcode == O::Ldrd || d.opcode == O::Strd;
@@ -1688,6 +1892,11 @@ bool Traductor::entero(const PuchiInstr& i) {
     case O::Ldrd: cargaGuarda(i, L32, H_L32, false); return true;
     case O::Strd: cargaGuarda(i, E32, H_E32, true); return true;
     case O::LdrLit:
+        if (u32 mas; porBase(15, static_cast<s32>(static_cast<u32>(d.ls.offset) - tuberia), 4, mas)) {
+            c.mem(L32, 0, mas);
+            pr(d.rd);
+            return true;
+        }
         c.i32(static_cast<u32>(d.ls.offset));
         leer(L32, 0, H_L32);
         pr(d.rd);
@@ -1965,6 +2174,28 @@ bool Traductor::vfp(const PuchiInstr& i) {
             c.op(ADD);
         }
     };
+    if (o == O::VldrS || o == O::VstrS || o == O::VldrD || o == O::VstrD) {
+        const bool doble = o == O::VldrD || o == O::VstrD, guarda = o == O::VstrS || o == O::VstrD;
+        const int primero = doble ? sd * 2 : sd;
+        u32 mas;
+        if (porBase(d.vfp.rn, static_cast<s32>(d.vfp.offset), doble ? 8 : 4, mas)) {
+            const int l = doble ? temporal() : 0;
+            if (doble)
+                set(l);
+            for (int k = 0; k < (doble ? 2 : 1); k++) {
+                if (doble)
+                    get(l);
+                if (guarda) {
+                    gs(primero + k);
+                    c.mem(EF32, 0, mas + 4 * k);
+                } else {
+                    c.mem(LF32, 0, mas + 4 * k);
+                    ps(primero + k);
+                }
+            }
+            return true;
+        }
+    }
     switch (o) {
     case O::VmovArmToS: gr(d.vfp.rt); psBits(sd); return true;
     case O::VmovSToArm: gsBits(sd); pr(d.vfp.rt); return true;
@@ -2151,8 +2382,12 @@ bool Traductor::vfp(const PuchiInstr& i) {
 bool Traductor::instruccion(const PuchiInstr& i) {
     tuberia = i.tuberia;
     comprobada = false;
-    if (!entero(i) && !vfp(i))
+    if (!entero(i) && !vfp(i)) {
         paso(i);
+        olvidarBases();
+    }
+    if (lenta)
+        olvidarBases();
     return true;
 }
 
@@ -2205,6 +2440,8 @@ void Traductor::bloque(int n) {
     for (auto& x : enUso)
         x = 0;
     todoLocal();
+    olvidarBases();
+    mirarBases(b);
     condicional = false;
     if (b.ticks) {
         get(lCiclos);
@@ -2875,7 +3112,15 @@ void PuchiEspacio::salida(u32 k) {
     puchiMedidas.salidas++;
     if (++salidas[k] < 16)
         return;
-    lentas.insert(k);
+    // La primera de varias con la misma base: antes de la llamada se prueba con las que pasan de una página a la siguiente
+    const auto cambiar = [&](u32 c) {
+        if (cabezas.count(c) && !nivelJunta[c])
+            nivelJunta[c] = 1;
+        else
+            lentas.insert(c);
+        salidas.erase(c);
+    };
+    cambiar(k);
     puchiMedidas.rehechas++;
     const auto it = porPagina.find(k >> 12);
     if (it == porPagina.end())
@@ -2895,7 +3140,7 @@ void PuchiEspacio::salida(u32 k) {
                 for (u32 t : {0u, 1u}) {
                     const auto s = salidas.find(p | t);
                     if (s != salidas.end() && s->second > 1)
-                        lentas.insert(p | t);
+                        cambiar(p | t);
                 }
         // Todas sus entradas: las que ya pasaron de sus usos no se volverían a pedir. Las que entren con la primera no se repiten
         calientes.push_back(r->primera);
@@ -2969,6 +3214,8 @@ void PuchiEspacio::invalidar(u32 desde, u32 largo) {
         std::erase_if(destinos, dentro);
         std::erase_if(salidas, dentro);
         std::erase_if(lentas, [&](u32 k) { return k < hasta && k >= desde; });
+        std::erase_if(nivelJunta, [&](const auto& x) { return x.first < hasta && x.first >= desde; });
+        std::erase_if(cabezas, [&](u32 k) { return k < hasta && k >= desde; });
     }
 }
 
@@ -3034,6 +3281,8 @@ void PuchiEspacio::traducir(ARM_FastInterp& cpu) {
         auto r = std::make_unique<Region>();
         t.region = r.get();
         t.lentas = &lentas;
+        t.nivelJunta = &nivelJunta;
+        t.cabezas = &cabezas;
         t.forzada = intento > 1 ? primera : 0;
         r->primera = primera;
         r->casilla = nuevaCasilla();

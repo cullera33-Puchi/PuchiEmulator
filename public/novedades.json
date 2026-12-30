@@ -1,5 +1,14 @@
 [
   {
+    "version": "0.198.0",
+    "fecha": "30/12/2026",
+    "cambios": [
+      "Nintendo 3DS: muchos juegos dibujaban la escena dos veces, una por ojo, para el efecto 3D. La que no se ve ya no se dibuja, y el iPhone trabaja menos.",
+      "Nintendo 3DS: «Ahorrar batería» dibuja ahora la mitad de las imágenes en los juegos a 60, con el juego a su velocidad.",
+      "Si en algún juego la imagen parpadea o falta algo, activa «Dibujar los dos ojos» en Menú, Pantalla, y dime cuál es."
+    ]
+  },
+  {
     "version": "0.197.0",
     "fecha": "30/12/2026",
     "cambios": [

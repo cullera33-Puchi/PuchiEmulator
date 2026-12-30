@@ -5,6 +5,7 @@
 | Fichero | Contenido |
 | --- | --- |
 | `prueba.c` | El programa: cubos con textura y luz, transparencias, mando, táctil, sonido, partida y las comprobaciones |
+| `ojos.c` | Otro programa: la escena de arriba, dibujada una vez por ojo, y paradas cortas con una imagen quieta (v0.198.0) |
 | `luz.v.pica` y `plano.v.pica` | Sombreadores de vértices de la tarjeta gráfica de la consola |
 | `crt0.S`, `sistema.c`, `enlazar.ld` e `inc` | El arranque, lo que newlib y libctru necesitan del sistema y dónde va cada parte |
 | `generar.py` | Compila y empaqueta: `.cxi` (programa), `.3ds` (cartucho) y `.cia` (paquete) |
@@ -24,6 +25,7 @@ cd .. && python3 scripts/n3ds_disco/generar.py comunidad
 | --- | --- |
 | `prueba-3ds.3ds`, `.cxi` y `.cia` | El mismo juego en los tres formatos |
 | `prueba-3ds-carga.3ds` | El mismo programa con muchos más cubos y cuentas, para medir |
+| `prueba-3ds-ojos.3ds` | `ojos.c`: los dos ojos en la misma imagen, para «Ahorrar batería» y para lo que se deja de dibujar del ojo derecho |
 
 ## Las pantallas
 

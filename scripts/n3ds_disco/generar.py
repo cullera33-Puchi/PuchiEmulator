@@ -42,7 +42,8 @@ def cabecera_c(destino: pathlib.Path, nombre: str, datos: bytes, tamano: bool) -
     destino.write_text('#pragma once\n' + t + (f'static const unsigned int {nombre}_size = sizeof({nombre});\n' if tamano else ''))
 
 
-def compilar(dirs: pathlib.Path, obj: pathlib.Path) -> bytes:
+def compilar(dirs: pathlib.Path, obj: pathlib.Path) -> list[bytes]:
+    """Los dos programas: prueba.c y ojos.c"""
     ctru, citro = dirs / 'libctru/libctru', dirs / 'citro3d'
     incl = ['-I', AQUI / 'inc', '-I', ctru / 'include', '-I', citro / 'include', '-I', citro / 'source', '-I', obj]
     ejecutar('g++', '-O1', '-std=gnu++11', '-w', '-DPACKAGE_STRING="picasso"', '-DPACKAGE_BUGREPORT=""', '-I', dirs / 'picasso/source',
@@ -52,7 +53,7 @@ def compilar(dirs: pathlib.Path, obj: pathlib.Path) -> bytes:
         cabecera_c(obj / f'{n}_shbin.h', f'{n}_shbin', (obj / f'{n}.shbin').read_bytes(), True)
     cabecera_c(obj / 'componente.h', 'componente', componente(), False)
     fuentes = [f for raiz in (ctru / 'source', citro / 'source') for f in sorted(raiz.rglob('*')) if f.suffix in ('.c', '.cpp', '.s') and not any(x in str(f) for x in FUERA)]
-    fuentes = [AQUI / 'crt0.S', AQUI / 'sistema.c', AQUI / 'prueba.c', *fuentes]
+    fuentes = [AQUI / 'crt0.S', AQUI / 'sistema.c', AQUI / 'prueba.c', AQUI / 'ojos.c', *fuentes]
 
     def uno(par) -> pathlib.Path:
         i, f = par
@@ -62,9 +63,12 @@ def compilar(dirs: pathlib.Path, obj: pathlib.Path) -> bytes:
         return o
     with concurrent.futures.ThreadPoolExecutor(4) as hilos:
         objetos = list(hilos.map(uno, enumerate(fuentes)))
-    ejecutar('arm-none-eabi-ar', 'rcs', obj / 'lib.a', *objetos[3:])
-    ejecutar('arm-none-eabi-gcc', *ARM, '-nostartfiles', '-Wl,--gc-sections', '-T', AQUI / 'enlazar.ld', *objetos[:3], obj / 'lib.a', '-lm', '-lc', '-lgcc', '-o', obj / 'prueba.elf')
-    return (obj / 'prueba.elf').read_bytes()
+    ejecutar('arm-none-eabi-ar', 'rcs', obj / 'lib.a', *objetos[4:])
+    elfs = []
+    for i, nombre in ((2, 'prueba'), (3, 'ojos')):
+        ejecutar('arm-none-eabi-gcc', *ARM, '-nostartfiles', '-Wl,--gc-sections', '-T', AQUI / 'enlazar.ld', *objetos[:2], objetos[i], obj / 'lib.a', '-lm', '-lc', '-lgcc', '-o', obj / f'{nombre}.elf')
+        elfs.append((obj / f'{nombre}.elf').read_bytes())
+    return elfs
 
 
 def segmentos(elf: bytes):
@@ -110,10 +114,11 @@ def exefs(ficheros) -> bytes:
     return cabecera + b''.join(reversed(sumas + [bytes(32)] * (10 - len(sumas)))) + cuerpo
 
 
-def ncch(elf: bytes, config) -> bytes:
+def ncch(elf: bytes, config=None) -> bytes:
     elf = bytearray(elf)
-    donde = elf.index(struct.pack('<III', 0x47464350, 0, 0))
-    struct.pack_into('<II', elf, donde + 4, *config)
+    if config:
+        donde = elf.index(struct.pack('<III', 0x47464350, 0, 0))
+        struct.pack_into('<II', elf, donde + 4, *config)
     texto, solo, datos = segmentos(bytes(elf))
     codigo = b''.join(d.ljust(pagina(len(d)) << 12, b'\0') for _, d, _ in (texto, solo, datos))
     zona = lambda s: struct.pack('<III', s[0], pagina(len(s[1])), len(s[1]))
@@ -167,12 +172,13 @@ def main() -> None:
     with tempfile.TemporaryDirectory() as t:
         obj = a.obj or pathlib.Path(t)
         obj.mkdir(parents=True, exist_ok=True)
-        elf = compilar(a.dirs.resolve(), obj.resolve())
+        elf, ojos = compilar(a.dirs.resolve(), obj.resolve())
         n = ncch(elf, (0, 0))
         (a.salida / 'prueba-3ds.3ds').write_bytes(cartucho(n))
         (a.salida / 'prueba-3ds.cxi').write_bytes(n)
         (a.salida / 'prueba-3ds.cia').write_bytes(cia(n))
         (a.salida / 'prueba-3ds-carga.3ds').write_bytes(cartucho(ncch(elf, (240, 900))))
+        (a.salida / 'prueba-3ds-ojos.3ds').write_bytes(cartucho(ncch(ojos)))
         for f in sorted(a.salida.glob('prueba-3ds*')):
             print(f.name, f.stat().st_size)
 

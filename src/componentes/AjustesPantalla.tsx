@@ -369,6 +369,14 @@ export function AjustesPantalla({ juego }: { juego?: { id: string; sistema: Sist
                 ))}
               </div>
             </div>
+            <div className="separador" />
+            <div className="fila flex-col items-stretch gap-1 py-3">
+              <div className="flex items-center justify-between">
+                <span>{juego ? 'Dibujar los dos ojos' : 'Nintendo 3DS: dibujar los dos ojos'}</span>
+                <Interruptor etiqueta="Dibujar los dos ojos" activo={a.dosOjos3ds === true} alCambiar={(v) => cambiar({ dosOjos3ds: v })} />
+              </div>
+              <span className="texto-13 text-zinc-500">Para el efecto 3D, muchos juegos dibujan la escena dos veces, y aquí solo se ve una. Actívalo solo si en un juego la imagen parpadea o falta algo.</span>
+            </div>
           </>
         )}
         {verDc && (

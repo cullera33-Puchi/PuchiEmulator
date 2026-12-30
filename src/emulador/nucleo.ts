@@ -65,6 +65,7 @@ interface Modulo extends ModuloConTexturas {
   /** Nintendo 3DS (v0.89.0): guardar la lista de sombreadores, medidas del dibujo y avisos del emulador */
   _puchi_guardar_sombreadores?(): void
   _puchi_gl?(i: number): number
+  _puchi_ahorrar?(si: number): void
   _puchi_avisos?(): number
   getExceptionMessage?(e: unknown): string[]
   _pf_imagen_gl?(): number
@@ -539,7 +540,7 @@ const MEDIDAS_NDS = [
 const CICLOS_NDS = 263 * 355 * 12
 /** Nintendo 3DS (v0.89.0): las del traductor (nucleos/n3ds/puchi_wasm.cpp) y las del dibujo (`puchi_gl`, puchi_webgl.inc) */
 const MEDIDAS_3DS = ['regiones', 'vivas', 'bloques', 'instrucciones', 'invalidadas', 'modulos', 'kb', 'msTraducir', 'entradas', 'interpretados', 'vaciados', 'pasos', 'vectores', 'rechazados', 'mTraducido', 'mInterprete', 'salidas', 'rehechas'] as const
-const MEDIDAS_GL_3DS = ['dibujos', 'triangulos', 'kbVertices', 'programas', 'lecturas', 'tablas', 'copias', 'sinAcelerar', 'mallas', 'repetidas', 'msDibujo', 'msSombreadores', 'msLecturas', 'saltados', 'fallidos', 'sinEsperar', 'lista', 'msLista', 'pendientes', 'campo', 'sinPintar', 'compartidas', 'msSombMax', 'medidos', 'msResto', 'msProcesador', 'msTraduciendo', 'msSistema', 'msGrafica', 'msPantalla', 'msSonido', 'borrados', 'borradosJuntos'] as const
+const MEDIDAS_GL_3DS = ['dibujos', 'triangulos', 'kbVertices', 'programas', 'lecturas', 'tablas', 'copias', 'sinAcelerar', 'mallas', 'repetidas', 'msDibujo', 'msSombreadores', 'msLecturas', 'saltados', 'fallidos', 'sinEsperar', 'lista', 'msLista', 'pendientes', 'campo', 'sinPintar', 'compartidas', 'msSombMax', 'medidos', 'msResto', 'msProcesador', 'msTraduciendo', 'msSistema', 'msGrafica', 'msPantalla', 'msSonido', 'borrados', 'borradosJuntos', 'saltadas', 'dibujosSaltados', 'rehechas', 'ojos'] as const
 
 /**
  * Neo Geo (v0.53.0): FinalBurn Neo lleva Select del mando de la consola de casa en L3 (el Select de
@@ -1268,6 +1269,26 @@ export class Nucleo {
    * lo traducido, los sombreadores nuevos y lo que se ha saltado mientras se preparaban. Y los avisos de Azahar que
    * no habían salido (funciones de la consola que no imita, errores del juego)
    */
+  /**
+   * Ahorrar batería (v0.198.0, Nintendo 3DS): en los juegos a 60 imágenes por segundo, el núcleo dibuja una de cada dos
+   * (`PuchiAhorro`, nucleos/n3ds/src/video_core/puchi_ahorro.h). En los demás núcleos de libretro, el ahorro solo evita llevarlas a la pantalla
+   */
+  ponerAhorro(activo: boolean): void {
+    this.ahorroPedido = activo
+    this.m._puchi_ahorrar?.(activo ? 1 : 0)
+  }
+  private ahorroPedido = false
+  private sirveAntes = { saltadas: 0, campos: 0 }
+
+  ahorroSirve(): boolean | undefined {
+    if (!this.m._puchi_ahorrar || !this.m._puchi_gl) return undefined
+    const [saltadas, campos] = (['saltadas', 'campo'] as const).map((k) => this.m._puchi_gl!(MEDIDAS_GL_3DS.indexOf(k)))
+    const d = { saltadas: saltadas - this.sirveAntes.saltadas, campos: campos - this.sirveAntes.campos }
+    this.sirveAntes = { saltadas, campos }
+    if (!this.ahorroPedido || d.campos < 120) return undefined
+    return d.saltadas * 5 >= d.campos
+  }
+
   private medida3ds(f: (i: number) => number): Record<string, number | string> {
     const gl = this.m._puchi_gl
     const nombres: readonly string[] = [...MEDIDAS_3DS, ...(gl ? MEDIDAS_GL_3DS.map((n) => `gl_${n}`) : [])]
@@ -1292,6 +1313,10 @@ export class Nucleo {
       borradosJuntos: Math.round((10 * d('gl_borradosJuntos')) / n) / 10,
       // Imágenes repetidas que no se han vuelto a pintar (v0.188.0): los juegos a 30 o 20
       sinPintar: d('gl_sinPintar'),
+      // Con el ahorro (v0.198.0), las imágenes que se quedan sin dibujar, por fotograma, y las que al final han hecho falta
+      ...(d('gl_saltadas') ? { imagenesSinDibujar: r(d('gl_saltadas') / n), imagenesRehechas: d('gl_rehechas') } : {}),
+      // Dibujos del ojo derecho que ya no se hacen, por fotograma (v0.198.0)
+      ...(d('gl_ojos') ? { ojoDerecho: Math.round(d('gl_ojos') / n) } : {}),
       dibujos: Math.round(d('gl_dibujos') / n),
       triangulos: Math.round(d('gl_triangulos') / n),
       msLecturas: r(d('gl_msLecturas') / n),

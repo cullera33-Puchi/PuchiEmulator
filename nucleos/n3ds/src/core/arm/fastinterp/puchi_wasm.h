@@ -118,6 +118,8 @@ struct PuchiEspacio {
     void salida(u32 k);
     std::unordered_map<u32, u32> salidas;
     std::unordered_set<u32> lentas; // las que llevan la llamada dentro
+    std::unordered_set<u32> cabezas; // la primera de varios accesos con la misma base
+    std::unordered_map<u32, u8> nivelJunta;
 };
 
 std::shared_ptr<PuchiEspacio> PuchiEspacioDe(const std::shared_ptr<Memory::PageTable>& tabla);

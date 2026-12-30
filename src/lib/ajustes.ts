@@ -100,6 +100,8 @@ export interface Ajustes {
   resolucion3ds: Resolucion3ds
   /** Nintendo 3DS (v0.189.0): la de la pantalla que no es la principal; «igual», la misma */
   segunda3ds: Segunda3ds
+  /** Nintendo 3DS (v0.198.0): dibujar también la imagen del ojo derecho, que no se ve; solo por si un juego falla sin ella */
+  dosOjos3ds: boolean
   /** Nintendo 3DS (v0.89.0): cómo se colocan sus dos pantallas; en cada consola, lo suyo */
   pantallas3ds: Pantallas3ds
   /**
@@ -356,6 +358,7 @@ export const POR_DEFECTO: Ajustes = {
   texturasHd: 'ajustadas',
   resolucion3ds: '2',
   segunda3ds: 'igual',
+  dosOjos3ds: false,
   pantallas3ds: 'apiladas',
   traductorGc: true,
   traductorVita: true,
