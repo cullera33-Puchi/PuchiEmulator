@@ -21,6 +21,9 @@ struct PuchiMedidas3ds {
 };
 extern PuchiMedidas3ds puchiMedidas;
 extern int puchiAjustes[16];
+// Cuándo se entró por última vez en cada región, por su sitio en la tabla de funciones (v0.188.0)
+extern std::vector<u32> puchiUsos;
+extern u32 puchiAhora;
 
 namespace Core::FastInterp {
 class ARM_FastInterp;
@@ -45,7 +48,13 @@ struct PuchiEspacio {
         u32 casilla;
         u32 numero;
     };
+    // Las regiones que se tradujeron juntas van en un módulo de WebAssembly, y Safari no suelta su código hasta que no queda ninguna
+    struct Modulo {
+        u32 kb = 0;
+        u32 vivas = 0;
+    };
     struct Region {
+        std::shared_ptr<Modulo> modulo;
         u32 casilla;
         std::vector<u32> entradas;             // claves
         std::vector<std::pair<u32, u32>> rangos; // de código, para invalidar
@@ -97,6 +106,9 @@ struct PuchiEspacio {
     std::unordered_map<u32, std::array<u32, 4>> destinos; // por la dirección siguiente a la del salto
     void invalidar(u32 desde, u32 largo);
     void vaciar();
+    // Al llenarse (v0.188.0), quita lo que lleva más tiempo sin usarse hasta dejar libre el 40 %
+    void aligerar();
+    static void soltar(Region& r);
     void traducir(ARM_FastInterp& cpu);
     void enterrar();
     std::vector<u32> muertas;

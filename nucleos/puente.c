@@ -104,7 +104,7 @@ static bool crearContextoGL(void) {
  * (nucleos/n64/PuchiGlN64.h): se vacía antes y se le dice cómo queda después. Sin los lotes nadie lleva esa cuenta
  * y no hay mejora.
  *
- * Con PF_MEJORA_MARCO (PSP, v0.177.0), el núcleo sabe dibujar su imagen terminada en otro framebuffer: se le da el de los
+ * Con PF_MEJORA_MARCO (PSP, v0.177.0, y Nintendo 3DS, v0.188.0), el núcleo sabe dibujar su imagen terminada en otro framebuffer: se le da el de los
  * filtros cuando lo pide y no hay copia. El contexto lo pone al día él mismo al empezar cada imagen.
  */
 extern int puchi_mejora_antes(int modo, int w, int h, int sw, int sh);

@@ -113,7 +113,9 @@ describe('resolución de Dreamcast (v0.87.0)', () => {
 describe('resolución de Nintendo 3DS (v0.89.0)', () => {
   it('x2 por defecto; solo múltiplos enteros de las pantallas de la consola', () => {
     expect(factor3ds(undefined)).toBe('2')
-    expect(factor3ds('1.5')).toBe('2')
+    expect(factor3ds('1.5')).toBe('1.5')
+    expect(factor3ds('1.6')).toBe('2')
+    expect(medida3ds('1.25')).toBe('500x300')
     expect(medida3ds('1')).toBe('400x240')
     expect(opciones3ds({})).toEqual({ citra_resolution_factor: '2' })
     expect(opciones3ds({ resolucion3ds: '3' })).toEqual({ citra_resolution_factor: '3' })

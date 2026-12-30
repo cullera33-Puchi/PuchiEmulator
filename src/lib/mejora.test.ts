@@ -39,6 +39,8 @@ describe('mejorar imagen', () => {
   })
   it('en la PSP, que es más ancha, las mismas líneas (v0.177.0)', () => {
     expect(valorMejora('ligera', 2134, 1206)).toBe('2,1274,720')
+    // Las dos pantallas de la 3DS, con los mismos puntos que una imagen a 4:3 (v0.188.0)
+    expect(valorMejora('ligera', 2202, 862, false, 'n3ds')).toBe('2,1329,520')
     expect(valorMejora('nitida', 2134, 1206)).toBe('2,1607,908')
     expect(valorMejora('nitida', 1206, 683)).toBe('2,1206,683')
   })

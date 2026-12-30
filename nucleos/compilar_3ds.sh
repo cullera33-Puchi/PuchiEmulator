@@ -59,7 +59,8 @@ ninja -C "$CONSTRUCCION" citra_libretro
 
 EXPORTADAS="$(sed -n "s/^EXPORTADAS=//p" "$RAIZ/nucleos/compilar.sh" | tr -d "\"'" )"
 SALIDA="${SALIDA:-$RAIZ/public/nucleos/azahar.js}"
-emcc -O3 -fwasm-exceptions -DPF_GL -I"$RAIZ/nucleos" -c "$RAIZ/nucleos/puente.c" -o "$CONSTRUCCION/puente.o"
+# «Mejorar imagen» (v0.188.0): el puente le da a Azahar el framebuffer de los filtros (nucleos/mejora/mejora.js)
+emcc -O3 -fwasm-exceptions -DPF_GL -DPF_MEJORA -DPF_MEJORA_MARCO -I"$RAIZ/nucleos" -c "$RAIZ/nucleos/puente.c" -o "$CONSTRUCCION/puente.o"
 # --profiling-funcs: con los nombres de las funciones, un fallo en el iPhone dice dónde ha sido
 # -sALLOW_TABLE_GROWTH: el código traducido se apunta en la tabla de funciones del núcleo
 # -sINITIAL_MEMORY: caben los 128 MB de la consola y lo de Azahar (unos 230 MB con el juego de prueba)
@@ -69,7 +70,7 @@ em++ -O2 -fwasm-exceptions "$CONSTRUCCION/puente.o" -Wl,--start-group $(find "$C
 	-sALLOW_MEMORY_GROWTH=1 -sINITIAL_MEMORY=268435456 -sMAXIMUM_MEMORY=2147483648 -sSTACK_SIZE=2097152 -sFILESYSTEM=1 -sINVOKE_RUN=0 \
 	"-sEXPORTED_FUNCTIONS=$EXPORTADAS" \
 	'-sEXPORTED_RUNTIME_METHODS=["HEAPU8","HEAP16","HEAPU32","stringToNewUTF8","FS","specialHTMLTargets","getExceptionMessage"]' \
-	-sEXPORT_EXCEPTION_HANDLING_HELPERS=1 -sALLOW_TABLE_GROWTH=1 -lworkerfs.js \
+	-sEXPORT_EXCEPTION_HANDLING_HELPERS=1 -sALLOW_TABLE_GROWTH=1 -lworkerfs.js --js-library "$RAIZ/nucleos/mejora/mejora.js" \
 	-sMIN_WEBGL_VERSION=2 -sMAX_WEBGL_VERSION=2 -sGL_ENABLE_GET_PROC_ADDRESS --profiling-funcs
 # Los nombres de Azahar ocupan casi tanto como el código, y Boost deja miles de funciones a la vista
 python3 "$RAIZ/nucleos/aligerar.py" "$SALIDA"

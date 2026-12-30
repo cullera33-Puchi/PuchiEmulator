@@ -276,7 +276,8 @@ extern "C" EMSCRIPTEN_KEEPALIVE double puchi_gl(int i) {
                         puchiGl.repetidas,      puchiGl.msDibujo,   puchiGl.msSombreadores,
                         puchiGl.msLecturas,     puchiGl.saltados,   puchiGl.fallidos,
                         puchiGl.sinEsperar,     puchiGl.lista,      puchiGl.msLista,
-                        static_cast<double>(pendientes.size()), static_cast<double>(puchiGl.campo)};
+                        static_cast<double>(pendientes.size()), static_cast<double>(puchiGl.campo),
+                        puchiGl.sinPintar};
     return i >= 0 && i < static_cast<int>(std::size(v)) ? v[i] : 0;
 }
 

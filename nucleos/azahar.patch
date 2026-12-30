@@ -123,10 +123,30 @@ index 3acf136..8625ba3 100644
              false, nullptr);
      }
 diff --git a/src/citra_libretro/core_settings.cpp b/src/citra_libretro/core_settings.cpp
-index c3061d2..3225f87 100644
+index c3061d2..3e3dd8c 100644
 --- a/src/citra_libretro/core_settings.cpp
 +++ b/src/citra_libretro/core_settings.cpp
-@@ -911,6 +911,9 @@ void RegisterCoreOptions(void) {
+@@ -4,6 +4,9 @@
+ 
+ #include <boost/hana/string.hpp>
+ 
++#include <algorithm>
++#include <cmath>
++#include "common/puchi_escala.h"
+ #include "citra_libretro/core_settings.h"
+ #include "citra_libretro/environment.h"
+ #include "citra_libretro/video_views.h"
+@@ -405,6 +408,9 @@ static constexpr retro_core_option_v2_definition option_definitions[] = {
+         config::category::graphics,
+         {
+             { "1", "1x (Native 400x240)" },
++            { "1.25", "1.25x (500x300)" },
++            { "1.5", "1.5x (600x360)" },
++            { "1.75", "1.75x (700x420)" },
+             { "2", "2x (800x480)" },
+             { "3", "3x (1200x720)" },
+             { "4", "4x (1600x960)" },
+@@ -911,6 +917,9 @@ void RegisterCoreOptions(void) {
  }
  
  static void ParseCpuOptions(void) {
@@ -136,8 +156,20 @@ index c3061d2..3225f87 100644
      Settings::values.use_cpu_jit =
  #ifdef IOS
          false;
+@@ -1071,7 +1080,10 @@ static void ParseGraphicsOptions(void) {
+         config::enabled;
+ 
+     auto resolution = LibRetro::FetchVariable(config::graphics::resolution_factor, "1");
+-    Settings::values.resolution_factor = std::stoi(resolution);
++    // PuchiEmulator: con decimales. En enteros, para lo que solo entiende así Azahar, la de arriba
++    const u32 cuartos = std::clamp(static_cast<int>(std::lround(std::stof(resolution) * 4)), 4, 40);
++    Common::puchi_escala = Common::PuchiEscala::DeCuartos(cuartos);
++    Settings::values.resolution_factor = Common::puchi_escala.Entera();
+ 
+     Settings::values.texture_filter =
+         GetTextureFilter(LibRetro::FetchVariable(config::graphics::texture_filter, "none"));
 diff --git a/src/citra_libretro/emu_window/libretro_window.cpp b/src/citra_libretro/emu_window/libretro_window.cpp
-index 81bc925..afbec4a 100644
+index 81bc925..507d075 100644
 --- a/src/citra_libretro/emu_window/libretro_window.cpp
 +++ b/src/citra_libretro/emu_window/libretro_window.cpp
 @@ -3,6 +3,9 @@
@@ -150,7 +182,25 @@ index 81bc925..afbec4a 100644
  #include <glad/glad.h>
  #endif
  #include <libretro.h>
-@@ -48,7 +51,9 @@ void ResetGLState() {
+@@ -13,6 +16,7 @@
+ #include "citra_libretro/environment.h"
+ #include "citra_libretro/input/input_factory.h"
+ #include "citra_libretro/video_views.h"
++#include "common/puchi_escala.h"
+ #include "common/settings.h"
+ #include "core/3ds.h"
+ #ifdef ENABLE_OPENGL
+@@ -22,6 +26,9 @@
+ #include "video_core/renderer_software/renderer_software.h"
+ 
+ #ifdef ENABLE_OPENGL
++/// PuchiEmulator: el framebuffer en el que se dibuja la imagen terminada (0, el lienzo)
++static GLuint puchi_marco = 0;
++
+ /// LibRetro expects a "default" GL state.
+ void ResetGLState() {
+     // Reset internal state.
+@@ -48,7 +55,9 @@ void ResetGLState() {
      glBlendFuncSeparate(GL_ONE, GL_ZERO, GL_ONE, GL_ZERO);
      glBlendColor(0, 0, 0, 0);
  
@@ -160,7 +210,28 @@ index 81bc925..afbec4a 100644
  
      glDisable(GL_DITHER);
  
-@@ -235,6 +240,18 @@ void EmuWindow_LibRetro::DoneCurrent() {
+@@ -81,6 +90,9 @@ void EmuWindow_LibRetro::SwapBuffers() {
+         }
+         LibRetro::UploadVideoFrame(RETRO_HW_FRAME_BUFFER_VALID, static_cast<unsigned>(width),
+                                    static_cast<unsigned>(height), 0);
++        // PuchiEmulator: los filtros dejan el contexto de otra manera. Como estaba, para que valga lo que recuerda OpenGLState
++        if (puchi_marco)
++            ResetGLState();
+         current_state.Apply();
+ #endif
+         break;
+@@ -181,7 +193,9 @@ void EmuWindow_LibRetro::SetupFramebuffer() {
+ 
+ #ifdef ENABLE_OPENGL
+     // TODO: Expose interface in renderer_opengl to configure this in it's internal state
+-    glBindFramebuffer(GL_DRAW_FRAMEBUFFER, static_cast<GLuint>(LibRetro::GetFramebuffer()));
++    // PuchiEmulator: con «Mejorar imagen», el de los filtros (nucleos/puente.c, PF_MEJORA_MARCO)
++    puchi_marco = static_cast<GLuint>(LibRetro::GetFramebuffer());
++    glBindFramebuffer(GL_DRAW_FRAMEBUFFER, puchi_marco);
+ 
+     // glClear can be a slow path - skip clearing if we don't need to.
+     if (doCleanFrame) {
+@@ -235,6 +249,18 @@ void EmuWindow_LibRetro::DoneCurrent() {
  
  void EmuWindow_LibRetro::OnMinimalClientAreaChangeRequest(std::pair<u32, u32> _minimal_size) {}
  
@@ -179,7 +250,16 @@ index 81bc925..afbec4a 100644
  LayoutGeometry ComputeLayoutGeometry() {
      const auto& views = LibRetro::VideoViews::CurrentMode();
      if (views.active) {
-@@ -267,14 +284,14 @@ LayoutGeometry ComputeLayoutGeometry() {
+@@ -249,7 +275,7 @@ LayoutGeometry ComputeLayoutGeometry() {
+     unsigned baseY;
+     bool emulated_pointer = true;
+ 
+-    float scaling = Settings::values.resolution_factor.GetValue();
++    float scaling = Common::puchi_escala.Veces(); // PuchiEmulator: con decimales
+     bool swapped = Settings::values.swap_screen.GetValue();
+ 
+     switch (Settings::values.layout_option.GetValue()) {
+@@ -267,14 +293,14 @@ LayoutGeometry ComputeLayoutGeometry() {
          break;
      case Settings::LayoutOption::LargeScreen:
          if (swapped) { // Bottom screen biggest
@@ -197,7 +277,7 @@ index 81bc925..afbec4a 100644
              // Unfortunately, to get this aspect ratio correct (and have non-blurry 1x scaling),
              //  we have to have a pretty large buffer for the minimum ratio.
              baseX *= 4;
-@@ -323,6 +340,12 @@ void EmuWindow_LibRetro::UpdateLayout() {
+@@ -323,6 +349,12 @@ void EmuWindow_LibRetro::UpdateLayout() {
  
      width = baseX;
      height = baseY;
@@ -209,6 +289,22 @@ index 81bc925..afbec4a 100644
 +#endif
  
      UpdateCurrentFramebufferLayout(baseX, baseY);
+ 
+diff --git a/src/citra_libretro/emu_window/libretro_window.h b/src/citra_libretro/emu_window/libretro_window.h
+index 4579107..6de12d1 100644
+--- a/src/citra_libretro/emu_window/libretro_window.h
++++ b/src/citra_libretro/emu_window/libretro_window.h
+@@ -39,6 +39,11 @@ public:
+ 
+     void SetupFramebuffer() override;
+ 
++    void PuchiRepetida() override {
++        if (!suppressPresentation)
++            submittedFrame = true;
++    }
++
+     /// Prepares the window for rendering
+     void UpdateLayout();
  
 diff --git a/src/citra_libretro/environment.cpp b/src/citra_libretro/environment.cpp
 index 311d42d..5e61cff 100644
@@ -485,7 +581,7 @@ index e67df42..ce8e5bb 100644
  extern char trans_cache_buf[TRANS_CACHE_SIZE];
  extern std::size_t trans_cache_buf_top;
 diff --git a/src/core/arm/fastinterp/fastinterp.cpp b/src/core/arm/fastinterp/fastinterp.cpp
-index cd24691..5bfde24 100644
+index cd24691..040dfba 100644
 --- a/src/core/arm/fastinterp/fastinterp.cpp
 +++ b/src/core/arm/fastinterp/fastinterp.cpp
 @@ -40,9 +40,18 @@ ARM_FastInterp::ARM_FastInterp(Core::System& system, Memory::MemorySystem& memor
@@ -508,13 +604,14 @@ index cd24691..5bfde24 100644
  
  // Log each unique unhandled encoding once: a bad decode in a loop would
  // otherwise flood the log on every block entry.
-@@ -73,7 +82,46 @@ void ARM_FastInterp::Run() {
+@@ -73,7 +82,48 @@ void ARM_FastInterp::Run() {
      // "capture the budget once, flush at the end" model. The live downcount lets events that
      // are force-scheduled mid-slice (ForceExceptionCheck) stop execution promptly instead of
      // being overshot, keeping multi-threaded scheduling aligned with Dynarmic.
 +#ifdef __EMSCRIPTEN__
 +    if (puchi_)
 +        puchi_->enterrar();
++    puchiAhora++;
 +#endif
      while (!halted_ && timer->GetDowncount() > 0) {
 +#ifdef __EMSCRIPTEN__
@@ -522,7 +619,7 @@ index cd24691..5bfde24 100644
 +            if (!puchi_->calientes.empty() && (puchi_->calientes.size() >= 16 || ++puchi_espera_ >= 200)) {
 +                puchi_espera_ = 0;
 +                if (puchi_->lleno()) {
-+                    puchi_->vaciar();
++                    puchi_->aligerar();
 +                    puchi_->enterrar();
 +                    puchi_->generacion++;
 +                } else
@@ -541,6 +638,7 @@ index cd24691..5bfde24 100644
 +                u32 entradas = 0;
 +                do {
 +                    state_.lazy_flags.Materialize();
++                    puchiUsos[e->casilla] = puchiAhora;
 +                    queda = reinterpret_cast<s32 (*)(InterpreterState*, u32, s32)>(
 +                        static_cast<uintptr_t>(e->casilla))(&state_, e->numero, queda);
 +                    entradas++;
@@ -555,7 +653,7 @@ index cd24691..5bfde24 100644
          u32 pc = state_.PC();
  
          // PC in unmapped memory: consume the slice so other threads still run
-@@ -116,6 +164,10 @@ void ARM_FastInterp::Run() {
+@@ -116,6 +166,10 @@ void ARM_FastInterp::Run() {
          // Flush this block's ticks to the timer immediately (Dynarmic-style incremental
          // accounting), keeping the downcount live for the loop condition above. SVC blocks
          // flush inside their handler and return executed==0, so they are not double-counted.
@@ -566,7 +664,7 @@ index cd24691..5bfde24 100644
          if (executed > 0) {
              timer->AddTicks(executed);
          }
-@@ -549,6 +601,17 @@ u64 ARM_FastInterp::ExecuteBlock(BasicBlock* block) {
+@@ -549,6 +603,17 @@ u64 ARM_FastInterp::ExecuteBlock(BasicBlock* block) {
      // local_pc syncs back to regs[15] at chain/done (SYNC_PC) and before SVC.
      u32 local_pc = state_.regs[15];
  
@@ -584,7 +682,7 @@ index cd24691..5bfde24 100644
  // Macros for PC access through local variable (synced at chain/done)
  #define GET_PC() local_pc
  #define SET_PC(val) (local_pc = (val))
-@@ -788,6 +851,16 @@ u64 ARM_FastInterp::ExecuteBlock(BasicBlock* block) {
+@@ -788,6 +853,16 @@ u64 ARM_FastInterp::ExecuteBlock(BasicBlock* block) {
  
  chain:
      SYNC_PC();
@@ -601,7 +699,7 @@ index cd24691..5bfde24 100644
  
      // Try to chain to the next block instead of returning to Run()
      if (chain_count < MAX_CHAINS) {
-@@ -796,7 +869,7 @@ chain:
+@@ -796,7 +871,7 @@ chain:
          // Self-loop fast path: branch back to the same block (tight loops)
          if (next_pc == block->start_pc) {
              chain_count++;
@@ -610,7 +708,7 @@ index cd24691..5bfde24 100644
              inst = block->instructions.data();
              end = inst + block->inst_count;
              if (inst < end) {
-@@ -808,7 +881,7 @@ chain:
+@@ -808,7 +883,7 @@ chain:
          BasicBlock* next = block->chain_target;
          if (next && next->start_pc == next_pc && next->IsThumb() == state_.thumb_mode) {
              chain_count++;
@@ -619,7 +717,7 @@ index cd24691..5bfde24 100644
              block = next;
              inst = block->instructions.data();
              end = inst + block->inst_count;
-@@ -825,7 +898,7 @@ chain:
+@@ -825,7 +900,7 @@ chain:
                  block->chain_target = next; // Cache for next time
              }
              chain_count++;
@@ -628,7 +726,7 @@ index cd24691..5bfde24 100644
              block = next;
              inst = block->instructions.data();
              end = inst + block->inst_count;
-@@ -837,7 +910,7 @@ chain:
+@@ -837,7 +912,7 @@ chain:
  
  done:
      SYNC_PC();
@@ -637,7 +735,7 @@ index cd24691..5bfde24 100644
      // Track and reoptimize hot block when threshold is first reached. The chain
      // paths increment exec_count without this check, so a self-chaining block
      // strides past the exact threshold - compare with >= (IsHot() prevents
-@@ -1008,10 +1081,29 @@ u32 ARM_FastInterp::ReadMemory32(u32 addr) {
+@@ -1008,10 +1083,29 @@ u32 ARM_FastInterp::ReadMemory32(u32 addr) {
  
  void ARM_FastInterp::ClearInstructionCache() {
      cache_.Clear();
@@ -667,7 +765,7 @@ index cd24691..5bfde24 100644
  }
  
  void ARM_FastInterp::ClearExclusiveState() {
-@@ -1031,7 +1123,14 @@ void ARM_FastInterp::SetPageTable(const std::shared_ptr<Memory::PageTable>& page
+@@ -1031,7 +1125,14 @@ void ARM_FastInterp::SetPageTable(const std::shared_ptr<Memory::PageTable>& page
      } else {
          state_.page_pointers = empty_page_table; // Never null
      }
@@ -853,6 +951,20 @@ index 3ab215f..491ade9 100644
          }
          VFP_S_WRITE_U32(inst->vfp.sd, static_cast<u32>(result));
      }
+diff --git a/src/core/frontend/emu_window.h b/src/core/frontend/emu_window.h
+index 29704da..e025235 100644
+--- a/src/core/frontend/emu_window.h
++++ b/src/core/frontend/emu_window.h
+@@ -264,6 +264,9 @@ public:
+      */
+     virtual void SetupFramebuffer() {}
+ 
++    /// PuchiEmulator: this frame shows the same image as the one before, so nothing is drawn
++    virtual void PuchiRepetida() {}
++
+     /// Flags that the framebuffer should be cleared.
+     virtual bool NeedsClearing() const {
+         return true;
 diff --git a/src/core/hle/kernel/hle_ipc.h b/src/core/hle/kernel/hle_ipc.h
 index a5d5e9e..9989a08 100644
 --- a/src/core/hle/kernel/hle_ipc.h
@@ -1059,6 +1171,19 @@ index 1eafa2d..026f13b 100644
          renderer_opengl/gl_texture_mailbox.cpp
          renderer_opengl/gl_texture_mailbox.h
          renderer_opengl/gl_texture_runtime.cpp
+diff --git a/src/video_core/gpu.cpp b/src/video_core/gpu.cpp
+index ba364a9..f681e06 100644
+--- a/src/video_core/gpu.cpp
++++ b/src/video_core/gpu.cpp
+@@ -357,6 +357,8 @@ void GPU::SetBufferSwap(u32 screen_id, const Service::GSP::FrameBufferInfo& info
+         MicroProfileFlip();
+         impl->system.perf_stats->EndGameFrame();
+     }
++    // PuchiEmulator: also when only the bottom screen changes
++    Core::PerfStats::game_frames_updated = true;
+ }
+ 
+ void GPU::SetColorFill(const Pica::ColorFill& fill) {
 diff --git a/src/video_core/rasterizer_accelerated.cpp b/src/video_core/rasterizer_accelerated.cpp
 index 5f459ea..9d80a98 100644
 --- a/src/video_core/rasterizer_accelerated.cpp
@@ -1091,8 +1216,244 @@ index 2497643..8b00569 100644
      bool fs_data_dirty = true;
  };
  
+diff --git a/src/video_core/rasterizer_cache/framebuffer_base.h b/src/video_core/rasterizer_cache/framebuffer_base.h
+index fa159d1..1c5dc17 100644
+--- a/src/video_core/rasterizer_cache/framebuffer_base.h
++++ b/src/video_core/rasterizer_cache/framebuffer_base.h
+@@ -78,7 +78,7 @@ public:
+         std::span<const Pica::RasterizerRegs::ViewportWrapData> viewport_wraps,
+         Common::Rectangle<u32> surfaces_rect)
+         : res_cache{res_cache_}, fb{fb_} {
+-        const u32 res_scale = fb->Scale();
++        const Common::PuchiEscala res_scale = fb->Scale();
+         const u32 height = surfaces_rect.GetHeight() / res_scale;
+ 
+         // Determine the viewport and draw rectangle (render area + scissor) of every wrap of the
+@@ -111,8 +111,9 @@ public:
+             ViewportInfo& viewport = placement.viewport;
+             viewport.x = static_cast<s32>(surfaces_rect.left) + viewport_rect.left * res_scale;
+             viewport.y = static_cast<s32>(surfaces_rect.bottom) + viewport_rect.bottom * res_scale;
+-            viewport.width = static_cast<s32>(viewport_rect.GetWidth() * res_scale);
+-            viewport.height = static_cast<s32>(viewport_rect.GetHeight() * res_scale);
++            // PuchiEmulator: con decimales, el tamaño es la diferencia de los dos bordes ya redondeados
++            viewport.width = static_cast<s32>((viewport_rect * res_scale).GetWidth());
++            viewport.height = static_cast<s32>((viewport_rect * res_scale).GetHeight());
+ 
+             if (placements.size() == 1) {
+                 draw_rect = rect;
+@@ -126,9 +127,9 @@ public:
+ 
+         // Scissor checks are window-, not viewport-relative, which means that if the cached texture
+         // sub-rect changes, the scissor bounds also need to be updated.
+-        scissor_rect.left = static_cast<s32>(surfaces_rect.left + regs.scissor_test.x1 * res_scale);
++        scissor_rect.left = static_cast<s32>(surfaces_rect.left + regs.scissor_test.x1.Value() * res_scale);
+         scissor_rect.bottom =
+-            static_cast<s32>(surfaces_rect.bottom + regs.scissor_test.y1 * res_scale);
++            static_cast<s32>(surfaces_rect.bottom + regs.scissor_test.y1.Value() * res_scale);
+ 
+         // x2, y2 have +1 added to cover the entire pixel area, otherwise you might get cracks when
+         // scaling or doing multisampling.
+diff --git a/src/video_core/rasterizer_cache/rasterizer_cache.h b/src/video_core/rasterizer_cache/rasterizer_cache.h
+index 49efaff..e47f3cf 100644
+--- a/src/video_core/rasterizer_cache/rasterizer_cache.h
++++ b/src/video_core/rasterizer_cache/rasterizer_cache.h
+@@ -119,7 +119,7 @@ void RasterizerCache<T>::TickFrame() {
+         UnregisterAll();
+     }
+ 
+-    const u32 scale_factor = renderer.GetResolutionScaleFactor();
++    const Common::PuchiEscala scale_factor = renderer.GetResolutionScaleFactor();
+     const u32 samples = renderer.GetSampleCount();
+     const bool resolution_scale_changed = resolution_scale_factor != scale_factor;
+     const bool sample_count_changed = sample_count != samples;
+@@ -279,7 +279,7 @@ bool RasterizerCache<T>::AccelerateTextureCopy(const Pica::DisplayTransferConfig
+ 
+     const SurfaceParams src_info = slot_surfaces[src_surface_id];
+     if (output_gap != 0 &&
+-        (output_width != src_info.BytesInPixels(src_rect.GetWidth() / src_info.res_scale) *
++        (output_width != src_info.BytesInPixels((src_rect / src_info.res_scale).GetWidth()) *
+                              (src_info.is_tiled ? 8 : 1) ||
+          output_gap % src_info.BytesInPixels(src_info.is_tiled ? 64 : 1) != 0)) {
+         return false;
+@@ -287,10 +287,10 @@ bool RasterizerCache<T>::AccelerateTextureCopy(const Pica::DisplayTransferConfig
+ 
+     SurfaceParams dst_params = src_info;
+     dst_params.addr = config.GetPhysicalOutputAddress();
+-    dst_params.width = src_rect.GetWidth() / src_info.res_scale;
++    dst_params.width = (src_rect / src_info.res_scale).GetWidth();
+     dst_params.stride =
+         dst_params.width + src_info.PixelsInBytes(src_info.is_tiled ? output_gap / 8 : output_gap);
+-    dst_params.height = src_rect.GetHeight() / src_info.res_scale;
++    dst_params.height = (src_rect / src_info.res_scale).GetHeight();
+     dst_params.res_scale = src_info.res_scale;
+     dst_params.UpdateParams();
+ 
+@@ -536,14 +536,14 @@ void RasterizerCache<T>::CopySurface(Surface& src_surface, Surface& dst_surface,
+         return;
+     }
+ 
+-    const u32 src_scale = src_surface.res_scale;
+-    const u32 dst_scale = dst_surface.res_scale;
++    const Common::PuchiEscala src_scale = src_surface.res_scale;
++    const Common::PuchiEscala dst_scale = dst_surface.res_scale;
+     const u32 src_sample_count = src_surface.sample_count;
+     const u32 dst_sample_count = dst_surface.sample_count;
+     if ((src_scale > dst_scale) || (src_sample_count > dst_sample_count)) {
+         dst_surface.ScaleUp(src_scale, src_sample_count);
+         RecordDebugOp(SurfaceOp::ScaleUp, dst_surface.addr, dst_surface.end, &dst_surface, nullptr,
+-                      {.scale = dst_surface.res_scale});
++                      {.scale = dst_surface.res_scale.Entera()});
+     }
+ 
+     const auto src_rect = src_surface.GetScaledSubRect(subrect_params);
+@@ -676,7 +676,7 @@ SurfaceId RasterizerCache<T>::GetTextureSurface(const Pica::Texture::TextureInfo
+     params.levels = max_level + 1;
+     params.is_tiled = true;
+     params.pixel_format = PixelFormatFromTextureFormat(info.format);
+-    params.res_scale = filter != Settings::TextureFilter::NoFilter ? resolution_scale_factor : 1;
++    params.res_scale = filter != Settings::TextureFilter::NoFilter ? resolution_scale_factor : Common::PuchiEscala{1};
+     SurfaceFlagBits initial_flags{};
+     if (info.is_shadow_source) {
+         initial_flags |= SurfaceFlagBits::ShadowSource;
+@@ -747,7 +747,7 @@ typename T::Surface& RasterizerCache<T>::GetTextureCube(const TextureCubeConfig&
+         };
+         info.SetDefaultStride();
+ 
+-        u32 res_scale = 1;
++        Common::PuchiEscala res_scale = 1;
+         for (u32 i = 0; i < addresses.size(); i++) {
+             if (!addresses[i]) {
+                 continue;
+@@ -1024,7 +1024,7 @@ SurfaceId RasterizerCache<T>::FindMatch(const SurfaceParams& params, ScaleMatch
+                                         std::optional<SurfaceInterval> validate_interval) {
+     SurfaceId match_id{};
+     bool match_valid = false;
+-    u32 match_scale = 0;
++    Common::PuchiEscala match_scale = 0;
+     u8 match_sample_count = 0;
+     SurfaceInterval match_interval{};
+ 
+@@ -1499,12 +1499,12 @@ bool RasterizerCache<T>::ValidateByReinterpretation(Surface& surface, SurfacePar
+         if (boost::icl::is_empty(copy_interval & interval)) {
+             return false;
+         }
+-        const u32 res_scale = src_surface.res_scale;
++        const Common::PuchiEscala res_scale = src_surface.res_scale;
+         const u8 sample_count = src_surface.sample_count;
+         if ((res_scale > surface.res_scale) || (sample_count > surface.sample_count)) {
+             surface.ScaleUp(res_scale, sample_count);
+             RecordDebugOp(SurfaceOp::ScaleUp, surface.addr, surface.end, &surface, nullptr,
+-                          {.scale = surface.res_scale});
++                          {.scale = surface.res_scale.Entera()});
+         }
+         const PAddr addr = boost::icl::lower(interval);
+         const SurfaceParams copy_params = surface.FromInterval(copy_interval);
+@@ -1755,7 +1755,7 @@ SurfaceId RasterizerCache<T>::CreateSurface(const SurfaceParams& params,
+         RemoveFramebuffers(surface_id);
+         surface.ScaleUp(params.res_scale, params.sample_count);
+         RecordDebugOp(SurfaceOp::ScaleUp, surface.addr, surface.end, &surface, nullptr,
+-                      {.scale = surface.res_scale});
++                      {.scale = surface.res_scale.Entera()});
+     }
+     surface.MarkInvalid(surface.GetInterval());
+     return surface_id;
+@@ -1863,7 +1863,7 @@ SurfaceOpSurface RasterizerCache<T>::DescribeForDebugOp(Surface* surface) {
+                       : static_cast<u8>(surface->pixel_format),
+         .type = static_cast<u8>(surface->type),
+         .texture_type = static_cast<u8>(surface->texture_type),
+-        .res_scale = static_cast<u8>(std::min<u32>(surface->res_scale, 0xFF)),
++        .res_scale = static_cast<u8>(std::min<u32>(surface->res_scale.Entera(), 0xFF)),
+         .levels = static_cast<u8>(surface->levels),
+         .is_tiled = surface->is_tiled,
+     };
+@@ -2258,7 +2258,7 @@ SurfaceDebugImage RasterizerCache<T>::ReadScaledSurfaceForDebug(Surface& surface
+     if (surface.is_tiled && image.error.empty()) {
+         Common::FlipRGBA8Texture(image.rgba, image.width, image.height);
+     }
+-    image.scale = surface.res_scale;
++    image.scale = surface.res_scale.Entera();
+     return image;
+ }
+ 
+diff --git a/src/video_core/rasterizer_cache/rasterizer_cache_base.h b/src/video_core/rasterizer_cache/rasterizer_cache_base.h
+index 9f062de..6103391 100644
+--- a/src/video_core/rasterizer_cache/rasterizer_cache_base.h
++++ b/src/video_core/rasterizer_cache/rasterizer_cache_base.h
+@@ -418,7 +418,7 @@ private:
+     Common::SlotVector<Framebuffer> slot_framebuffers;
+     SurfaceMap dirty_regions;
+     PageMap cached_pages;
+-    u32 resolution_scale_factor;
++    Common::PuchiEscala resolution_scale_factor;
+     u8 sample_count;
+     FramebufferParams fb_params;
+     Settings::TextureFilter filter;
+diff --git a/src/video_core/rasterizer_cache/surface_params.h b/src/video_core/rasterizer_cache/surface_params.h
+index d04e6af..9676253 100644
+--- a/src/video_core/rasterizer_cache/surface_params.h
++++ b/src/video_core/rasterizer_cache/surface_params.h
+@@ -6,6 +6,7 @@
+ 
+ #include <boost/icl/right_open_interval.hpp>
+ #include "common/math_util.h"
++#include "common/puchi_escala.h"
+ #include "video_core/custom_textures/custom_format.h"
+ #include "video_core/rasterizer_cache/pixel_format.h"
+ 
+@@ -107,7 +108,7 @@ public:
+     u32 height = 0;
+     u32 stride = 0;
+     u32 levels = 1;
+-    u32 res_scale = 1;
++    Common::PuchiEscala res_scale = 1;
+     u8 sample_count = 1;
+ 
+     bool is_tiled = false;
+diff --git a/src/video_core/renderer_base.cpp b/src/video_core/renderer_base.cpp
+index 58b1463..70bc70a 100644
+--- a/src/video_core/renderer_base.cpp
++++ b/src/video_core/renderer_base.cpp
+@@ -19,13 +19,16 @@ RendererBase::RendererBase(Core::System& system_, Frontend::EmuWindow& window,
+ 
+ RendererBase::~RendererBase() = default;
+ 
+-u32 RendererBase::GetResolutionScaleFactor() {
++Common::PuchiEscala RendererBase::GetResolutionScaleFactor() {
+     const auto graphics_api = Settings::GetWorkingGraphicsAPI();
+     if (graphics_api == Settings::GraphicsAPI::Software) {
+         // Software renderer always render at native resolution
+         return 1;
+     }
+ 
++#ifdef __EMSCRIPTEN__
++    return Common::puchi_escala;
++#endif
+     const u32 scale_factor = Settings::values.resolution_factor.GetValue();
+     return scale_factor != 0 ? scale_factor
+                              : render_window.GetFramebufferLayout().GetScalingRatio();
+diff --git a/src/video_core/renderer_base.h b/src/video_core/renderer_base.h
+index 48d25f4..121934d 100644
+--- a/src/video_core/renderer_base.h
++++ b/src/video_core/renderer_base.h
+@@ -4,6 +4,7 @@
+ 
+ #pragma once
+ 
++#include "common/puchi_escala.h"
+ #include "common/common_types.h"
+ #include "core/frontend/framebuffer_layout.h"
+ #include "video_core/rasterizer_interface.h"
+@@ -65,7 +66,7 @@ public:
+     virtual void NotifySurfaceChanged(bool second) {}
+ 
+     /// Returns the resolution scale factor relative to the native 3DS screen resolution
+-    u32 GetResolutionScaleFactor();
++    Common::PuchiEscala GetResolutionScaleFactor();
+ 
+     /// Returns the MSAA sample count
+     u8 GetSampleCount() const;
 diff --git a/src/video_core/renderer_opengl/gl_blit_helper.cpp b/src/video_core/renderer_opengl/gl_blit_helper.cpp
-index 09501d8..ab142a6 100644
+index 09501d8..2ccf3d6 100644
 --- a/src/video_core/renderer_opengl/gl_blit_helper.cpp
 +++ b/src/video_core/renderer_opengl/gl_blit_helper.cpp
 @@ -49,12 +49,30 @@ OGLSampler CreateSampler(GLenum filter) {
@@ -1170,8 +1531,9 @@ index 09501d8..ab142a6 100644
      SCOPE_EXIT({ prev_state.Apply(); });
      state.texture_units[0].texture_2d = surface.Handle(0);
      state.texture_units[0].target = GL_TEXTURE_2D;
+-    glProgramUniform1f(xbrz_program.handle, 2, static_cast<GLfloat>(surface.res_scale));
 +#ifndef __EMSCRIPTEN__
-     glProgramUniform1f(xbrz_program.handle, 2, static_cast<GLfloat>(surface.res_scale));
++    glProgramUniform1f(xbrz_program.handle, 2, surface.res_scale.Veces());
 +#endif
      SetParams(xbrz_program, surface.RealExtent(false), blit.src_rect);
      Draw(xbrz_program, surface.Handle(), draw_fbo.handle, blit.dst_level, blit.dst_rect);
@@ -2059,7 +2421,7 @@ index aac24a4..395640a 100644
      if (!coherent && size > 0) {
          glFlushMappedBufferRange(gl_target, buffer_pos - mapped_offset, size);
 diff --git a/src/video_core/renderer_opengl/gl_stream_buffer.h b/src/video_core/renderer_opengl/gl_stream_buffer.h
-index 8b3e29f..42508ba 100644
+index 8b3e29f..b99d21e 100644
 --- a/src/video_core/renderer_opengl/gl_stream_buffer.h
 +++ b/src/video_core/renderer_opengl/gl_stream_buffer.h
 @@ -5,12 +5,24 @@
@@ -2077,7 +2439,7 @@ index 8b3e29f..42508ba 100644
 +/// Lo que mide la app («Rendimiento»)
 +struct PuchiGl {
 +    double dibujos = 0, triangulos = 0, kb = 0, programas = 0, lecturas = 0, tablas = 0, copias = 0,
-+           sinAcelerar = 0, mallas = 0, repetidas = 0, saltados = 0, fallidos = 0, sinEsperar = 0, lista = 0, msLista = 0;
++           sinAcelerar = 0, mallas = 0, repetidas = 0, saltados = 0, fallidos = 0, sinEsperar = 0, lista = 0, msLista = 0, sinPintar = 0;
 +    unsigned campo = 0;
 +    double msDibujo = 0, msSombreadores = 0, msLecturas = 0;
 +};
@@ -2098,7 +2460,7 @@ index 8b3e29f..42508ba 100644
  
  } // namespace OpenGL
 diff --git a/src/video_core/renderer_opengl/gl_texture_runtime.cpp b/src/video_core/renderer_opengl/gl_texture_runtime.cpp
-index 842c32c..8ff7174 100644
+index 842c32c..d0dbe05 100644
 --- a/src/video_core/renderer_opengl/gl_texture_runtime.cpp
 +++ b/src/video_core/renderer_opengl/gl_texture_runtime.cpp
 @@ -11,6 +11,10 @@
@@ -2235,6 +2597,27 @@ index 842c32c..8ff7174 100644
      // Try to download without using an fbo. This should succeed on recent desktop drivers
      if (DownloadWithoutFbo(download, staging)) {
          return;
+@@ -664,9 +710,9 @@ void Surface::Attach(GLenum target, u32 level, u32 layer, u32 handle) {
+     }
+ }
+ 
+-void Surface::ScaleUp(u32 new_scale, u8 new_sample_count) {
++void Surface::ScaleUp(Common::PuchiEscala new_scale, u8 new_sample_count) {
+     const DebugScope scope(*runtime, Common::Vec4f{},
+-                           "Surface::ScaleUp (NewScale:{} NewSamples:{})", new_scale,
++                           "Surface::ScaleUp (NewScale:{} NewSamples:{})", new_scale.Veces(),
+                            new_sample_count);
+ 
+     const bool res_scale_modified = res_scale != new_scale;
+@@ -724,7 +770,7 @@ void Surface::BlitScale(const VideoCore::TextureBlit& blit, bool up_scale) {
+ Framebuffer::Framebuffer(TextureRuntime& runtime, const VideoCore::FramebufferParams& params,
+                          const Surface* color, const Surface* depth)
+     : VideoCore::FramebufferParams{params},
+-      res_scale{color ? color->res_scale : (depth ? depth->res_scale : 1u)},
++      res_scale{color ? color->res_scale : (depth ? depth->res_scale : Common::PuchiEscala{1})},
+       sample_count{color ? color->sample_count : (depth ? depth->sample_count : 1u)} {
+ 
+     if (shadow_rendering && !color) {
 @@ -753,6 +799,18 @@ Framebuffer::Framebuffer(TextureRuntime& runtime, const VideoCore::FramebufferPa
      state.draw.draw_framebuffer = framebuffer.handle;
      state.Apply();
@@ -2284,7 +2667,7 @@ index 842c32c..8ff7174 100644
      glSamplerParameterf(handle, GL_TEXTURE_MIN_LOD, lod_min);
      glSamplerParameterf(handle, GL_TEXTURE_MAX_LOD, lod_max);
 diff --git a/src/video_core/renderer_opengl/gl_texture_runtime.h b/src/video_core/renderer_opengl/gl_texture_runtime.h
-index ea883d3..57f8517 100644
+index ea883d3..207f735 100644
 --- a/src/video_core/renderer_opengl/gl_texture_runtime.h
 +++ b/src/video_core/renderer_opengl/gl_texture_runtime.h
 @@ -99,6 +99,14 @@ public:
@@ -2302,6 +2685,15 @@ index ea883d3..57f8517 100644
  private:
      /// Returns the OpenGL driver class
      const Driver& GetDriver() const {
+@@ -162,7 +170,7 @@ public:
+     void Attach(GLenum target, u32 level, u32 layer, u32 handle = 1);
+ 
+     /// Scales up the surface to match the new resolution scale and sample-count.
+-    void ScaleUp(u32 new_scale, u8 new_sample_count);
++    void ScaleUp(Common::PuchiEscala new_scale, u8 new_sample_count);
+ 
+     /// Returns the bpp of the internal surface format
+     u32 GetInternalBytesPerPixel() const;
 @@ -171,6 +179,11 @@ private:
      /// Performs blit between the scaled/unscaled images
      void BlitScale(const VideoCore::TextureBlit& blit, bool up_scale);
@@ -2314,7 +2706,21 @@ index ea883d3..57f8517 100644
      /// Attempts to download without using an fbo
      bool DownloadWithoutFbo(const VideoCore::BufferTextureCopy& download,
                              const VideoCore::StagingData& staging);
-@@ -220,6 +233,9 @@ private:
+@@ -195,7 +208,7 @@ public:
+     Framebuffer(Framebuffer&& o) noexcept = default;
+     Framebuffer& operator=(Framebuffer&& o) noexcept = default;
+ 
+-    [[nodiscard]] u32 Scale() const noexcept {
++    [[nodiscard]] Common::PuchiEscala Scale() const noexcept {
+         return res_scale;
+     }
+ 
+@@ -216,10 +229,13 @@ public:
+     }
+ 
+ private:
+-    u32 res_scale{1};
++    Common::PuchiEscala res_scale{1};
      u32 sample_count{1};
      std::array<GLuint, 4> attachments{};
      OGLFramebuffer framebuffer;
@@ -2325,7 +2731,7 @@ index ea883d3..57f8517 100644
  
  class Sampler {
 diff --git a/src/video_core/renderer_opengl/renderer_opengl.cpp b/src/video_core/renderer_opengl/renderer_opengl.cpp
-index 92121df..9ffa9ee 100644
+index 92121df..ae36432 100644
 --- a/src/video_core/renderer_opengl/renderer_opengl.cpp
 +++ b/src/video_core/renderer_opengl/renderer_opengl.cpp
 @@ -11,6 +11,8 @@
@@ -2337,7 +2743,7 @@ index 92121df..9ffa9ee 100644
  #include "video_core/renderer_opengl/gl_texture_mailbox.h"
  #include "video_core/renderer_opengl/post_processing_opengl.h"
  #include "video_core/renderer_opengl/renderer_opengl.h"
-@@ -93,6 +95,10 @@ RendererOpenGL::~RendererOpenGL() {
+@@ -93,7 +95,26 @@ RendererOpenGL::~RendererOpenGL() {
  }
  
  void RendererOpenGL::SwapBuffers() {
@@ -2346,9 +2752,25 @@ index 92121df..9ffa9ee 100644
 +    Puchi::RevisarPendientes();
 +#endif
      system.perf_stats->StartSwap();
++#ifdef __EMSCRIPTEN__
++    // Los juegos a 30 o 20 imágenes por segundo enseñan cada una varias veces: solo se pinta la primera. Si el juego no avisa
++    // (dibuja encima de la que se ve), una de cada tres pantallas
++    static int repetidas = 0;
++    if (!Core::PerfStats::game_frames_updated && ++repetidas < 3) {
++        puchiGl.sinPintar++;
++        render_window.PuchiRepetida();
++        system.perf_stats->EndSwap();
++        EndFrame();
++        rasterizer.TickFrame();
++        return;
++    }
++    repetidas = 0;
++    Core::PerfStats::game_frames_updated = false;
++#endif
      // Maintain the rasterizer's state as a priority
      OpenGLState prev_state = OpenGLState::GetCurState();
-@@ -158,6 +164,9 @@ void RendererOpenGL::SwapBuffers() {
+     state.Apply();
+@@ -158,6 +179,9 @@ void RendererOpenGL::SwapBuffers() {
  }
  
  void RendererOpenGL::LimitFramesAheadOfGpu() {
@@ -2358,6 +2780,24 @@ index 92121df..9ffa9ee 100644
      const GLsync game_frame_fence = glFenceSync(GL_SYNC_GPU_COMMANDS_COMPLETE, 0);
      glFlush();
      if (previous_game_frame_fence) {
+@@ -596,7 +620,7 @@ void RendererOpenGL::DrawSingleScreen(const ScreenInfo& screen_info, float x, fl
+         break;
+     }
+ 
+-    const u32 scale_factor = GetResolutionScaleFactor();
++    const Common::PuchiEscala scale_factor = GetResolutionScaleFactor();
+     const GLuint sampler = samplers[Settings::values.filter_mode.GetValue()].handle;
+     glUniform4f(uniform_i_resolution, static_cast<float>(screen_info.texture.width * scale_factor),
+                 static_cast<float>(screen_info.texture.height * scale_factor),
+@@ -666,7 +690,7 @@ void RendererOpenGL::DrawSingleScreenStereo(const ScreenInfo& screen_info_l,
+         break;
+     }
+ 
+-    const u32 scale_factor = GetResolutionScaleFactor();
++    const Common::PuchiEscala scale_factor = GetResolutionScaleFactor();
+     const GLuint sampler = samplers[Settings::values.filter_mode.GetValue()].handle;
+     glUniform4f(uniform_i_resolution,
+                 static_cast<float>(screen_info_l.texture.width * scale_factor),
 diff --git a/src/video_core/shader/generator/glsl_fs_shader_gen.cpp b/src/video_core/shader/generator/glsl_fs_shader_gen.cpp
 index 0259092..cb227ba 100644
 --- a/src/video_core/shader/generator/glsl_fs_shader_gen.cpp

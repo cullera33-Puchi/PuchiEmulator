@@ -11498,6 +11498,74 @@ test('Nintendo 3DS: paquete .cia, las disposiciones y la resolución sin reabrir
   expect(await deRegistro(page, 'Juego abierto')).toHaveLength(1)
 })
 
+test('Nintendo 3DS: las resoluciones intermedias y «Mejorar imagen», con el juego en marcha (v0.188.0)', async ({ page, browserName }) => {
+  test.skip(browserName === 'webkit', SIN_WEBGL_HILO)
+  test.setTimeout(180_000)
+  await page.goto('/')
+  await selector(page).setInputFiles(rom('prueba-3ds.3ds'))
+  await expect(page.getByText('Juego añadido a Nintendo 3DS')).toBeVisible({ timeout: 20_000 })
+  await entrar(page, 'Nintendo 3DS')
+  await page.getByRole('button', { name: /^prueba-3ds, Nintendo 3DS/ }).first().click()
+  await expect(page.getByText('Cargando…')).toBeHidden({ timeout: 60_000 })
+  const bien = () => expect.poll(() => comprobado3ds(page), { timeout: 30_000 }).toEqual([true, true, true])
+  await bien()
+  const elegir = async (grupo: string, opcion: string) => {
+    await page.getByRole('button', { name: 'Menú' }).click()
+    await page.getByRole('button', { name: /^Pantalla/ }).click()
+    await page.getByRole('radiogroup', { name: grupo }).getByRole('radio', { name: opcion, exact: true }).click()
+    await page.getByRole('button', { name: 'Volver al menú' }).click()
+    await page.getByRole('button', { name: 'Seguir jugando' }).click()
+  }
+  // El juego no se vuelve a abrir: la imagen cambia de medida y todo sigue en su sitio
+  for (const [f, m] of [['x1,25', '500x600'], ['x1,5', '600x720'], ['x1,75', '700x840'], ['x1', '400x480']] as const) {
+    await elegir('Resolución de Nintendo 3DS', f)
+    await expect.poll(() => medida3ds(page), { timeout: 20_000, message: f }).toBe(m)
+    await bien()
+    await expect(page.getByText(`Imagen a ${f}`, { exact: true })).toBeVisible({ timeout: 15_000 })
+  }
+  // Con FSR, las dos pantallas juntas no pasan de los puntos de una imagen de 960 x 720
+  await elegir('Mejorar imagen', 'FSR 720')
+  const puntos = async () => (await medida3ds(page)).split('x').reduce((a, b) => a * Number(b), 1)
+  await expect.poll(puntos, { timeout: 20_000 }).toBeGreaterThan(680_000)
+  expect(await puntos()).toBeLessThan(693_000)
+  await bien()
+  await expect(page.getByText('Imagen a x1, con FSR')).toBeVisible({ timeout: 15_000 })
+  // La táctil sigue en su sitio: el programa pinta un cuadro magenta debajo del lápiz
+  const [px, py] = [(40 + 160) / 400, (240 + 170) / 480]
+  const caja = (await page.getByTestId('pantalla').boundingBox())!
+  await page.mouse.move(caja.x + px * caja.width, caja.y + py * caja.height)
+  await page.mouse.down()
+  await expect.poll(async () => parecido(await punto3ds(page, px, py), [224, 32, 192]), { timeout: 15_000 }).toBe(true)
+  await page.mouse.up()
+  // Las pantallas y la resolución, con la mejora puesta
+  await elegir('Pantallas de Nintendo 3DS', 'Lado a lado')
+  // En vertical ocupan menos de ese tope: los puntos de la pantalla. En horizontal, el tope
+  const enPantalla = () => page.getByTestId('pantalla').evaluate((c: HTMLCanvasElement) => Math.round(parseFloat(c.style.width) * devicePixelRatio))
+  const ancho3 = async () => { const [w, h] = (await medida3ds(page)).split('x').map(Number); return Math.abs(w / h - 3) < 0.02 ? w : 0 }
+  await expect.poll(async () => Math.abs((await ancho3()) - (await enPantalla())), { timeout: 20_000 }).toBeLessThan(2)
+  const vertical = page.viewportSize()!
+  await page.setViewportSize({ width: vertical.height, height: vertical.width })
+  await expect.poll(async () => { const w = await ancho3(); return w > 1430 && w < 1445 }, { timeout: 20_000 }).toBe(true)
+  await page.setViewportSize(vertical)
+  await elegir('Resolución de Nintendo 3DS', 'x1,25')
+  await expect(page.getByText('Imagen a x1,25, con FSR')).toBeVisible({ timeout: 15_000 })
+  await elegir('Pantallas de Nintendo 3DS', 'Apiladas')
+  await bien()
+  await page.getByRole('button', { name: 'Guardar rápido' }).click()
+  await expect(page.getByText('Guardado rápido', { exact: true })).toBeVisible({ timeout: 20_000 })
+  await page.getByRole('button', { name: 'Cargar rápido' }).click()
+  await expect(page.getByText('Guardado rápido cargado')).toBeVisible({ timeout: 20_000 })
+  await bien()
+  await elegir('Mejorar imagen', 'Bordes')
+  await expect.poll(() => medida3ds(page), { timeout: 20_000 }).toBe('500x600')
+  await bien()
+  await elegir('Mejorar imagen', 'No')
+  await expect(page.getByText('Imagen a x1,25', { exact: true })).toBeVisible({ timeout: 15_000 })
+  await bien()
+  expect(await deRegistro(page, 'Juego abierto')).toHaveLength(1)
+  expect(await page.evaluate(() => localStorage.getItem('puchiemulator-registro') ?? '')).not.toContain('El emulador ha fallado')
+})
+
 test('Nintendo 3DS: la palanca derecha del mando es el lápiz, en cada disposición, o la palanca C si se quita (v0.111.0)', async ({ page, browserName }) => {
   test.skip(browserName === 'webkit', SIN_WEBGL_HILO)
   test.setTimeout(120_000)

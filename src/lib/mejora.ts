@@ -1,6 +1,6 @@
 /**
  * «Mejorar imagen» (v0.126.0): suavizar los dientes de sierra y escalar la imagen a los puntos de la pantalla con FSR 1,
- * en PlayStation 2, GameCube, Nintendo 64 (v0.154.0) y PSP (v0.177.0). Los filtros van dentro del núcleo, en su tarjeta gráfica
+ * en PlayStation 2, GameCube, Nintendo 64 (v0.154.0), PSP (v0.177.0) y Nintendo 3DS (v0.188.0). Los filtros van dentro del núcleo, en su tarjeta gráfica
  * (`nucleos/mejora/mejora.js`); aquí, lo que se elige y cómo se le dice al núcleo, que lo cambia con el juego en marcha.
  */
 import { clavePsx } from './resolucion'
@@ -10,7 +10,7 @@ import type { Sistema } from './sistemas'
 export type MejoraImagen = 'no' | 'bordes' | 'ligera' | 'nitida'
 
 /** Consolas cuyo núcleo lleva los filtros */
-const CON_MEJORA: readonly Sistema[] = ['ps2', 'gc', 'n64', 'psp']
+const CON_MEJORA: readonly Sistema[] = ['ps2', 'gc', 'n64', 'psp', 'n3ds']
 export const conMejora = (s: Sistema | undefined): boolean => s !== undefined && CON_MEJORA.includes(s)
 
 /**
@@ -60,12 +60,13 @@ const MODOS: Record<MejoraImagen, number> = { no: 0, bordes: 1, ligera: 2, nitid
 
 /**
  * Lo que se le dice al núcleo: «modo,ancho,alto», con la medida de la imagen en puntos de la pantalla. Los topes son para una imagen a
- * 4:3; en una más ancha (la PSP), los que hacen falta para las mismas líneas
+ * 4:3; en una más ancha (la PSP), los que hacen falta para las mismas líneas. En la Nintendo 3DS (v0.188.0) no: con las dos
+ * pantallas una al lado de otra serían el doble de puntos, y es la consola a la que más le cuesta llevar la imagen a la pantalla
  */
-export function valorMejora(m: MejoraImagen | undefined, ancho: number, alto: number, enLaTele = false): string {
+export function valorMejora(m: MejoraImagen | undefined, ancho: number, alto: number, enLaTele = false, sistema?: Sistema): string {
   const modo = MODOS[m ?? 'no'] ?? 0
   const tope = m === 'ligera' ? PUNTOS_LIGERA : m === 'nitida' && !enLaTele ? PUNTOS_NITIDA : Infinity
-  const ancha = ancho > alto * 1.5 ? ancho / alto / (4 / 3) : 1
+  const ancha = ancho > alto * 1.5 && sistema !== 'n3ds' ? ancho / alto / (4 / 3) : 1
   const puntos = Math.sqrt((tope * ancha) / Math.max(ancho * alto, 1))
   const f = Math.min(1, puntos, TOPE / Math.max(ancho, alto, 1))
   return [modo, Math.round(ancho * f), Math.round(alto * f)].join(',')

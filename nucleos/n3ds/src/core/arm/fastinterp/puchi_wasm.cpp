@@ -27,6 +27,8 @@
 PuchiMedidas3ds puchiMedidas;
 // 0: traducir, 1: veces, 2: bloques por región, 3: instrucciones por región, 4: tope de código (MB)
 int puchiAjustes[16] = {1, 60, 96, 3000, 48};
+std::vector<u32> puchiUsos;
+u32 puchiAhora = 0;
 
 EM_JS_DEPS(puchi_traductor, "$wasmTable");
 EM_JS(void, puchiQuitarFunciones, (const u32* p, int n), {
@@ -2472,13 +2474,15 @@ u32 nuevaCasilla() {
         for (u32 i = 0; i < 256; i++)
             casillasLibres.push_back(siguiente + 255 - i);
         siguiente += 256;
+        puchiUsos.resize(siguiente);
     }
     const u32 c = casillasLibres.back();
     casillasLibres.pop_back();
+    puchiUsos[c] = puchiAhora;
     return c;
 }
 
-bool instanciar(const std::vector<Codigo>& cuerpos, const std::vector<u32>& casillas) {
+bool instanciar(const std::vector<Codigo>& cuerpos, const std::vector<u32>& casillas, u32& kb) {
     Codigo m;
     static const u8 cabecera[8] = {0, 'a', 's', 'm', 1, 0, 0, 0};
     m.b.assign(cabecera, cabecera + 8);
@@ -2550,7 +2554,7 @@ bool instanciar(const std::vector<Codigo>& cuerpos, const std::vector<u32>& casi
     };
     const bool bien = puchiInstanciar(m.b.data(), static_cast<int>(m.b.size()), ayudas, H_TOTAL, mayor + 1);
     puchiMedidas.modulos++;
-    puchiMedidas.kb += static_cast<u32>(m.b.size() / 1024);
+    kb = static_cast<u32>(m.b.size() / 1024);
     return bien;
 }
 } // namespace
@@ -2616,13 +2620,19 @@ void PuchiEspacio::enterrar() {
     muertas.clear();
 }
 
+void PuchiEspacio::soltar(Region& r) {
+    if (--r.modulo->vivas == 0)
+        puchiMedidas.kb -= r.modulo->kb;
+}
+
 void PuchiEspacio::vaciar() {
-    for (auto& r : regiones)
+    for (auto& r : regiones) {
+        soltar(*r);
         muertas.push_back(r->casilla);
+    }
     puchiMedidas.vivas -= static_cast<u32>(regiones.size());
     if (!regiones.empty())
         puchiMedidas.vaciados++;
-    puchiMedidas.kb = 0;
     regiones.clear();
     porPagina.clear();
     todas.clear();
@@ -2634,16 +2644,56 @@ void PuchiEspacio::vaciar() {
     std::fill(rapida.begin(), rapida.end(), Entrada{0xFFFFFFFF, 0, 0});
 }
 
-// El código traducido no puede crecer sin fin (v0.94.1): al pasar de aquí se tira todo y se traduce otra vez lo que se
-// use, como en PSP y Dreamcast. Antes no había tope, y en una partida larga iOS podía cerrar la app
+// El código traducido no puede crecer sin fin (v0.94.1): en una partida larga, iOS podía cerrar la app. Hasta la v0.187.0, al
+// pasar de aquí se tiraba todo; ahora, lo que lleva más tiempo sin usarse (`aligerar`)
 bool PuchiEspacio::lleno() const {
     return puchiMedidas.kb > static_cast<u32>(puchiAjustes[4]) * 1024 || regiones.size() > 12000;
+}
+
+void PuchiEspacio::aligerar() {
+    std::unordered_map<Modulo*, u32> usos;
+    for (const auto& r : regiones) {
+        u32& u = usos[r->modulo.get()];
+        u = std::max(u, puchiUsos[r->casilla]);
+    }
+    std::vector<std::pair<u32, Modulo*>> orden;
+    for (const auto& [m, u] : usos)
+        orden.push_back({u, m});
+    std::sort(orden.begin(), orden.end());
+    const u32 kb = static_cast<u32>(puchiAjustes[4]) * 1024 / 5 * 3;
+    std::unordered_set<Modulo*> fuera;
+    u32 quedanKb = puchiMedidas.kb;
+    std::size_t quedan = regiones.size();
+    for (const auto& [u, m] : orden) {
+        if (quedanKb <= kb && quedan <= 7200)
+            break;
+        fuera.insert(m);
+        quedanKb -= std::min(quedanKb, m->kb);
+        quedan -= std::min<std::size_t>(quedan, m->vivas);
+    }
+    const u32 invalidadas = puchiMedidas.invalidadas;
+    // De atrás adelante: quitar una pone la última en su sitio, que ya se ha mirado
+    for (std::size_t i = regiones.size(); i-- > 0;) {
+        Region& r = *regiones[i];
+        if (!fuera.count(r.modulo.get()))
+            continue;
+        // No es código que cambie: se puede volver a traducir las veces que haga falta
+        for (u32 k : r.entradas) {
+            veces.erase(k);
+            tiradas.erase(k);
+        }
+        quitar(r);
+    }
+    puchiMedidas.invalidadas = invalidadas;
+    puchiMedidas.vaciados++;
+    std::fill(rapida.begin(), rapida.end(), Entrada{0xFFFFFFFF, 0, 0});
 }
 
 // Quita una región; su casilla se libera más tarde (enterrar)
 void PuchiEspacio::quitar(Region& r) {
     puchiMedidas.invalidadas++;
     puchiMedidas.vivas--;
+    soltar(r);
     for (u32 k : r.entradas) {
         const auto it = todas.find(k);
         if (it != todas.end() && it->second.casilla == r.casilla)
@@ -2815,11 +2865,15 @@ void PuchiEspacio::traducir(ARM_FastInterp& cpu) {
     }
     if (!nuevas.empty()) {
         puchiMedidas.regiones += static_cast<u32>(nuevas.size());
-        if (instanciar(cuerpos, casillas)) {
+        const auto modulo = std::make_shared<Modulo>();
+        if (instanciar(cuerpos, casillas, modulo->kb)) {
+            puchiMedidas.kb += modulo->kb;
+            modulo->vivas = static_cast<u32>(nuevas.size());
             puchiMedidas.vivas += static_cast<u32>(nuevas.size());
             const double ahora = emscripten_get_now();
             for (auto& r : nuevas) {
                 r->nacida = ahora;
+                r->modulo = modulo;
                 r->sitio = static_cast<u32>(regiones.size());
                 for (u32 p : r->paginas)
                     porPagina[p].push_back(r.get());

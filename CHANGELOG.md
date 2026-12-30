@@ -1,5 +1,15 @@
 # Cambios
 
+## 0.188.0 (30/12/2026)
+
+Nintendo 3DS con las resoluciones intermedias y «Mejorar imagen», pedidas por el usuario con sus registros de Super Smash Bros., y menos trabajo en los juegos de esa consola.
+
+- Resolución a x1,25, x1,5 y x1,75, además de x1, x2 y x3, con el juego en marcha.
+- «Mejorar imagen»: bordes suaves, FSR 720 y FSR 900, como en PlayStation 2, GameCube, Nintendo 64 y PSP. En la 3DS, el tope de puntos se reparte entre las dos pantallas: una al lado de otra serían el doble que en una consola de una sola.
+- El código traducido no se tira entero al llenarse: se quita lo que lleva más tiempo sin usarse. En Super Smash Bros. pasaba al minuto y medio y había que volver a traducirlo casi todo.
+- Los juegos a 30 o 20 imágenes por segundo no vuelven a pintar las repetidas.
+- Al cambiar la resolución o la mejora, la app dice cómo se está dibujando, como en las demás consolas.
+
 ## 0.187.0 (30/12/2026)
 
 Un botón para pasar de una disposición de pantallas a otra en Nintendo DS y 3DS, con las que se elijan en cada juego (petición del usuario).

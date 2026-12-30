@@ -444,10 +444,51 @@ struct PuchiPrueba {
         espera(traduce(), "el freno sigue tras cargar otro código", 0);
         // El tope
         const int tope = puchiAjustes[4];
-        puchiMedidas.kb = 100;
+        puchiMedidas.kb += 100;
         puchiAjustes[4] = 0;
         espera(t.lleno(), "no se llena", 0);
+        puchiMedidas.kb -= 100;
         puchiAjustes[4] = tope;
+        // Aligerar: fuera lo que no se usa, y lo demás sigue
+        {
+            const u32 antesKb = puchiMedidas.kb;
+            for (int i = 0; i < 10; i++) {
+                auto m = std::make_shared<PuchiEspacio::Modulo>();
+                m->kb = 10240;
+                m->vivas = 2;
+                puchiMedidas.kb += m->kb;
+                for (int j = 0; j < 2; j++) {
+                    auto r = std::make_unique<PuchiEspacio::Region>();
+                    r->modulo = m;
+                    r->casilla = t.regiones[0]->casilla; // en la tabla no se toca hasta enterrar
+                    r->sitio = static_cast<u32>(t.regiones.size());
+                    r->entradas = {static_cast<u32>(0x700000 + i * 8 + j * 4)};
+                    r->paginas = {0x700};
+                    t.todas[r->entradas[0]] = {r->entradas[0], r->casilla, 0};
+                    t.porPagina[0x700].push_back(r.get());
+                    t.veces[r->entradas[0]] = 3;
+                    puchiMedidas.vivas++;
+                    t.regiones.push_back(std::move(r));
+                }
+            }
+            const u32 vivas = puchiMedidas.vivas;
+            const std::size_t antesMuertas = t.muertas.size();
+            // El uso va por casilla, y aquí todas tienen la misma: se quitan módulos hasta que cabe, sea cual sea
+            t.aligerar();
+            espera(!t.lleno() && puchiMedidas.kb <= 48 * 1024 / 5 * 3 && puchiMedidas.kb > antesKb, "aligerar no deja lo que debe", puchiMedidas.kb);
+            u32 kb = 0;
+            std::unordered_set<PuchiEspacio::Modulo*> vistosM;
+            for (std::size_t i = 0; i < t.regiones.size(); i++) {
+                espera(t.regiones[i]->sitio == i, "sitio mal", static_cast<int>(i));
+                espera(t.buscar(t.regiones[i]->entradas[0]) != nullptr, "sin entrada", static_cast<int>(i));
+                if (vistosM.insert(t.regiones[i]->modulo.get()).second)
+                    kb += t.regiones[i]->modulo->kb;
+            }
+            espera(kb == puchiMedidas.kb && vivas - puchiMedidas.vivas == t.muertas.size() - antesMuertas, "cuentas mal", kb);
+            t.muertas.clear();
+            t.vaciar();
+            t.muertas.clear();
+        }
         t.vaciar();
         t.enterrar();
         cpu.cache_.Clear();

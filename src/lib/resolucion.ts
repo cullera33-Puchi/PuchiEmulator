@@ -239,10 +239,13 @@ export function medidaGc(v: ResolucionGc | string | undefined): string {
 }
 
 /**
- * Nintendo 3DS (v0.89.0): Azahar dibuja a un múltiplo entero de las pantallas de la consola (400 x 240 la de arriba y
- * 320 x 240 la táctil). Por defecto x2, como la PSP: a x1 la imagen queda muy basta en la pantalla del iPhone
+ * Nintendo 3DS (v0.89.0): Azahar dibuja a un múltiplo de las pantallas de la consola (400 x 240 la de arriba y
+ * 320 x 240 la táctil). Por defecto x2, como la PSP: a x1 la imagen queda muy basta en la pantalla del iPhone. x1,25, x1,5 y
+ * x1,75 desde la v0.188.0 (petición del usuario; en el núcleo, `PuchiEscala`)
  */
-export const FACTORES_3DS = ['1', '2', '3'] as const
+export const FACTORES_3DS = ['1', '1.25', '1.5', '1.75', '2', '3'] as const
+/** La opción del núcleo, que se puede cambiar con el juego en marcha */
+export const OPCION_RESOLUCION_3DS = 'citra_resolution_factor'
 export type Resolucion3ds = (typeof FACTORES_3DS)[number]
 
 export function factor3ds(v: Resolucion3ds | string | undefined): Resolucion3ds {
@@ -255,4 +258,4 @@ export function medida3ds(v: Resolucion3ds | string | undefined): string {
   return `${400 * f}x${240 * f}`
 }
 
-export const opciones3ds = (c: { resolucion3ds?: Resolucion3ds | string }): Record<string, string> => ({ citra_resolution_factor: factor3ds(c.resolucion3ds) })
+export const opciones3ds = (c: { resolucion3ds?: Resolucion3ds | string }): Record<string, string> => ({ [OPCION_RESOLUCION_3DS]: factor3ds(c.resolucion3ds) })

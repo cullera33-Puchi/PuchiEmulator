@@ -9,7 +9,7 @@ import { BorrarEstados, elegibles } from '../componentes/BorrarEstados'
 import { CapturaEstado } from '../componentes/CapturaEstado'
 import { Mando } from '../componentes/Mando'
 import { Hoja, Interruptor, Segmentado, useInterfaz } from '../componentes/Interfaz'
-import { clavePsx, etiquetaFactor, factor3ds, factorDc, factorGc, factorPs2, OPCION_RESOLUCION_GC, OPCION_RESOLUCION_PS2, OPCION_RESOLUCION_PSP, factorPsp, medidaPsp, medidaN64, OPCION_TRADUCTOR_N64, OPCION_TRADUCTOR_NDS, opciones3ds, opcionesDibujoN64, opcionesDc, opcionesGc, opcionesPsp, opcionesPsx, reduccionPsx } from '../lib/resolucion'
+import { clavePsx, etiquetaFactor, factor3ds, factorDc, factorGc, factorPs2, OPCION_RESOLUCION_GC, OPCION_RESOLUCION_PS2, OPCION_RESOLUCION_PSP, OPCION_RESOLUCION_3DS, factorPsp, medidaPsp, medidaN64, OPCION_TRADUCTOR_N64, OPCION_TRADUCTOR_NDS, opciones3ds, opcionesDibujoN64, opcionesDc, opcionesGc, opcionesPsp, opcionesPsx, reduccionPsx } from '../lib/resolucion'
 import { escalaMaxima } from '../lib/texturasPsp'
 import { bit, TECLAS } from '../emulador/botones'
 import { cargaAutoFallida, MANDO_DUALSHOCK, MANDO_SEIS, olvidarCargaAuto, Sesion, type EventoMando, type TiempoSesion } from '../emulador/sesion'
@@ -1050,11 +1050,6 @@ export function Juego({ id, reanudar, cargar, alSalir }: Props) {
       el.classList.toggle('tocando', p.tocando)
     }
   }
-  // La resolución de la 3DS (v0.89.0), también con el juego en marcha
-  useEffect(() => {
-    if (!cargando && sistema === 'n3ds') for (const [k, v] of Object.entries(opciones3ds({ resolucion3ds: controles.resolucion3ds }))) sesion.current?.opcion(k, v)
-  }, [controles.resolucion3ds, cargando, sistema])
-
   // El traductor de la Nintendo 64 (v0.143.0)
   useEffect(() => {
     if (!cargando && sistema === 'n64') sesion.current?.opcion(OPCION_TRADUCTOR_N64, controles.traductorN64 === false ? 'no' : 'si')
@@ -1076,15 +1071,15 @@ export function Juego({ id, reanudar, cargar, alSalir }: Props) {
   useEffect(() => {
     if (cargando || !conMejora(sistema)) return
     // Sin mejora, la medida da igual: que girar el iPhone no mande nada
-    sesion.current?.opcion(OPCION_MEJORA, mejora === 'no' ? valorMejora('no', 0, 0) : valorMejora(mejora, enPantalla.ancho, enPantalla.alto, ajustes.tele.activo))
+    sesion.current?.opcion(OPCION_MEJORA, mejora === 'no' ? valorMejora('no', 0, 0) : valorMejora(mejora, enPantalla.ancho, enPantalla.alto, ajustes.tele.activo, sistema))
   }, [mejora, enPantalla, cargando, sistema, ajustes.tele.activo])
-  // La resolución de PlayStation 2, de GameCube y de PSP (v0.177.0), también en marcha (v0.129.0): volver a abrir el juego ponía dos consolas a la vez en
+  // La resolución de PlayStation 2, de GameCube, de Nintendo 3DS y de PSP (v0.177.0), también en marcha (v0.129.0): volver a abrir el juego ponía dos consolas a la vez en
   // la memoria del iPhone, que llegó a cerrar la app
-  const enMarcha = sistema === 'ps2' ? factorPs2(controles.resolucionPs2) : sistema === 'gc' ? factorGc(controles.resolucionGc) : sistema === 'psp' ? factorPsp(controles.resolucionPsp) : ''
+  const enMarcha = sistema === 'ps2' ? factorPs2(controles.resolucionPs2) : sistema === 'gc' ? factorGc(controles.resolucionGc) : sistema === 'psp' ? factorPsp(controles.resolucionPsp) : sistema === 'n3ds' ? factor3ds(controles.resolucion3ds) : ''
   useEffect(() => {
     if (cargando || !enMarcha) return
     if (sistema === 'psp') sesion.current?.opcion(OPCION_RESOLUCION_PSP, medidaPsp(enMarcha))
-    else sesion.current?.opcion(sistema === 'gc' ? OPCION_RESOLUCION_GC : OPCION_RESOLUCION_PS2, enMarcha)
+    else sesion.current?.opcion(sistema === 'gc' ? OPCION_RESOLUCION_GC : sistema === 'n3ds' ? OPCION_RESOLUCION_3DS : OPCION_RESOLUCION_PS2, enMarcha)
   }, [enMarcha, cargando, sistema])
   // Y al seguir jugando, cómo se está dibujando de verdad: lo que dice el núcleo, no lo que se ha elegido
   const imagenElegida = conMejora(sistema) ? `${enMarcha}|${mejora}` : ''

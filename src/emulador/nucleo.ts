@@ -539,7 +539,7 @@ const MEDIDAS_NDS = [
 const CICLOS_NDS = 263 * 355 * 12
 /** Nintendo 3DS (v0.89.0): las del traductor (nucleos/n3ds/puchi_wasm.cpp) y las del dibujo (`puchi_gl`, puchi_webgl.inc) */
 const MEDIDAS_3DS = ['regiones', 'vivas', 'bloques', 'instrucciones', 'invalidadas', 'modulos', 'kb', 'msTraducir', 'entradas', 'interpretados', 'vaciados'] as const
-const MEDIDAS_GL_3DS = ['dibujos', 'triangulos', 'kbVertices', 'programas', 'lecturas', 'tablas', 'copias', 'sinAcelerar', 'mallas', 'repetidas', 'msDibujo', 'msSombreadores', 'msLecturas', 'saltados', 'fallidos', 'sinEsperar', 'lista', 'msLista', 'pendientes'] as const
+const MEDIDAS_GL_3DS = ['dibujos', 'triangulos', 'kbVertices', 'programas', 'lecturas', 'tablas', 'copias', 'sinAcelerar', 'mallas', 'repetidas', 'msDibujo', 'msSombreadores', 'msLecturas', 'saltados', 'fallidos', 'sinEsperar', 'lista', 'msLista', 'pendientes', 'campo', 'sinPintar'] as const
 
 /**
  * Neo Geo (v0.53.0): FinalBurn Neo lleva Select del mando de la consola de casa en L3 (el Select de
@@ -777,7 +777,7 @@ export class Nucleo {
       this.traduce = si
       return
     }
-    // «Mejorar imagen» (Nintendo 64, v0.154.0, y PSP, v0.177.0), con el juego en marcha: lo hace el puente con la imagen ya dibujada
+    // «Mejorar imagen» (Nintendo 64, v0.154.0, PSP, v0.177.0, y Nintendo 3DS, v0.188.0), con el juego en marcha: lo hace el puente con la imagen ya dibujada
     if (clave === OPCION_MEJORA) {
       const { modo, ancho, alto } = leerMejora(valor)
       this.m._pf_mejora?.(modo, ancho, alto)
@@ -797,10 +797,12 @@ export class Nucleo {
     return ancho > 0 && alto > 0 ? { ancho, alto } : undefined
   }
 
-  /** Cómo se ha hecho la última imagen: las veces sobre la de la consola (Nintendo 64 y PSP) y el modo de la mejora que se ha usado */
+  /** Cómo se ha hecho la última imagen: las veces sobre la de la consola (Nintendo 64, PSP y 3DS) y el modo de la mejora que se ha usado */
   imagenReal(): ImagenReal | null {
     const base = this.medidaBase()
     if (!base || !this.m._pf_mejora_dato) return null
+    // 3DS: la medida depende de cómo van las pantallas. Una encima de otra son 480 líneas; en las demás, 240
+    if (this.nombre === 'azahar') return { escala: base.alto / (base.ancho < base.alto ? 480 : 240), mejora: this.m._pf_mejora_dato(0) }
     return { escala: base.ancho / (this.nombre === 'ppsspp' ? 480 : 320), mejora: this.m._pf_mejora_dato(0) }
   }
 
@@ -1279,6 +1281,8 @@ export class Nucleo {
     const avisos = this.textoDe(this.m._puchi_avisos?.(), 1500)
     return {
       msDibujo: r(d('gl_msDibujo') / n),
+      // Imágenes repetidas que no se han vuelto a pintar (v0.188.0): los juegos a 30 o 20
+      sinPintar: d('gl_sinPintar'),
       dibujos: Math.round(d('gl_dibujos') / n),
       triangulos: Math.round(d('gl_triangulos') / n),
       msLecturas: r(d('gl_msLecturas') / n),

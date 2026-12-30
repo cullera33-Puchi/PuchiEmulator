@@ -140,7 +140,7 @@ export function AjustesPantalla({ juego }: { juego?: { id: string; sistema: Sist
           <>
             <div className="separador" />
             <div className="fila flex-col items-stretch gap-2 py-3">
-              <span>{juego ? 'Mejorar imagen' : 'PS2, GameCube, N64 y PSP: mejorar imagen'}</span>
+              <span>{juego ? 'Mejorar imagen' : 'PS2, GameCube, N64, PSP y 3DS: mejorar imagen'}</span>
               <Segmentado
                 etiqueta="Mejorar imagen"
                 valor={a.mejoraImagen}
@@ -156,7 +156,9 @@ export function AjustesPantalla({ juego }: { juego?: { id: string; sistema: Sist
                 {a.mejoraImagen === 'nitida'
                   ? 'Sin dientes de sierra y escalada casi a los puntos de tu pantalla. Es la que mejor se ve y la que más trabajo da a la tarjeta gráfica.'
                   : a.mejoraImagen === 'ligera'
-                    ? 'Sin dientes de sierra y escalada a 720 líneas. Va bien con la resolución en x1 o x1,25 (en PSP, hasta x2), y cuesta menos que FSR 900.'
+                    ? s === 'n3ds'
+                      ? 'Sin dientes de sierra y escalada con los puntos de una imagen de 960 x 720, repartidos entre las dos pantallas. Va bien con la resolución en x1 o x1,25.'
+                      : 'Sin dientes de sierra y escalada a 720 líneas. Va bien con la resolución en x1 o x1,25 (en PSP, hasta x2), y cuesta menos que FSR 900.'
                     : a.mejoraImagen === 'bordes'
                       ? 'Sin dientes de sierra, a la resolución del juego. Cuesta muy poco.'
                       : 'La imagen tal como la dibuja la consola.'}

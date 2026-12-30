@@ -257,6 +257,14 @@ Velocidad con el motor de Safari en Linux (WebKitGTK) y el juego de prueba propi
 
 «Intermedia» (v0.186.0, `libretro_window.cpp`): la opción `citra_large_screen_proportion` a 1.50. Con una proporción menor de 2, la pantalla pequeña va en el centro de la derecha (`MiddleRight`) y no arriba, porque ahí no hay botones debajo.
 
+Resoluciones con decimales (v0.188.0, `src/common/puchi_escala.h`): Azahar guardaba en un entero las veces que dibuja más grande que la consola. `PuchiEscala` las lleva en cuartos y sustituye a ese entero en la caché de imágenes, los recortes y las copias. Cada borde de una zona se redondea por su lado y el tamaño es la diferencia de los dos; lo que mide un múltiplo de 8 puntos, como casi todas las imágenes de la consola, sale exacto. A x1 y x2, la imagen es idéntica a la de antes.
+
+«Mejorar imagen» (v0.188.0): los filtros de `mejora/mejora.js`, con `-DPF_MEJORA_MARCO`, como PSP. `SetupFramebuffer` dibuja las dos pantallas en el framebuffer de los filtros y, después de ellos, `ResetGLState` deja el contexto como lo recuerda `OpenGLState`.
+
+Imágenes repetidas (v0.188.0, `RendererOpenGL::SwapBuffers`): si ninguna de las dos pantallas ha cambiado de imagen desde la última vez, no se pinta nada. Por si un juego dibuja encima de la que se ve, sin avisar, se pinta al menos una de cada tres. `sinPintar` las cuenta.
+
+Código traducido lleno (v0.188.0, `PuchiEspacio::aligerar`): al llegar a 48 MB se quita lo que lleva más tiempo sin usarse, por módulos enteros, hasta bajar un 40 %. Hasta entonces se tiraba todo. Con un tope de 0 MB, que lo hace más de 1.000 veces en 160 fotogramas, la imagen es la misma.
+
 La partida es la tarjeta SD de Azahar (`/sistema/Azahar/sdmc`, con lo guardado y los datos adicionales) más la configuración de la consola, empaquetadas por la app (`src/emulador/tarjetaCarpeta.ts`). Las pantallas las coloca el núcleo con sus opciones (`citra_layout_option` y `citra_swap_screen`), que se pueden cambiar en marcha, igual que la resolución. Juego de prueba propio, en `scripts/n3ds_disco`.
 
 ## PS Vita (v0.94.0, en pruebas)

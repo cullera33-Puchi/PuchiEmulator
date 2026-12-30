@@ -4,7 +4,7 @@
  * lee y la vuelve a subir por el procesador.
  *
  * Es una biblioteca de JavaScript de Emscripten (`--js-library`) para los núcleos `play`, `play2h`, `dolphin`,
- * `dolphin2h` y, desde la v0.154.0, `n64` y, desde la v0.177.0, `ppsspp`. El núcleo dibuja su imagen terminada en una textura en lugar de en el lienzo
+ * `dolphin2h` y, desde la v0.154.0, `n64` y, desde la v0.177.0, `ppsspp`, y `azahar`, desde la v0.188.0. El núcleo dibuja su imagen terminada en una textura en lugar de en el lienzo
  * (`puchi_mejora_antes`; el de Nintendo 64 la dibuja en el lienzo y se copia de ahí, `puchi_mejora_del_lienzo`) y
  * después (`puchi_mejora_pasar`) se hacen las pasadas:
  *

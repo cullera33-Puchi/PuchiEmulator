@@ -1,5 +1,14 @@
 [
   {
+    "version": "0.188.0",
+    "fecha": "30/12/2026",
+    "cambios": [
+      "Nintendo 3DS: resolución a x1,25, x1,5 y x1,75.",
+      "Nintendo 3DS: «Mejorar imagen» con bordes suaves, FSR 720 y FSR 900, en Menú, Pantalla.",
+      "Nintendo 3DS: menos tirones en partidas largas y menos trabajo en los juegos a 30 imágenes por segundo."
+    ]
+  },
+  {
     "version": "0.187.0",
     "fecha": "30/12/2026",
     "cambios": [
