@@ -462,6 +462,7 @@ struct PuchiPrueba {
             return cpu.state_.regs[0];
         };
         cpu.ClearInstructionCache();
+        t.olvidar(t.guardadas.size()); // lo del programa que hubiera antes
         for (int k = 0; k < 20; k++) {
             pone(k);
             espera(traduce(), "sin traducir al recargar", k);
@@ -558,6 +559,16 @@ struct PuchiPrueba {
         cpu.cache_.Clear();
         espera(!t.lleno() && !t.buscar(CODIGO) && puchiMedidas.kb == 0, "sin vaciar", 0);
         espera(traduce() && corre() == 21, "sin traducir después de vaciar", 0);
+        // Vaciar con reserva (v0.200.0), como al cargar un estado: vuelve sin traducirse, y si el código es otro, no
+        for (int k = 0; k < 6; k++) {
+            const u32 modulos = puchiMedidas.modulos;
+            if (k == 3)
+                pone(70);
+            cpu.ClearInstructionCache();
+            espera(!t.buscar(CODIGO) && t.regiones.empty() && t.guardadas.size() == (k > 3 ? 2 : 1), "mal vaciado", static_cast<int>(t.guardadas.size()));
+            espera(traduce() && corre() == (k < 3 ? 21u : 72u), "código que no es tras vaciar", k);
+            espera(puchiMedidas.modulos == modulos + (k == 3), "traducido otra vez tras vaciar", k);
+        }
         // La caché de bloques del intérprete: lo rápido, igual que recorrerla entera
         for (int v = 0; v < 400; v++) {
             cpu.cache_.Clear();

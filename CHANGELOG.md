@@ -1,5 +1,17 @@
 # Cambios
 
+## 0.200.0 (30/12/2026)
+
+Nintendo 3DS con menos trabajo para el procesador y menos parones en los menús, con el registro y los estados de Super Smash Bros. del usuario del 30/12 (v0.199.0: a 60 imágenes por segundo en combate a x1,25 y x1,5, y a 53 en los menús, con 106 fotogramas perdidos). Es el primer juego comercial de esa consola que se ha podido ejecutar aquí. Núcleo de Nintendo 3DS recompilado.
+
+- Cada función se traduce una sola vez. En el combate había 489.000 instrucciones traducidas para 114.000 distintas, porque cada trozo llevaba dentro las funciones a las que llama. Con el motor de Safari en Linux, el fotograma del combate pasa de unos 13 a unos 7 ms sin contar el dibujo, y el código traducido, de 30 a 8 MB. Con todo ya preparado la diferencia es menor (de un 5 a un 15 %).
+- La tabla que dice dónde está cada trozo traducido no se vacía con cada traducción: rellenarla costaba más de un 10 % del procesador.
+- La traducción se reparte entre fotogramas, 6 ms como mucho en cada uno. En los menús del registro había paradas de 83 a 149 ms, de las que de 44 a 114 eran de traducir.
+- Al cargar un estado, el código traducido se conserva y se comprueba: de 1.072 trozos nuevos a 83.
+- Una lectura o una escritura en una dirección que no existe ya no cierra el juego.
+- «Rendimiento» lleva `lecturas` y `leidas`: las imágenes ya dibujadas que el juego pide de vuelta, que hacen esperar a la tarjeta gráfica.
+- Comprobado con los dos estados del usuario: los 128 MB de memoria del juego, idénticos con el intérprete, con el traductor de antes y con el nuevo tras 200 y 800 fotogramas; después de volver a cargar estados, también, salvo 24 KB que el juego lee del disco, que aquí no está. Las imágenes, iguales a las de la v0.199.0, y 900 programas al azar en ARM y Thumb, sin diferencias.
+
 ## 0.199.0 (30/12/2026)
 
 Nintendo 3DS a saltos, con los registros de Super Smash Bros. («rasca mucho») y Super Mario 3D Land del usuario del 30/12, y sus estados, que el chat no aceptaba. Núcleo de Nintendo 3DS recompilado.

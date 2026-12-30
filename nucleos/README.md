@@ -261,6 +261,14 @@ Una comprobación por base (v0.198.0): antes de traducir un bloque, `mirarBases`
 
 La reserva de código traducido (v0.199.0): cuando el juego descarga un módulo .cro o cambia su código, la región que lo tenía sale de donde se busca pero conserva su función, y guarda los bytes con los que se tradujo. En cuanto se vuelve a decodificar un bloque que era una de sus entradas, se comparan con la memoria y, si son los mismos, vuelve sin traducir nada (`vueltas` en `puchi_medida`, `recuperadas` en el registro). De cada principio se guardan cuatro como mucho; al llegar al tope de código (72 MB, `puchi_ajuste(4, …)`) se quitan primero las que llevan más tiempo sin usarse. `puchi_ajuste(7, 0)` la quita.
 
+Cada función, una sola vez (v0.200.0): hasta la v0.199.0, una región llevaba dentro todo lo que se alcanzaba desde su principio, también las funciones a las que llama, y en un juego de verdad cada instrucción acababa traducida más de cuatro veces (489.000 para 114.000 distintas en un combate de Super Smash Bros.). Ahora no entra en una región un bloque que ya es entrada de otra, salvo las funciones pequeñas sin llamadas (hasta 6 bloques y 60 instrucciones), y el código de un módulo que se carga y se descarga (`movil`) no se mezcla con el fijo: al cambiar el módulo solo se pierde lo suyo. `puchi_ajuste(8, …)` elige qué se aplica (0, como antes). Hay el doble de pasos de una región a otra, y aun así tarda menos. La tabla rápida ya no se vacía con cada traducción, y su clave se reparte bien.
+
+Traducción por fotograma (v0.200.0): 6 ms como mucho en cada uno y dieciséis regiones por tanda (`puchi_ajuste(11, …)`, 0 sin tope); lo que espera lo hace el intérprete.
+
+La reserva es de toda la consola (v0.200.0) y no de cada proceso: al cargar un estado se hacen procesos nuevos, y así lo traducido vuelve en cuanto se comprueba que la memoria tiene lo mismo.
+
+Comprobar con un estado de verdad: con la hora fija, los 128 MB de la memoria de la consola tienen que ser idénticos con el intérprete (`puchi_ajuste(0, 0)`), con el modo de antes y con el de ahora tras cientos de fotogramas. Un estado se puede cargar sobre un cartucho propio con el mismo identificador de programa.
+
 El ojo derecho (v0.198.0): `RightEyeDisabler`, de Azahar, aprende con las copias a la pantalla qué dibujos son del ojo derecho y no los hace. Azahar lo trae apagado porque en algún juego parpadea. Aquí va encendido (`citra_puchi_ojo_derecho`) y tampoco se hace la copia de esa imagen.
 
 Ahorrar batería (v0.198.0, `src/video_core/puchi_ahorro.h`, exportada como `puchi_ahorrar`): con el juego a más de 45 imágenes por segundo, una de cada dos se queda sin dibujar y la pantalla sigue con la última buena (`Ensenada`). Se guardan las órdenes de dibujo de la saltada y, si en dos refrescos no llega otra, se dibuja con ellas y con los registros de aquel momento (`Foto`). Si el juego lee una imagen saltada, esa imagen deja de saltarse un tiempo, cuatro veces más largo cada vez.

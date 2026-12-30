@@ -1,5 +1,14 @@
 [
   {
+    "version": "0.200.0",
+    "fecha": "30/12/2026",
+    "cambios": [
+      "Nintendo 3DS: menos trabajo para el iPhone en los combates y los menús, con menos calor. Super Smash Bros. es el que más gana.",
+      "Nintendo 3DS: los menús que cargan cosas nuevas ya no se paran de golpe.",
+      "Nintendo 3DS: al cargar un guardado rápido, el juego va fino casi al momento."
+    ]
+  },
+  {
     "version": "0.199.0",
     "fecha": "30/12/2026",
     "cambios": [

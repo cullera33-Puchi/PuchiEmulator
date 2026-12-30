@@ -67,6 +67,7 @@ interface Modulo extends ModuloConTexturas {
   _puchi_gl?(i: number): number
   _puchi_ahorrar?(si: number): void
   _puchi_avisos?(): number
+  _puchi_lecturas?(): number
   getExceptionMessage?(e: unknown): string[]
   _pf_imagen_gl?(): number
   _pf_resultado?(): number
@@ -1328,6 +1329,7 @@ export class Nucleo {
     const d = (k: string) => total(k) - (antes?.v[nombres.indexOf(k)] ?? 0)
     const r = (x: number) => Math.round(x * 100) / 100
     const avisos = this.textoDe(this.m._puchi_avisos?.(), 1500)
+    const leidas = this.textoDe(this.m._puchi_lecturas?.(), 300)
     return {
       // En qué se va cada fotograma (v0.190.0, nucleos/n3ds/src/common/puchi_reloj.h): se mide uno de cada 17. El código del juego,
       // las llamadas al sistema de la consola, las órdenes de dibujo, juntar las pantallas, el sonido y lo demás
@@ -1348,6 +1350,8 @@ export class Nucleo {
       dibujos: Math.round(d('gl_dibujos') / n),
       triangulos: Math.round(d('gl_triangulos') / n),
       msLecturas: r(d('gl_msLecturas') / n),
+      // Imágenes que el juego pide de vuelta, y cuáles (v0.200.0): cada una espera a la tarjeta gráfica
+      ...(d('gl_lecturas') ? { lecturas: d('gl_lecturas'), leidas } : {}),
       sinAcelerar: Math.round(d('gl_sinAcelerar') / n),
       sombreadores: d('gl_programas'),
       msSombreadores: Math.round(d('gl_msSombreadores')),

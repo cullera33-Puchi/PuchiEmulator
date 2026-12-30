@@ -21,6 +21,7 @@ struct PuchiMedidas3ds {
 };
 extern PuchiMedidas3ds puchiMedidas;
 extern int puchiAjustes[16];
+extern double puchiPresupuesto; // ms que quedan en este fotograma para traducir (v0.200.0)
 // Cuándo se entró por última vez en cada región, por su sitio en la tabla de funciones (v0.188.0)
 extern std::vector<u32> puchiUsos;
 extern u32 puchiAhora;
@@ -69,7 +70,7 @@ struct PuchiEspacio {
         u32 sitio = 0;            // en `regiones`
         double nacida = 0;        // cuándo se tradujo (ms)
     };
-    static constexpr u32 TAM = 1 << 14;
+    static constexpr u32 TAM = 1 << 16; // con `hueco`
     std::shared_ptr<Memory::PageTable> tablaPaginas;
     std::vector<Entrada> rapida;
     std::unordered_map<u32, Entrada> todas;
@@ -89,8 +90,9 @@ struct PuchiEspacio {
     // Lo que se quita porque el juego descarga o cambia ese código (v0.199.0) se guarda aquí, por cada una de sus entradas. Si
     // la memoria vuelve a tener lo mismo cuando se ejecuta, vale otra vez: un juego que va y viene entre menús y partida
     // carga los mismos módulos en el mismo sitio
-    std::vector<std::unique_ptr<Region>> guardadas;
-    std::unordered_map<u32, std::vector<Region*>> reserva;
+    // De todos los procesos (v0.200.0), porque al cargar un estado se hacen de nuevo: así su código tampoco se traduce otra vez
+    static std::vector<std::unique_ptr<Region>> guardadas;
+    static std::unordered_map<u32, std::vector<Region*>> reserva;
     void guardar(std::unique_ptr<Region> r);
     bool recuperar(u32 k);
     std::unique_ptr<Region> sacar(Region& r);
@@ -108,7 +110,7 @@ struct PuchiEspacio {
     PuchiEspacio();
     ~PuchiEspacio();
     static u32 hueco(u32 clave) {
-        return ((clave >> 1) ^ (clave >> 13)) & (TAM - 1);
+        return (clave * 0x9E3779B1u) >> 16;
     }
     const Entrada* buscar(u32 clave) {
         Entrada& e = rapida[hueco(clave)];
@@ -121,14 +123,16 @@ struct PuchiEspacio {
     void anotarSalto(const BasicBlock& b, u32 clave);
     std::unordered_map<u32, std::array<u32, 4>> destinos; // por la dirección siguiente a la del salto
     void invalidar(u32 desde, u32 largo);
-    void vaciar();
+    void vaciar(bool conReserva = false);
     // Al llenarse (v0.188.0), quita lo que lleva más tiempo sin usarse hasta dejar libre el 40 %
     // Dice si ha quitado algo de lo que estaba en uso
     bool aligerar();
     static void soltar(Region& r);
     void traducir(ARM_FastInterp& cpu);
+    bool pequena(ARM_FastInterp& cpu, u32 k);
     void enterrar();
     std::vector<u32> muertas;
+    std::unordered_set<u32> movil; // páginas en las que alguna vez se ha cargado o descargado código
     void salida(u32 k);
     std::unordered_map<u32, u32> salidas;
     std::unordered_set<u32> lentas; // las que llevan la llamada dentro

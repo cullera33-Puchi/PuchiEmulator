@@ -89,6 +89,7 @@ void Surface::PuchiDescargar(const VideoCore::BufferTextureCopy& download,
     antes.Apply();
     puchiGl.lecturas++;
     puchiGl.msLecturas += emscripten_get_now() - t0;
+    Puchi::ApuntarLectura(ancho, alto, VideoCore::PixelFormatAsString(pixel_format), addr);
     if (directa)
         return;
 

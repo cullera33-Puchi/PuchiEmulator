@@ -15,6 +15,8 @@ GLuint Compilar(std::string_view texto, GLenum tipo);
 GLuint Programa(GLuint vertices, GLuint fragmentos);
 /// Prepara los de la lista de la vez anterior
 void PrepararLista();
+/// Una imagen dibujada que el juego lee: lo que mide, su formato y dónde está
+void ApuntarLectura(unsigned ancho, unsigned alto, std::string_view formato, unsigned dir);
 /// Al acabar cada imagen: da por listos los programas que ya lo están
 void RevisarPendientes();
 } // namespace OpenGL::Puchi

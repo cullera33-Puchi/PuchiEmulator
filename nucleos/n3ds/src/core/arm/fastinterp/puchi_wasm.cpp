@@ -26,9 +26,12 @@
 #include "core/memory.h"
 
 PuchiMedidas3ds puchiMedidas;
+double puchiPresupuesto = 0;
 // 0: traducir, 1: veces, 2: bloques por región, 3: instrucciones por región, 4: tope de código (MB), 5: salir en los accesos raros,
-// 6: una comprobación por base
-int puchiAjustes[16] = {1, 60, 96, 3000, 72, 1, 1, 1};
+// 6: una comprobación por base, 7: reserva; 8 (v0.200.0): 1, no repetir en una región lo que ya tiene otra al llamar a una función, 2,
+// salvo las pequeñas (9: bloques y 10: instrucciones como mucho), 4, no mezclar módulos con el código fijo, y 8, tampoco dentro de la
+// misma función; 11 (v0.200.0): ms por fotograma para traducir (0, sin tope)
+int puchiAjustes[16] = {1, 60, 96, 3000, 72, 1, 1, 1, 15, 6, 60, 6};
 std::vector<u32> puchiUsos;
 u32 puchiAhora = 0;
 u32 puchiSalida = 0;
@@ -39,7 +42,7 @@ EM_JS(void, puchiQuitarFunciones, (const u32* p, int n), {
 });
 EM_JS(int, puchiInstanciar, (const u8* p, int n, const u32* ayudas, int nAyudas, int tabla), {
     try {
-        if (wasmTable.length < tabla) wasmTable.grow(tabla - wasmTable.length + 1024);
+        if (wasmTable.length < tabla) wasmTable.grow(tabla - wasmTable.length + 8192);
         if (!Module.puchiImporta) {
             const e = { m: wasmMemory, t: wasmTable };
             for (let i = 0; i < nAyudas; i++) e['f' + i] = wasmTable.get(HEAPU32[(ayudas >> 2) + i]);
@@ -2958,8 +2961,11 @@ std::shared_ptr<PuchiEspacio> PuchiEspacioDe(const std::shared_ptr<Memory::PageT
 
 PuchiEspacio::PuchiEspacio() : rapida(TAM, Entrada{0xFFFFFFFF, 0, 0}) {}
 
+std::vector<std::unique_ptr<PuchiEspacio::Region>> PuchiEspacio::guardadas;
+std::unordered_map<u32, std::vector<PuchiEspacio::Region*>> PuchiEspacio::reserva;
+
 PuchiEspacio::~PuchiEspacio() {
-    vaciar();
+    vaciar(true);
     enterrar();
 }
 
@@ -3000,13 +3006,18 @@ void PuchiEspacio::soltar(Region& r) {
         puchiMedidas.kb -= r.modulo->kb;
 }
 
-void PuchiEspacio::vaciar() {
-    olvidar(guardadas.size());
+void PuchiEspacio::vaciar(bool conReserva) {
+    if (!conReserva)
+        olvidar(guardadas.size());
+    puchiMedidas.vivas -= static_cast<u32>(regiones.size());
     for (auto& r : regiones) {
+        if (conReserva && !r->codigo.empty() && puchiAjustes[7]) {
+            guardar(std::move(r));
+            continue;
+        }
         soltar(*r);
         muertas.push_back(r->casilla);
     }
-    puchiMedidas.vivas -= static_cast<u32>(regiones.size());
     if (!regiones.empty())
         puchiMedidas.vaciados++;
     regiones.clear();
@@ -3296,6 +3307,8 @@ void PuchiEspacio::invalidar(u32 desde, u32 largo) {
     const bool carga = largo >= 0x1000;
     const auto enPagina = [&](u32 p) {
         const auto it = porPagina.find(p);
+        if (carga && (it != porPagina.end() || vistos.count(p)))
+            movil.insert(p);
         if (it != porPagina.end()) {
             std::vector<Region*> tocadas;
             for (Region* r : it->second)
@@ -3354,14 +3367,41 @@ void PuchiEspacio::invalidar(u32 desde, u32 largo) {
     }
 }
 
+// Una función de unas pocas instrucciones, que vale la pena repetir dentro de quien la llama
+bool PuchiEspacio::pequena(ARM_FastInterp& cpu, u32 k) {
+    PuchiBloque b;
+    u32 n = 0;
+    for (int i = 0; i < puchiAjustes[9]; i++) {
+        if (!cpu.PuchiDecodificar(k, b, nullptr) || b.ins.empty())
+            return false;
+        n += static_cast<u32>(b.ins.size());
+        if (n > static_cast<u32>(puchiAjustes[10]))
+            return false;
+        const PuchiInstr& u = b.ins.back();
+        if (saltaPorRegistro(u.d) && !esLlamada(u.d.opcode) && !conCondicion(u.d))
+            return esVuelta(u.d);
+        if (esLlamada(u.d.opcode))
+            return false;
+        k = b.siguiente;
+    }
+    return false;
+}
+
 void PuchiEspacio::traducir(ARM_FastInterp& cpu) {
     PUCHI_MIDE(Traducir);
     const double t0 = emscripten_get_now();
     std::vector<u32> lote;
-    lote.swap(calientes);
+    // Un módulo nuevo pide cientos de regiones de golpe: unas pocas en cada tanda, y en cada fotograma las que quepan en
+    // `puchiPresupuesto` (v0.200.0). Lo que espera lo hace el intérprete
+    if (calientes.size() > 16 && puchiAjustes[11]) {
+        lote.assign(calientes.begin(), calientes.begin() + 16);
+        calientes.erase(calientes.begin(), calientes.begin() + 16);
+    } else
+        lote.swap(calientes);
     std::vector<Codigo> cuerpos;
     std::vector<u32> casillas;
     std::vector<std::unique_ptr<Region>> nuevas;
+    std::vector<u32> tocadas;
     for (u32 primera : lote) {
         if (todas.count(primera) || recuperar(primera))
             continue;
@@ -3371,6 +3411,11 @@ void PuchiEspacio::traducir(ARM_FastInterp& cpu) {
         // 1. Qué bloques: los que se alcanzan con saltos fijos y ya se han ejecutado
         std::map<u32, PuchiBloque> juntos;
         std::vector<u32> porMirar{primera};
+        std::vector<u8> honda{0}; // cuántas llamadas hay desde la primera
+        const auto mira = [&](u32 k, u8 h) {
+            porMirar.push_back(k);
+            honda.push_back(h);
+        };
         u32 cuantas = 0;
         for (std::size_t i = 0; i < porMirar.size() && static_cast<int>(juntos.size()) < puchiAjustes[2] && cuantas < static_cast<u32>(puchiAjustes[3]); i++) {
             const u32 k = porMirar[i];
@@ -3380,6 +3425,13 @@ void PuchiEspacio::traducir(ARM_FastInterp& cpu) {
                 const auto it = tiradas.find(k);
                 if (it != tiradas.end() && it->second > 2)
                     continue;
+                // Lo que ya está traducido en otra región no se repite aquí, salvo que sea de la misma función (v0.200.0)
+                const int modo = puchiAjustes[8];
+                if (modo && (honda[i] || modo & 8) && todas.count(k) && !(modo & 2 && pequena(cpu, k)))
+                    continue;
+                // Ni se mezcla el código de un módulo que se carga y se descarga con el que está siempre
+                if (modo & 4 && honda[i] && movil.count(k >> 12) != movil.count(primera >> 12))
+                    continue;
             }
             PuchiBloque b;
             if (!cpu.PuchiDecodificar(k, b, nullptr) || b.ins.empty())
@@ -3388,7 +3440,7 @@ void PuchiEspacio::traducir(ARM_FastInterp& cpu) {
             bool sigue = true;
             for (const PuchiInstr& x : b.ins) {
                 if (const u32 s = saltoFijo(x.d, k & 1)) {
-                    porMirar.push_back(s);
+                    mira(s, esLlamada(x.d.opcode) ? std::min<u8>(honda[i] + 1, 200) : honda[i]);
                     sigue = conCondicion(x.d) || esLlamada(x.d.opcode);
                 } else if (saltaPorRegistro(x.d)) {
                     sigue = conCondicion(x.d) || esLlamada(x.d.opcode);
@@ -3396,11 +3448,11 @@ void PuchiEspacio::traducir(ARM_FastInterp& cpu) {
                     if (it != destinos.end())
                         for (u32 s : it->second)
                             if (s)
-                                porMirar.push_back(s);
+                                mira(s, esLlamada(x.d.opcode) ? std::min<u8>(honda[i] + 1, 200) : honda[i]);
                 }
             }
             if (sigue)
-                porMirar.push_back(b.siguiente);
+                mira(b.siguiente, honda[i]);
             juntos.emplace(k, std::move(b));
         }
         if (juntos.empty() || !juntos.count(primera))
@@ -3437,6 +3489,7 @@ void PuchiEspacio::traducir(ARM_FastInterp& cpu) {
             r->entradas.push_back(b.clave);
             r->numeros.push_back(static_cast<u32>(i));
             todas.try_emplace(b.clave, Entrada{b.clave, r->casilla, static_cast<u32>(i)});
+            tocadas.push_back(b.clave);
         }
         if (!leerCodigo(*tablaPaginas, r->rangos, r->codigo))
             r->codigo.clear();
@@ -3473,9 +3526,14 @@ void PuchiEspacio::traducir(ARM_FastInterp& cpu) {
                 casillasLibres.push_back(r->casilla);
             }
         }
-        std::fill(rapida.begin(), rapida.end(), Entrada{0xFFFFFFFF, 0, 0});
+        // De la tabla rápida, solo lo que ha cambiado (v0.200.0): vaciarla entera costaba miles de búsquedas lentas después
+        for (u32 k : tocadas)
+            if (rapida[hueco(k)].clave == k)
+                rapida[hueco(k)] = Entrada{0xFFFFFFFF, 0, 0};
     }
-    puchiMedidas.ms += emscripten_get_now() - t0;
+    const double tarda = emscripten_get_now() - t0;
+    puchiMedidas.ms += tarda;
+    puchiPresupuesto -= tarda;
 }
 
 // ---- Lo que se añade a FastInterp ----

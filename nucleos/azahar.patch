@@ -98,7 +98,7 @@ index 5a589f3..f28c182 100644
 +  target_compile_definitions(citra_libretro PRIVATE USING_GLES)
 +endif()
 diff --git a/src/citra_libretro/citra_libretro.cpp b/src/citra_libretro/citra_libretro.cpp
-index 3acf136..02d1ef8 100644
+index 3acf136..0c3d048 100644
 --- a/src/citra_libretro/citra_libretro.cpp
 +++ b/src/citra_libretro/citra_libretro.cpp
 @@ -12,6 +12,7 @@
@@ -138,12 +138,16 @@ index 3acf136..02d1ef8 100644
  void retro_init() {
      emu_instance = new CitraLibRetro();
      Common::Log::LibRetroStart(LibRetro::GetLoggingBackend());
-@@ -293,6 +308,14 @@ static void UpdateVideoViews() {
+@@ -292,7 +307,18 @@ static void UpdateVideoViews() {
+ /**
   * libretro callback; Called every game tick.
   */
++extern int puchiAjustes[16];
++extern double puchiPresupuesto;
  void retro_run() {
 +#ifdef __EMSCRIPTEN__
 +    Common::puchi_reloj.Empieza();
++    puchiPresupuesto = puchiAjustes[11] ? puchiAjustes[11] : 1e9;
 +    struct AlAcabar {
 +        ~AlAcabar() {
 +            Common::puchi_reloj.Acaba();
@@ -153,7 +157,7 @@ index 3acf136..02d1ef8 100644
      if (!emu_instance->game_loaded) {
          // Game failed to load (e.g. encrypted ROM, bad path).
          // Present an empty frame so RetroArch doesn't hang.
-@@ -497,7 +520,10 @@ static bool do_load_game() {
+@@ -497,7 +523,10 @@ static bool do_load_game() {
      Core::System::GetInstance().GetAppLoader().ReadProgramId(program_id);
      Core::System::GetInstance().GPU().ApplyPerProgramSettings(program_id);
  
@@ -724,7 +728,7 @@ index e67df42..ce8e5bb 100644
  extern char trans_cache_buf[TRANS_CACHE_SIZE];
  extern std::size_t trans_cache_buf_top;
 diff --git a/src/core/arm/fastinterp/fastinterp.cpp b/src/core/arm/fastinterp/fastinterp.cpp
-index cd24691..c315c86 100644
+index cd24691..75ad0f6 100644
 --- a/src/core/arm/fastinterp/fastinterp.cpp
 +++ b/src/core/arm/fastinterp/fastinterp.cpp
 @@ -6,6 +6,7 @@
@@ -775,7 +779,7 @@ index cd24691..c315c86 100644
      while (!halted_ && timer->GetDowncount() > 0) {
 +#ifdef __EMSCRIPTEN__
 +        if (puchi_ && puchiAjustes[0]) {
-+            if (!puchi_->calientes.empty() && (puchi_->calientes.size() >= 16 || ++puchi_espera_ >= 200)) {
++            if (!puchi_->calientes.empty() && puchiPresupuesto > 0 && (puchi_->calientes.size() >= 16 || ++puchi_espera_ >= 200)) {
 +                puchi_espera_ = 0;
 +                if (puchi_->lleno()) {
 +                    const bool enUso = puchi_->aligerar();
@@ -907,7 +911,7 @@ index cd24691..c315c86 100644
 +    puchi_paginas_.assign(1 << 20, false);
 +#ifdef __EMSCRIPTEN__
 +    if (puchi_)
-+        puchi_->vaciar();
++        puchi_->vaciar(true);
 +#endif
  }
  
@@ -1232,7 +1236,7 @@ index c7b23c3..9fda511 100644
      IPC::RequestBuilder rb = rp.MakeBuilder(1, 0);
      rb.Push(ResultSuccess);
 diff --git a/src/core/memory.cpp b/src/core/memory.cpp
-index b54f887..d51bcfd 100644
+index b54f887..29de44e 100644
 --- a/src/core/memory.cpp
 +++ b/src/core/memory.cpp
 @@ -102,7 +102,9 @@ class MemorySystem::Impl {
@@ -1255,7 +1259,26 @@ index b54f887..d51bcfd 100644
          case Region::N3DS:
              return N3DS_EXTRA_RAM_SIZE;
          default:
-@@ -899,12 +901,12 @@ MemorySystem::PhysMemRegionInfo MemorySystem::GetPhysMemRegionInfo(PAddr address
+@@ -607,7 +609,8 @@ T MemorySystem::Read(const std::shared_ptr<PageTable>& page_table, const VAddr v
+         const PAddr paddr = vaddr & ~LUMA_ALIAS_BIT;
+ 
+         // FCRAM (0x2xxxxxxx)
+-        if ((paddr & 0xF0000000) == Memory::FCRAM_PADDR) {
++        // PuchiEmulator (v0.200.0): solo si cabe. Un juego que lee fuera por un puntero sin valor no puede cerrar la app
++        if ((paddr & 0xF0000000) == Memory::FCRAM_PADDR && paddr - Memory::FCRAM_PADDR <= impl->fcram_tam - read_size) {
+             ReadType value;
+             std::memcpy(&value, GetFCRAMPointer(paddr - Memory::FCRAM_PADDR), read_size);
+             return value;
+@@ -701,7 +704,7 @@ void MemorySystem::Write(const std::shared_ptr<PageTable>& page_table, const VAd
+         const PAddr paddr = vaddr & ~LUMA_ALIAS_BIT;
+ 
+         // FCRAM (0x2xxxxxxx)
+-        if ((paddr & 0xF0000000) == Memory::FCRAM_PADDR) {
++        if ((paddr & 0xF0000000) == Memory::FCRAM_PADDR && paddr - Memory::FCRAM_PADDR <= impl->fcram_tam - sizeof(T)) {
+             std::memcpy(GetFCRAMPointer(paddr - Memory::FCRAM_PADDR), &data, sizeof(T));
+             return;
+         }
+@@ -899,12 +902,12 @@ MemorySystem::PhysMemRegionInfo MemorySystem::GetPhysMemRegionInfo(PAddr address
          return region_info;
      }
  
@@ -1274,7 +1297,7 @@ index b54f887..d51bcfd 100644
  
      const auto area = std::find_if(memory_areas.begin(), memory_areas.end(), [&](const auto& area) {
          // Note: the region end check is inclusive because the user can pass in an address that
-@@ -1272,22 +1274,22 @@ void MemorySystem::CopyBlock(const Kernel::Process& dest_process,
+@@ -1272,22 +1275,22 @@ void MemorySystem::CopyBlock(const Kernel::Process& dest_process,
  }
  
  u32 MemorySystem::GetFCRAMOffset(const u8* pointer) const {
@@ -1424,7 +1447,7 @@ index 1eafa2d..c92c4b8 100644
          renderer_opengl/gl_texture_mailbox.h
          renderer_opengl/gl_texture_runtime.cpp
 diff --git a/src/video_core/gpu.cpp b/src/video_core/gpu.cpp
-index ba364a9..c113449 100644
+index ba364a9..42cc9d1 100644
 --- a/src/video_core/gpu.cpp
 +++ b/src/video_core/gpu.cpp
 @@ -2,6 +2,7 @@
@@ -1453,7 +1476,33 @@ index ba364a9..c113449 100644
  }
  
  void GPU::SetColorFill(const Pica::ColorFill& fill) {
-@@ -503,6 +508,9 @@ void GPU::SubmitCmdList(u32 index) {
+@@ -382,7 +387,12 @@ u32 GPU::ReadReg(VAddr addr) {
+         return impl->pica.regs.reg_array[index];
+     }
+     default:
++#ifdef __EMSCRIPTEN__ // PuchiEmulator (v0.200.0): un juego que lee fuera no puede cerrar la app
++        LOG_ERROR(HW_GPU, "Read from unknown GPU address {:#08X}", addr);
++        return 0;
++#else
+         UNREACHABLE_MSG("Read from unknown GPU address {:#08X}", addr);
++#endif
+     }
+ }
+ 
+@@ -428,7 +438,12 @@ void GPU::WriteReg(VAddr addr, u32 data) {
+         break;
+     }
+     default:
++#ifdef __EMSCRIPTEN__ // PuchiEmulator (v0.200.0)
++        LOG_ERROR(HW_GPU, "Write to unknown GPU address {:#08X}", addr);
++        break;
++#else
+         UNREACHABLE_MSG("Write to unknown GPU address {:#08X}", addr);
++#endif
+     }
+ }
+ 
+@@ -503,6 +518,9 @@ void GPU::SubmitCmdList(u32 index) {
          return;
      }
  
@@ -1463,7 +1512,7 @@ index ba364a9..c113449 100644
      impl->pica.ProcessCmdList(addr, size);
      config.trigger[index] = 0;
  }
-@@ -515,6 +523,9 @@ void GPU::MemoryFill(u32 index, u32 intr_index) {
+@@ -515,6 +533,9 @@ void GPU::MemoryFill(u32 index, u32 intr_index) {
      }
  
      // Perform memory fill.
@@ -1473,7 +1522,7 @@ index ba364a9..c113449 100644
      if (right_eye_disabler->ShouldAllowFill(config.GetStartAddress(), config.GetEndAddress()) &&
          !impl->rasterizer->AccelerateFill(config)) {
          impl->sw_blitter->MemoryFill(config);
-@@ -549,6 +560,7 @@ void GPU::MemoryTransfer() {
+@@ -549,6 +570,7 @@ void GPU::MemoryTransfer() {
      }
  
      MICROPROFILE_SCOPE(GPU_DisplayTransfer);
@@ -1481,7 +1530,7 @@ index ba364a9..c113449 100644
  
      // Notify debugger about the display transfer.
      if (impl->debug_context) {
-@@ -559,6 +571,10 @@ void GPU::MemoryTransfer() {
+@@ -559,6 +581,10 @@ void GPU::MemoryTransfer() {
      // Perform memory transfer
      if (config.is_texture_copy) {
          right_eye_disabler->OnTextureCopy(config.GetPhysicalInputAddress());
@@ -1492,7 +1541,7 @@ index ba364a9..c113449 100644
          if (!impl->rasterizer->AccelerateTextureCopy(config)) {
              impl->sw_blitter->TextureCopy(config);
          }
-@@ -566,8 +582,10 @@ void GPU::MemoryTransfer() {
+@@ -566,8 +592,10 @@ void GPU::MemoryTransfer() {
              DelayGenerator::GetCopyMode(config.IsInputVRAM(), config.IsOutputVRAM()), true,
              config.texture_copy.size);
      } else {
@@ -1505,7 +1554,7 @@ index ba364a9..c113449 100644
              impl->sw_blitter->DisplayTransfer(config);
          }
          delay = DelayGenerator::CalculateDelayNanoseconds(
-@@ -585,6 +603,13 @@ void GPU::VBlankCallback(std::uintptr_t user_data, s64 cycles_late) {
+@@ -585,6 +613,13 @@ void GPU::VBlankCallback(std::uintptr_t user_data, s64 cycles_late) {
      impl->signal_interrupt(Service::GSP::InterruptId::PDC0, 0);
      impl->signal_interrupt(Service::GSP::InterruptId::PDC1, 0);
  
@@ -1519,7 +1568,7 @@ index ba364a9..c113449 100644
      // Present renderered frame.
      impl->renderer->SwapBuffers();
  
-@@ -644,6 +669,7 @@ void GPU::serialize(Archive& ar, const u32 file_version) {
+@@ -644,6 +679,7 @@ void GPU::serialize(Archive& ar, const u32 file_version) {
      ar & impl->pica;
      if (Archive::is_loading::value) {
          right_eye_disabler->Reset();
@@ -3066,21 +3115,22 @@ index 8b3e29f..544396b 100644
  
  } // namespace OpenGL
 diff --git a/src/video_core/renderer_opengl/gl_texture_runtime.cpp b/src/video_core/renderer_opengl/gl_texture_runtime.cpp
-index 842c32c..b764260 100644
+index 842c32c..d1a5c55 100644
 --- a/src/video_core/renderer_opengl/gl_texture_runtime.cpp
 +++ b/src/video_core/renderer_opengl/gl_texture_runtime.cpp
-@@ -11,6 +11,10 @@
+@@ -11,6 +11,11 @@
  #include "video_core/renderer_opengl/gl_texture_mailbox.h"
  #include "video_core/renderer_opengl/gl_texture_runtime.h"
  #include "video_core/renderer_opengl/pica_to_gl.h"
 +#ifdef __EMSCRIPTEN__
 +#include <emscripten.h>
 +#include "video_core/renderer_opengl/gl_stream_buffer.h"
++#include "video_core/renderer_opengl/puchi_sombreadores.h"
 +#endif
  
  namespace OpenGL {
  
-@@ -29,7 +33,11 @@ constexpr FormatTuple DEFAULT_TUPLE = {GL_RGBA8, GL_RGBA, GL_UNSIGNED_BYTE};
+@@ -29,7 +34,11 @@ constexpr FormatTuple DEFAULT_TUPLE = {GL_RGBA8, GL_RGBA, GL_UNSIGNED_BYTE};
  static constexpr std::array<FormatTuple, 4> DEPTH_TUPLES = {{
      {GL_DEPTH_COMPONENT16, GL_DEPTH_COMPONENT, GL_UNSIGNED_SHORT}, // D16
      {},
@@ -3092,7 +3142,7 @@ index 842c32c..b764260 100644
      {GL_DEPTH24_STENCIL8, GL_DEPTH_STENCIL, GL_UNSIGNED_INT_24_8}, // D24S8
  }};
  
-@@ -111,9 +119,11 @@ static constexpr std::array<FormatTuple, 8> CUSTOM_TUPLES = {{
+@@ -111,9 +120,11 @@ static constexpr std::array<FormatTuple, 8> CUSTOM_TUPLES = {{
      glTexParameteri(target, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
      glTexParameteri(target, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
  
@@ -3104,7 +3154,7 @@ index 842c32c..b764260 100644
  
      return texture;
  }
-@@ -138,6 +148,10 @@ void TextureRuntime::Finish() {}
+@@ -138,6 +149,10 @@ void TextureRuntime::Finish() {}
  
  bool TextureRuntime::NeedsConversion(const Surface& surface) const {
      const auto& pixel_format = surface.pixel_format;
@@ -3115,7 +3165,7 @@ index 842c32c..b764260 100644
      const bool should_convert = pixel_format == PixelFormat::RGBA8 || // Needs byteswap
                                  pixel_format == PixelFormat::RGB8;    // Is converted to RGBA8
      return driver.IsOpenGLES() && should_convert;
-@@ -185,6 +199,9 @@ bool TextureRuntime::SupportsCustomFormat(VideoCore::CustomPixelFormat pixel_for
+@@ -185,6 +200,9 @@ bool TextureRuntime::SupportsCustomFormat(VideoCore::CustomPixelFormat pixel_for
  
  bool TextureRuntime::Reinterpret(Surface& source, Surface& dest,
                                   const VideoCore::TextureCopy& copy) {
@@ -3125,7 +3175,7 @@ index 842c32c..b764260 100644
      const PixelFormat src_format = source.pixel_format;
      const PixelFormat dst_format = dest.pixel_format;
  
-@@ -211,6 +228,9 @@ bool TextureRuntime::ClearTextureWithoutFbo(Surface& surface,
+@@ -211,6 +229,9 @@ bool TextureRuntime::ClearTextureWithoutFbo(Surface& surface,
          *this, Common::Vec4f{}, "TextureRuntime::ClearTextureWithoutFbo ({}, {}, {}, {})",
          clear.value.color.r(), clear.value.color.g(), clear.value.color.b(), clear.value.color.a());
  
@@ -3135,7 +3185,7 @@ index 842c32c..b764260 100644
      if (!driver.HasArbClearTexture() || driver.HasBug(DriverBug::BrokenClearTexture)) {
          return false;
      }
-@@ -256,6 +276,15 @@ void TextureRuntime::ClearTexture(Surface& surface, const VideoCore::TextureClea
+@@ -256,6 +277,15 @@ void TextureRuntime::ClearTexture(Surface& surface, const VideoCore::TextureClea
      if (ClearTextureWithoutFbo(surface, clear)) {
          return;
      }
@@ -3151,7 +3201,7 @@ index 842c32c..b764260 100644
  
      OpenGLState state = OpenGLState::GetCurState();
      state.scissor.enabled = true;
-@@ -303,11 +332,57 @@ void TextureRuntime::ClearTexture(Surface& surface, const VideoCore::TextureClea
+@@ -303,11 +333,57 @@ void TextureRuntime::ClearTexture(Surface& surface, const VideoCore::TextureClea
      }
  }
  
@@ -3209,7 +3259,7 @@ index 842c32c..b764260 100644
      const GLenum src_textarget = source.texture_type == VideoCore::TextureType::CubeMap
                                       ? GL_TEXTURE_CUBE_MAP
                                       : GL_TEXTURE_2D;
-@@ -325,7 +400,13 @@ bool TextureRuntime::CopyTextures(Surface& source, Surface& dest,
+@@ -325,7 +401,13 @@ bool TextureRuntime::CopyTextures(Surface& source, Surface& dest,
  
  bool TextureRuntime::BlitTextures(Surface& source, Surface& dest,
                                    const VideoCore::TextureBlit& blit) {
@@ -3223,7 +3273,7 @@ index 842c32c..b764260 100644
  
      // Must resolve images first
      // Todo(wunk): Add a "dirty" flag for msaa resolves to avoid redundant image resolves
-@@ -357,6 +438,9 @@ bool TextureRuntime::BlitTextures(Surface& source, Surface& dest,
+@@ -357,6 +439,9 @@ bool TextureRuntime::BlitTextures(Surface& source, Surface& dest,
  }
  
  void TextureRuntime::GenerateMipmaps(Surface& surface) {
@@ -3233,7 +3283,7 @@ index 842c32c..b764260 100644
      const DebugScope scope(*this, Common::Vec4f{}, "TextureRuntime::GenerateMipmaps");
  
      OpenGLState state = OpenGLState::GetCurState();
-@@ -432,6 +516,10 @@ Surface::Surface(TextureRuntime& runtime_, const VideoCore::SurfaceBase& surface
+@@ -432,6 +517,10 @@ Surface::Surface(TextureRuntime& runtime_, const VideoCore::SurfaceBase& surface
  
  Surface::~Surface() = default;
  
@@ -3244,7 +3294,7 @@ index 842c32c..b764260 100644
  GLuint Surface::Handle(u32 index) const noexcept {
      if (!textures[index].handle) {
          return textures[0].handle;
-@@ -447,6 +535,11 @@ GLuint Surface::CopyHandle() noexcept {
+@@ -447,6 +536,11 @@ GLuint Surface::CopyHandle() noexcept {
                                    tuple, DebugName(true));
      }
  
@@ -3256,7 +3306,7 @@ index 842c32c..b764260 100644
      for (u32 level = 0; level < levels; level++) {
          const u32 width = GetScaledWidth() >> level;
          const u32 height = GetScaledHeight() >> level;
-@@ -459,12 +552,18 @@ GLuint Surface::CopyHandle() noexcept {
+@@ -459,12 +553,18 @@ GLuint Surface::CopyHandle() noexcept {
  
  void Surface::Upload(const VideoCore::BufferTextureCopy& upload,
                       const VideoCore::StagingData& staging) {
@@ -3275,7 +3325,7 @@ index 842c32c..b764260 100644
      glPixelStorei(GL_UNPACK_ROW_LENGTH, unscaled_width);
  
      glActiveTexture(TEMP_UNIT);
-@@ -491,6 +590,9 @@ void Surface::Upload(const VideoCore::BufferTextureCopy& upload,
+@@ -491,6 +591,9 @@ void Surface::Upload(const VideoCore::BufferTextureCopy& upload,
  }
  
  void Surface::UploadCustom(const VideoCore::Material* material, u32 level) {
@@ -3285,7 +3335,7 @@ index 842c32c..b764260 100644
      const DebugScope scope(*runtime, Common::Vec4f{}, "Surface::UploadCustom");
  
      const u32 width = material->width;
-@@ -538,6 +640,9 @@ void Surface::UploadCustom(const VideoCore::Material* material, u32 level) {
+@@ -538,6 +641,9 @@ void Surface::UploadCustom(const VideoCore::Material* material, u32 level) {
  
  void Surface::Download(const VideoCore::BufferTextureCopy& download,
                         const VideoCore::StagingData& staging) {
@@ -3295,7 +3345,7 @@ index 842c32c..b764260 100644
      const DebugScope scope(*runtime, Common::Vec4f{}, "Surface::Download");
  
      ASSERT(stride * GetFormatBytesPerPixel(pixel_format) % 4 == 0);
-@@ -557,6 +662,12 @@ void Surface::Download(const VideoCore::BufferTextureCopy& download,
+@@ -557,6 +663,12 @@ void Surface::Download(const VideoCore::BufferTextureCopy& download,
          BlitScale(blit, false);
      }
  
@@ -3308,7 +3358,7 @@ index 842c32c..b764260 100644
      // Try to download without using an fbo. This should succeed on recent desktop drivers
      if (DownloadWithoutFbo(download, staging)) {
          return;
-@@ -664,9 +775,12 @@ void Surface::Attach(GLenum target, u32 level, u32 layer, u32 handle) {
+@@ -664,9 +776,12 @@ void Surface::Attach(GLenum target, u32 level, u32 layer, u32 handle) {
      }
  }
  
@@ -3323,7 +3373,7 @@ index 842c32c..b764260 100644
                             new_sample_count);
  
      const bool res_scale_modified = res_scale != new_scale;
-@@ -724,7 +838,7 @@ void Surface::BlitScale(const VideoCore::TextureBlit& blit, bool up_scale) {
+@@ -724,7 +839,7 @@ void Surface::BlitScale(const VideoCore::TextureBlit& blit, bool up_scale) {
  Framebuffer::Framebuffer(TextureRuntime& runtime, const VideoCore::FramebufferParams& params,
                           const Surface* color, const Surface* depth)
      : VideoCore::FramebufferParams{params},
@@ -3332,7 +3382,7 @@ index 842c32c..b764260 100644
        sample_count{color ? color->sample_count : (depth ? depth->sample_count : 1u)} {
  
      if (shadow_rendering && !color) {
-@@ -753,6 +867,18 @@ Framebuffer::Framebuffer(TextureRuntime& runtime, const VideoCore::FramebufferPa
+@@ -753,6 +868,18 @@ Framebuffer::Framebuffer(TextureRuntime& runtime, const VideoCore::FramebufferPa
      state.draw.draw_framebuffer = framebuffer.handle;
      state.Apply();
  
@@ -3351,7 +3401,7 @@ index 842c32c..b764260 100644
      if (shadow_rendering) {
          glFramebufferParameteri(GL_DRAW_FRAMEBUFFER, GL_FRAMEBUFFER_DEFAULT_WIDTH,
                                  color->width * res_scale);
-@@ -807,8 +933,18 @@ Framebuffer::~Framebuffer() = default;
+@@ -807,8 +934,18 @@ Framebuffer::~Framebuffer() = default;
  Sampler::Sampler(TextureRuntime&, VideoCore::SamplerParams params) {
      const GLenum mag_filter = PicaToGL::TextureMagFilterMode(params.mag_filter);
      const GLenum min_filter = PicaToGL::TextureMinFilterMode(params.min_filter, params.mip_filter);
@@ -3370,7 +3420,7 @@ index 842c32c..b764260 100644
      const Common::Vec4f gl_color = PicaToGL::ColorRGBA8(params.border_color);
      const auto lod_min = static_cast<float>(params.lod_min);
      const auto lod_max = static_cast<float>(params.lod_max);
-@@ -822,7 +958,9 @@ Sampler::Sampler(TextureRuntime&, VideoCore::SamplerParams params) {
+@@ -822,7 +959,9 @@ Sampler::Sampler(TextureRuntime&, VideoCore::SamplerParams params) {
      glSamplerParameteri(handle, GL_TEXTURE_WRAP_S, wrap_s);
      glSamplerParameteri(handle, GL_TEXTURE_WRAP_T, wrap_t);
  
@@ -3380,7 +3430,7 @@ index 842c32c..b764260 100644
  
      glSamplerParameterf(handle, GL_TEXTURE_MIN_LOD, lod_min);
      glSamplerParameterf(handle, GL_TEXTURE_MAX_LOD, lod_max);
-@@ -830,6 +968,7 @@ Sampler::Sampler(TextureRuntime&, VideoCore::SamplerParams params) {
+@@ -830,6 +969,7 @@ Sampler::Sampler(TextureRuntime&, VideoCore::SamplerParams params) {
  
  Sampler::~Sampler() = default;
  
@@ -3388,7 +3438,7 @@ index 842c32c..b764260 100644
  DebugScope::DebugScope(TextureRuntime& runtime, Common::Vec4f, std::string_view label)
      : local_scope_depth{Settings::values.renderer_debug ? global_scope_depth++ : 0} {
      if (!Settings::values.renderer_debug) {
-@@ -846,5 +985,6 @@ DebugScope::~DebugScope() {
+@@ -846,5 +986,6 @@ DebugScope::~DebugScope() {
      glPopDebugGroup();
      global_scope_depth--;
  }

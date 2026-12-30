@@ -4,6 +4,8 @@
 #include <cstdio>
 #include <cstring>
 #include <deque>
+#include <algorithm>
+#include <map>
 #include <string>
 #include <unordered_map>
 #include <vector>
@@ -14,6 +16,7 @@
 #include "common/puchi_reloj.h"
 #include "common/puchi_pantallas.h"
 #include "video_core/puchi_ahorro.h"
+#include <fmt/format.h>
 #include "common/hash.h"
 #include "common/logging/log.h"
 #include "common/zstd_compression.h"
@@ -299,6 +302,26 @@ extern "C" EMSCRIPTEN_KEEPALIVE int puchi_guardar_sombreadores() {
     std::fclose(f);
     guardados = orden.size();
     return static_cast<int>(guardados);
+}
+
+// Qué imágenes pide el juego de vuelta, para el registro (v0.200.0): cada una hace esperar a la tarjeta gráfica
+static std::map<std::string, int> leidas;
+void ApuntarLectura(unsigned ancho, unsigned alto, std::string_view formato, unsigned dir) {
+    if (leidas.size() < 200)
+        leidas[fmt::format("{}x{} {} {:08x}", ancho, alto, formato, dir)]++;
+}
+/// Las tres que más, desde la última vez
+extern "C" EMSCRIPTEN_KEEPALIVE const char* puchi_lecturas() {
+    static std::string s;
+    s.clear();
+    std::vector<std::pair<int, std::string>> orden;
+    for (const auto& [k, n] : leidas)
+        orden.push_back({-n, k});
+    std::sort(orden.begin(), orden.end());
+    for (std::size_t i = 0; i < orden.size() && i < 3; i++)
+        s += fmt::format("{}{} veces {}", i ? ", " : "", -orden[i].first, orden[i].second);
+    leidas.clear();
+    return s.c_str();
 }
 
 /// Medidas del dibujo, por orden de PuchiGl
