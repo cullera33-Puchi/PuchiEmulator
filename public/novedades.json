@@ -1,5 +1,15 @@
 [
   {
+    "version": "0.191.0",
+    "fecha": "30/12/2026",
+    "cambios": [
+      "Pon a tus juegos la nota de Metacritic, las horas de HowLongToBeat y su impacto histórico: en Ajustes, «Tu biblioteca y Claude», copia la lista, pégala en el chat y trae la respuesta.",
+      "En la biblioteca puedes ordenar y filtrar por esos tres datos.",
+      "«Todos los juegos», en el inicio, junta los de todas las consolas.",
+      "«A qué jugar ahora» prepara un texto con tu biblioteca, tus horas y tus notas para que Claude te recomiende el siguiente."
+    ]
+  },
+  {
     "version": "0.190.0",
     "fecha": "30/12/2026",
     "cambios": [

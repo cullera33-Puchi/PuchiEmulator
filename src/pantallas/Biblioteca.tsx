@@ -1,6 +1,8 @@
 /**
  * Biblioteca de una consola: sus juegos en cuadrícula o en lista (v0.178.0), con búsqueda, seis órdenes en los dos sentidos
  * (`ORDENES`) y los favoritos primero (v0.14.0). El orden y la vista valen para todas las consolas.
+ * Con `consola` a «todas» (v0.191.0), los juegos de todas las consolas juntos. La nota de Metacritic y las horas que dura cada
+ * juego (`critica`), que el usuario pega desde el chat, sirven para ordenar y filtrar.
  * Es una pantalla apilada sobre el inicio («‹ Consolas» o deslizar desde el borde para volver).
  * Tocar un juego lo abre donde se dejó (si hay estado «auto»); mantenerlo pulsado o tocar «…» abre
  * sus opciones (`useOpcionesJuego`, las mismas que en el inicio desde la v0.86.0).
@@ -12,7 +14,7 @@ import { useAnadirJuegos } from '../componentes/AnadirJuegos'
 import { EtiquetaNota } from '../componentes/Diario'
 import { useFavoritoConMando } from '../componentes/favoritoMando'
 import { usePulsacionLarga, useVolverDeslizando } from '../componentes/gestos'
-import { Hoja, useInterfaz } from '../componentes/Interfaz'
+import { Hoja, Segmentado, useInterfaz } from '../componentes/Interfaz'
 import { useJuegosCambiados } from '../componentes/JuegosEnNube'
 import { LeyendaNube, NubeJuego } from '../componentes/NubeJuego'
 import { useOpcionesJuego } from '../componentes/OpcionesJuego'
@@ -20,16 +22,24 @@ import { useTexturasHd } from '../componentes/TexturasHd'
 import { admiteParches, consolaDePack } from '../lib/packsTexturas'
 import { altavoz } from '../emulador/audio'
 import { cambiarAjustes, leerAjustes, useAjustes } from '../lib/ajustes'
-import { hayEstado, listarCaratulas, listarDiario, listarJuegos, listarSesiones, type EstadoJuego, type Juego, type Ranura } from '../lib/almacen'
+import { hayEstado, listarCaratulas, listarCritica, listarDiario, listarJuegos, listarSesiones, type DatosCritica, type EstadoJuego, type Juego, type Ranura } from '../lib/almacen'
 import { buscarDiscosSueltos, conNumerosGc, ESTADOS, estadoDe, juegosJugados, juntarDiscosSueltos, NOMBRE_ESTADO, ordenarConsolas, ORDENES, prepararBiblioteca, resumenEstados, type DiscosSueltos, type OrdenBiblioteca } from '../lib/biblioteca'
+import { conAlgo, horasDe, IMPACTOS, NOTAS_MINIMAS, textoCritica, textoHoras, TRAMOS, type FiltroCritica } from '../lib/critica'
 import { duracion, duracionCorta, porJuego } from '../lib/estadisticas'
 import { cuandoCorto, plural, tamano } from '../lib/formato'
 import { registrar } from '../lib/registro'
-import { CONSOLAS_APP, SISTEMAS, type Consola } from '../lib/sistemas'
+import { CONSOLAS_APP, SISTEMAS, type Consola, type Sistema } from '../lib/sistemas'
 import { useVistaMando } from '../lib/vistaMando'
 
+/** Una consola o, desde la v0.191.0, todas juntas */
+export type QueBiblioteca = Consola | 'todas'
+const TODAS = { nombre: 'ninguna consola', titulo: 'Todos los juegos', sistemas: Object.keys(SISTEMAS) as Sistema[], extensiones: 'los de tus consolas' }
+
+/** Lo elegido en «Todos los juegos» se queda mientras la app está abierta: al salir de un juego se sigue eligiendo */
+let filtroDeTodas: FiltroCritica = {}
+
 interface Props {
-  consola: Consola
+  consola: QueBiblioteca
   /** `cargar`: el estado guardado con el que abrir, en lugar de donde se dejó (v0.86.0) */
   alJugar: (juego: Juego, reanudar: boolean, cargar?: Ranura) => void
   alVolver: () => void
@@ -42,7 +52,13 @@ interface Tiempo {
   sesiones: number
 }
 
-function Ficha({ juego, caratula, tiempo, alJugar, alOpciones, sinBoton }: { juego: Juego; caratula?: string; tiempo?: Tiempo; alJugar: () => void; alOpciones: () => void; sinBoton?: boolean }) {
+/** Estos órdenes necesitan los datos que se pegan desde el chat */
+const DE_CRITICA: OrdenBiblioteca[] = ['critica', 'duracion', 'impacto']
+
+/** Lo que se sabe de un juego por la crítica: «91, 22 h» */
+const textoCorto = (d?: DatosCritica) => (d ? [textoCritica(d), horasDe(d) === undefined ? '' : textoHoras(horasDe(d)!)].filter(Boolean).join(', ') : '')
+
+function Ficha({ juego, caratula, tiempo, critica, conConsola, alJugar, alOpciones, sinBoton }: { juego: Juego; caratula?: string; tiempo?: Tiempo; critica?: DatosCritica; conConsola: boolean; alJugar: () => void; alOpciones: () => void; sinBoton?: boolean }) {
   const s = SISTEMAS[juego.sistema]
   const larga = usePulsacionLarga(alOpciones)
   const { fueLarga, ...gestos } = larga
@@ -83,6 +99,7 @@ function Ficha({ juego, caratula, tiempo, alJugar, alOpciones, sinBoton }: { jue
       <div className="mt-1.5 flex items-start gap-0.5">
         <div className="min-w-0 flex-1">
           <p className="line-clamp-2 texto-13 leading-tight">{juego.nombre}</p>
+          {(conConsola || textoCorto(critica)) && <p className="truncate texto-11 text-zinc-500">{[conConsola ? s.corto : '', textoCorto(critica)].filter(Boolean).join(', ')}</p>}
           <p className="truncate texto-11 text-zinc-500">{tiempo?.ms ? `${duracion(tiempo.ms)}${juego.ultimaVez ? `, ${cuandoCorto(juego.ultimaVez)}` : ''}` : juego.ultimaVez ? `Jugado ${cuandoCorto(juego.ultimaVez)}` : 'Sin jugar'}</p>
         </div>
         {!sinBoton && (
@@ -96,7 +113,7 @@ function Ficha({ juego, caratula, tiempo, alJugar, alOpciones, sinBoton }: { jue
 }
 
 /** Un juego en la vista de lista (v0.178.0): el nombre entero, el estado, las horas, la última vez y la nota */
-function FilaJuego({ juego, caratula, tiempo, nota, conTamano, alJugar, alOpciones, sinBoton }: { juego: Juego; caratula?: string; tiempo?: Tiempo; nota?: number; conTamano: boolean; alJugar: () => void; alOpciones: () => void; sinBoton?: boolean }) {
+function FilaJuego({ juego, caratula, tiempo, nota, critica, conConsola, conTamano, alJugar, alOpciones, sinBoton }: { juego: Juego; caratula?: string; tiempo?: Tiempo; nota?: number; critica?: DatosCritica; conConsola: boolean; conTamano: boolean; alJugar: () => void; alOpciones: () => void; sinBoton?: boolean }) {
   const s = SISTEMAS[juego.sistema]
   const { fueLarga, ...gestos } = usePulsacionLarga(alOpciones)
   const estado = estadoDe(juego)
@@ -123,8 +140,13 @@ function FilaJuego({ juego, caratula, tiempo, nota, conTamano, alJugar, alOpcion
         <span className="min-w-0 flex-1">
           <span className="line-clamp-2 texto-16 leading-tight">{juego.nombre}</span>
           <span className="mt-0.5 block truncate texto-13 text-zinc-500">
-            {[NOMBRE_ESTADO[estado], tiempo?.ms ? duracionCorta(tiempo.ms) : '', juego.ultimaVez ? cuandoCorto(juego.ultimaVez) : '', conTamano ? tamano(juego.tam) : ''].filter(Boolean).join(', ')}
+            {[conConsola ? s.corto : '', NOMBRE_ESTADO[estado], tiempo?.ms ? duracionCorta(tiempo.ms) : '', juego.ultimaVez ? cuandoCorto(juego.ultimaVez) : '', conTamano ? tamano(juego.tam) : ''].filter(Boolean).join(', ')}
           </span>
+          {conAlgo(critica) && (
+            <span className="block truncate texto-13 text-zinc-500" data-testid="critica">
+              {[critica?.nota === undefined ? '' : `${critica.estimada ? 'Crítica' : 'Metacritic'} ${textoCritica(critica)}`, horasDe(critica) === undefined ? '' : `dura ${textoHoras(horasDe(critica)!)}`, critica?.impacto === undefined ? '' : `impacto ${critica.impacto}`].filter(Boolean).join(', ')}
+            </span>
+          )}
         </span>
         {nota !== undefined && <EtiquetaNota nota={nota} />}
         <NubeJuego juego={juego} suelta />
@@ -152,6 +174,8 @@ export function Biblioteca({ consola, alJugar, alVolver, alCambiarConsola }: Pro
   const [busqueda, setBusqueda] = useState('')
   const [filtro, setFiltro] = useState<EstadoJuego | 'todos'>('todos')
   const [notas, setNotas] = useState<Map<string, number>>(new Map())
+  const [critica, setCritica] = useState<Map<string, DatosCritica>>(new Map())
+  const [deCritica, setDeCritica] = useState<FiltroCritica>(consola === 'todas' ? filtroDeTodas : {})
   const { ordenBiblioteca: orden, ordenInverso, vistaBiblioteca } = useAjustes()
   const [ordenando, setOrdenando] = useState(false)
   const enLista = vistaBiblioteca === 'lista'
@@ -160,14 +184,16 @@ export function Biblioteca({ consola, alJugar, alVolver, alCambiarConsola }: Pro
   // Las consolas con juegos, en el orden del inicio, para pasar de una a otra (v0.95.0)
   const [vecinas, setVecinas] = useState<Consola[]>([])
   const [conBuscador, setConBuscador] = useState(false)
-  const info = CONSOLAS_APP[consola]
+  const todas = consola === 'todas'
+  const info = todas ? TODAS : CONSOLAS_APP[consola]
   useVolverDeslizando(pantalla, alVolver)
 
   const recargar = useCallback(async () => {
     const todos = await listarJuegos()
     const lista = todos.filter((j) => info.sistemas.includes(j.sistema))
     // Sin leer los estados (v0.51.8): cada uno de N64 ocupa 16 MB y se leían todos en cada recarga
-    const [estados, imagenes, sesiones, diario] = await Promise.all([Promise.all(lista.map((j) => hayEstado(j.id, 'auto'))), listarCaratulas(), listarSesiones(), listarDiario()])
+    const [estados, imagenes, sesiones, diario, notasCritica] = await Promise.all([Promise.all(lista.map((j) => hayEstado(j.id, 'auto'))), listarCaratulas(), listarSesiones(), listarDiario(), listarCritica()])
+    setCritica(new Map(notasCritica.map((c) => [c.id, c])))
     setVecinas(ordenarConsolas(todos, sesiones).conJuegos)
     setTiempos(new Map(porJuego(sesiones).map((f) => [f.juegoId, { ms: f.ms, sesiones: f.sesiones }])))
     setNotas(new Map(diario.flatMap((e) => (e.nota === undefined ? [] : [[e.id, e.nota] as const]))))
@@ -177,8 +203,8 @@ export function Biblioteca({ consola, alJugar, alVolver, alCambiarConsola }: Pro
       return new Map(imagenes.map((c) => [c.id, URL.createObjectURL(new Blob([c.datos], { type: 'image/jpeg' }))]))
     })
     setJuegos(lista)
-    if (info.sistemas.includes('psx') || info.sistemas.includes('gc')) setSueltos(buscarDiscosSueltos(await conNumerosGc(lista), await juegosJugados(lista)))
-  }, [info])
+    if (!todas && (info.sistemas.includes('psx') || info.sistemas.includes('gc'))) setSueltos(buscarDiscosSueltos(await conNumerosGc(lista), await juegosJugados(lista)))
+  }, [info, todas])
 
   const juntarSueltos = async () => {
     const resumen = sueltos.map((g) => `${g.nombre}: ${g.sueltos.length === 1 ? 'un disco' : `${g.sueltos.length} discos`}`).join('; ')
@@ -211,10 +237,10 @@ export function Biblioteca({ consola, alJugar, alVolver, alCambiarConsola }: Pro
     void recargar()
   }, [recargar])
 
-  const anadir = useAnadirJuegos(recargar, consola)
+  const anadir = useAnadirJuegos(recargar, consola === 'todas' ? undefined : consola)
   useJuegosCambiados(recargar)
   useFavoritoConMando(pantalla, recargar)
-  const sitio = vecinas.indexOf(consola)
+  const sitio = todas ? -1 : vecinas.indexOf(consola)
   const vecina = (lado: -1 | 1) => (sitio < 0 ? undefined : vecinas[sitio + lado])
 
   const jugar = (j: Juego, reanudar: boolean) => {
@@ -229,14 +255,22 @@ export function Biblioteca({ consola, alJugar, alVolver, alCambiarConsola }: Pro
   // Packs de texturas en HD de PSP y, desde la v0.104.0, de PlayStation, a la vista (v0.100.0): el usuario no encontraba desde dónde se añaden
   const texturasHd = useTexturasHd(recargar)
   const [verTexturas, setVerTexturas] = useState(false)
-  const conPack = juegos?.filter((j) => consolaDePack(j.sistema) && j.disco) ?? []
+  const conPack = (todas ? null : juegos)?.filter((j) => consolaDePack(j.sistema) && j.disco) ?? []
 
   const recuento = juegos ? resumenEstados(juegos) : null
-  const preparada = juegos ? prepararBiblioteca(juegos, { texto: busqueda, orden, inverso: ordenInverso, estado: filtro, notas, tiempos: new Map([...tiempos].map(([id, t]) => [id, t.ms])) }) : null
+  const filtrar = (f: FiltroCritica) => {
+    if (todas) filtroDeTodas = f
+    setDeCritica(f)
+  }
+  // Sin ningún dato en esta biblioteca no se enseñan sus filtros, y uno que quedara puesto no puede dejarla vacía
+  const hayCritica = !!juegos?.some((j) => conAlgo(critica.get(j.id)))
+  const filtroPuesto = hayCritica ? deCritica : {}
+  const textoFiltro = [filtroPuesto.minima ? `Metacritic ${filtroPuesto.minima} o más` : '', filtroPuesto.impacto ? `impacto ${filtroPuesto.impacto}${filtroPuesto.impacto < 5 ? ' o más' : ''}` : '', TRAMOS.find((t) => t.tramo === filtroPuesto.tramo)?.nombre ?? ''].filter(Boolean).join(', ')
+  const preparada = juegos ? prepararBiblioteca(juegos, { critica, filtro: filtroPuesto, texto: busqueda, orden, inverso: ordenInverso, estado: filtro, notas, tiempos: new Map([...tiempos].map(([id, t]) => [id, t.ms])) }) : null
   // En la vista de consola, los favoritos van los primeros sin apartado propio: en horizontal ocupaba media pantalla (v0.95.0)
   const vista = preparada && vistaMando ? { favoritos: [], resto: [...preparada.favoritos, ...preparada.resto] } : preparada
   const ficha = (j: Juego) => (
-    <Ficha key={j.id} juego={j} caratula={caratulas.get(j.id)} tiempo={tiempos.get(j.id)} alJugar={() => jugar(j, conEstado.has(j.id))} alOpciones={() => void opciones.abrir(j)} sinBoton={vistaMando} />
+    <Ficha key={j.id} juego={j} caratula={caratulas.get(j.id)} tiempo={tiempos.get(j.id)} critica={critica.get(j.id)} conConsola={todas} alJugar={() => jugar(j, conEstado.has(j.id))} alOpciones={() => void opciones.abrir(j)} sinBoton={vistaMando} />
   )
 
   const grupo = (l: Juego[], conMargen = false) =>
@@ -245,7 +279,7 @@ export function Biblioteca({ consola, alJugar, alVolver, alCambiarConsola }: Pro
         {l.map((j, i) => (
           <div key={j.id}>
             {i > 0 && !vistaMando && <div className="separador" />}
-            <FilaJuego juego={j} caratula={caratulas.get(j.id)} tiempo={tiempos.get(j.id)} nota={notas.get(j.id)} conTamano={orden === 'tamano'} alJugar={() => jugar(j, conEstado.has(j.id))} alOpciones={() => void opciones.abrir(j)} sinBoton={vistaMando} />
+            <FilaJuego juego={j} caratula={caratulas.get(j.id)} tiempo={tiempos.get(j.id)} nota={notas.get(j.id)} critica={critica.get(j.id)} conConsola={todas} conTamano={orden === 'tamano'} alJugar={() => jugar(j, conEstado.has(j.id))} alOpciones={() => void opciones.abrir(j)} sinBoton={vistaMando} />
           </div>
         ))}
       </div>
@@ -389,6 +423,13 @@ export function Biblioteca({ consola, alJugar, alVolver, alCambiarConsola }: Pro
             )}
           </div>
 
+          {textoFiltro && (
+            <button className="mb-4 flex min-h-9 max-w-full items-center gap-1.5 rounded-full bg-acento px-3.5 texto-14 font-medium text-white dark:bg-acento-oscuro" aria-label={`Quitar el filtro: ${textoFiltro}`} onClick={() => filtrar({})}>
+              <span className="truncate">{textoFiltro}</span>
+              <X size={15} strokeWidth={3} className="shrink-0" />
+            </button>
+          )}
+
           {!vistaMando && !busqueda && conPack.length > 0 && (
             <div className="lista mb-4">
               <button className="fila" onClick={() => setVerTexturas(true)}>
@@ -412,7 +453,7 @@ export function Biblioteca({ consola, alJugar, alVolver, alCambiarConsola }: Pro
           </div>
           {!vista.favoritos.length && !vista.resto.length && (
             <p className="mt-10 text-center texto-15 text-zinc-500">
-              {busqueda ? `Ningún juego coincide con «${busqueda}»` : `No hay juegos en «${filtro === 'todos' ? 'Todos' : NOMBRE_ESTADO[filtro]}»`}
+              {textoFiltro ? 'Ningún juego cumple el filtro' : busqueda ? `Ningún juego coincide con «${busqueda}»` : `No hay juegos en «${filtro === 'todos' ? 'Todos' : NOMBRE_ESTADO[filtro]}»`}
             </p>
           )}
           {!busqueda && !vistaMando && <p className="pie-grupo mt-4 text-center">Toca un juego para seguir donde lo dejaste. Mantén pulsado para ver sus opciones.</p>}
@@ -424,9 +465,21 @@ export function Biblioteca({ consola, alJugar, alVolver, alCambiarConsola }: Pro
         </>
       )}
 
-      <Hoja abierta={ordenando} alCerrar={() => setOrdenando(false)} titulo="Ordenar los juegos">
+      <Hoja abierta={ordenando} alCerrar={() => setOrdenando(false)} titulo={hayCritica ? 'Ordenar y filtrar' : 'Ordenar los juegos'}>
+        {hayCritica && (
+          <div className="mb-5">
+            <p className="cabecera-grupo">Nota de Metacritic</p>
+            <Segmentado etiqueta="Nota de Metacritic" valor={filtroPuesto.minima ?? 0} opciones={[[0, 'Todas'], ...[...NOTAS_MINIMAS].reverse().map((n) => [n, `${n} o más`] as [number, string])]} alCambiar={(n) => filtrar({ ...filtroPuesto, minima: n || undefined })} />
+            <p className="cabecera-grupo mt-4">Duración</p>
+            <Segmentado etiqueta="Duración" valor={filtroPuesto.tramo ?? 'todas'} opciones={[['todas', 'Todas'], ['corto', 'Hasta 10 h'], ['medio', '10 a 30 h'], ['largo', 'Más de 30']]} alCambiar={(t) => filtrar({ ...filtroPuesto, tramo: t === 'todas' ? undefined : t })} />
+            <p className="cabecera-grupo mt-4">Impacto histórico</p>
+            <Segmentado etiqueta="Impacto histórico" valor={filtroPuesto.impacto ?? 0} opciones={[[0, 'Todos'], ...IMPACTOS.map((n) => [n, n < 5 ? `${n} o más` : 'Solo 5'] as [number, string])]} alCambiar={(n) => filtrar({ ...filtroPuesto, impacto: n || undefined })} />
+            <p className="pie-grupo">Un juego sin el dato no sale al filtrar por él. La duración es la de la historia principal.</p>
+            <p className="cabecera-grupo mt-4">Orden</p>
+          </div>
+        )}
         <div className="lista" role="radiogroup" aria-label="Ordenar los juegos">
-          {ORDENES.map((o, i) => (
+          {ORDENES.filter((o) => hayCritica || !DE_CRITICA.includes(o.orden)).map((o, i) => (
             <div key={o.orden}>
               {i > 0 && <div className="separador" />}
               <button className="fila" role="radio" aria-checked={o.orden === orden} aria-label={o.nombre} onClick={() => ordenar(o.orden)}>
@@ -440,6 +493,7 @@ export function Biblioteca({ consola, alJugar, alVolver, alCambiarConsola }: Pro
           ))}
         </div>
         <p className="pie-grupo">Toca otra vez el que está puesto para darle la vuelta. Los favoritos van siempre primero, y vale para todas las consolas.</p>
+        {!hayCritica && <p className="pie-grupo">Para ordenar y filtrar por Metacritic, por duración y por impacto histórico, pon antes los datos en Ajustes, «Tu biblioteca y Claude».</p>}
       </Hoja>
 
       <Hoja abierta={verTexturas} alCerrar={() => setVerTexturas(false)} titulo="Texturas en HD">

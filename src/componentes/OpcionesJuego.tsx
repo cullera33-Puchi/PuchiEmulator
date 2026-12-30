@@ -17,6 +17,7 @@ import {
   guardarPartida,
   importarProgreso,
   leerCaratula,
+  leerCritica,
   leerEstado,
   leerDiario,
   leerNota,
@@ -30,6 +31,7 @@ import {
   type Ranura,
   type ResumenEstado,
 } from '../lib/almacen'
+import { resumenCritica } from '../lib/critica'
 import { ESTADOS, estadoDe, NOMBRE_ESTADO, quitarDeLaBiblioteca } from '../lib/biblioteca'
 import { compartirFichero } from '../lib/copias'
 import { cambiarEstado as ponerEstado } from '../lib/diario'
@@ -59,6 +61,8 @@ interface Detalle {
   nota?: string
   /** Su entrada del diario, si está terminado o abandonado (v0.153.0) */
   diario?: EntradaDiario
+  /** Nota de Metacritic y horas que dura, si se han puesto (v0.191.0) */
+  critica?: string
   /** Los estados guardados por el usuario, sin sus datos (v0.86.0): el rápido y las ranuras */
   estados: ResumenEstado[]
 }
@@ -89,7 +93,7 @@ export function useOpcionesJuego({ alJugar, alCambiar }: Opciones): { abrir: (ju
   }
 
   const abrirDetalle = async (juego: Juego) => {
-    const [p, estados, c, n, sesiones, diario] = await Promise.all([leerPartida(juego.id), resumenEstados(juego.id), leerCaratula(juego.id), leerNota(juego.id), listarSesiones(), leerDiario(juego.id)])
+    const [p, estados, c, n, sesiones, diario, critica] = await Promise.all([leerPartida(juego.id), resumenEstados(juego.id), leerCaratula(juego.id), leerNota(juego.id), listarSesiones(), leerDiario(juego.id), leerCritica(juego.id)])
     const t = porJuego(sesiones.filter((s) => s.juegoId === juego.id))[0]
     setVerEstados(false)
     setBorrando(false)
@@ -101,6 +105,7 @@ export function useOpcionesJuego({ alJugar, alCambiar }: Opciones): { abrir: (ju
       tiempo: t && { ms: t.ms, sesiones: t.sesiones },
       nota: n?.texto,
       diario,
+      critica: resumenCritica(critica) && `${resumenCritica(critica)}.${critica?.porque ? ` ${critica.porque.replace(/\.$/, '')}.` : ''}`,
       // Los que se pueden abrir desde aquí; el de seguir donde se dejó ya es «Seguir donde lo dejé»
       estados: elegibles(estados),
     })
@@ -286,6 +291,11 @@ export function useOpcionesJuego({ alJugar, alCambiar }: Opciones): { abrir: (ju
               {detalle.juego.enNube ? 'El juego no está en el iPhone: al abrirlo, la app te pide su fichero. ' : ''}
               {detalle.estado ? `Lo dejaste ${cuando(detalle.estado)}. ` : ''}
               Arrancar desde el principio carga la partida que guardaste dentro del juego.
+              {detalle.critica && (
+                <span className="mt-1 block" data-testid="critica-juego">
+                  {detalle.critica}
+                </span>
+              )}
             </p>
 
             <div className="lista mt-5">

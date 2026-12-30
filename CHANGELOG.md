@@ -1,5 +1,16 @@
 # Cambios
 
+## 0.191.0 (30/12/2026)
+
+La biblioteca y Claude, pedido por el usuario el 30/12: sacar sus juegos en un texto, rellenar en el chat la nota de Metacritic, las horas de HowLongToBeat y el impacto histórico, y pegarlo de vuelta; y sus estadísticas y notas en otro texto para que le recomiende a qué jugar.
+
+- Ajustes, «Tu biblioteca y Claude»: «Nota, duración e impacto histórico» copia la lista (todos o solo los que faltan), con un código por juego y lo que tiene que volver. La respuesta se pega tal cual, también por partes o con textos alrededor (`src/lib/critica.ts`, `leerRespuesta`), con «Deshacer». La app no consulta ninguna web: los datos los trae el usuario y se quedan en el iPhone.
+- Impacto histórico: de 1 a 5 y por qué, en una frase. Es la valoración de Claude, no un dato de una web. La nota de un juego que no está en Metacritic puede ser aproximada, y se dice («~85»).
+- Biblioteca: tres órdenes nuevos (Metacritic, duración e impacto histórico) y sus filtros, en la lista, en la cuadrícula y en las opciones de cada juego. «Nota» pasa a llamarse «Mi nota».
+- «Todos los juegos», en el inicio: los de todas las consolas juntos, con la misma búsqueda, los mismos órdenes y filtros. Al salir de un juego abierto desde ahí se vuelve a ella, con el filtro puesto.
+- «A qué jugar ahora»: la biblioteca entera, también lo que está en iCloud y lo que ya no está, con el tiempo jugado, lo de los últimos 30 y 90 días, los terminados y abandonados con su nota y los apuntes de cada juego, que se pueden quitar (`src/lib/paraRecomendar.ts`).
+- Base de datos en la versión 7 (almacén `critica`, aparte del juego: se conserva si se quita) y copia de partidas en el formato 7.
+
 ## 0.190.0 (30/12/2026)
 
 Nintendo 3DS: menos trabajo para el procesador y para la tarjeta gráfica, pedido por el usuario («sigue con la optimización»).

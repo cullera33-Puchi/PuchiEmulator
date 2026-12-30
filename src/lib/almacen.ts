@@ -142,6 +142,22 @@ export const entradaDiario = (j: Pick<Juego, 'id' | 'nombre' | 'sistema'>, estad
 })
 
 /** Un truco: su nombre, el código tal cual y si está puesto (v0.48.0) */
+/** Nota de la crítica y horas que dura un juego (v0.191.0), que el usuario pega desde el chat. Va aparte del juego: se conserva si se quita */
+export interface DatosCritica {
+  id: string
+  fecha: number
+  /** De 0 a 100 */
+  nota?: number
+  /** No es la de Metacritic, donde el juego no está, sino una aproximada */
+  estimada?: true
+  /** Horas de la historia principal y de hacerlo todo */
+  historia?: number
+  completo?: number
+  /** Impacto histórico, de 1 a 5, y por qué, en una frase: es la opinión de Claude */
+  impacto?: number
+  porque?: string
+}
+
 export interface Truco {
   nombre: string
   codigo: string
@@ -209,9 +225,9 @@ interface Marca {
 }
 /**
  * 1: juegos, roms, partidas y estados. 2: carátulas. 3: sesiones de juego (tiempo jugado). 4: notas. 5: trucos (v0.48.0).
- * 6: diario de terminados y abandonados, y «jugando» solo si lo marca el usuario (v0.153.0).
+ * 6: diario de terminados y abandonados, y «jugando» solo si lo marca el usuario (v0.153.0). 7: nota de la crítica y horas (v0.191.0).
  */
-const VERSION = 6
+const VERSION = 7
 
 /**
  * Al pasar a la versión 6, en la misma transacción que crea el diario: los juegos que estaban en «jugando» (lo estaban con
@@ -254,6 +270,7 @@ function abrirBase(nombre: NombreBase, copia = false): Promise<IDBDatabase> {
       if (!bd.objectStoreNames.contains('notas')) bd.createObjectStore('notas', { keyPath: 'id' })
       if (!bd.objectStoreNames.contains('trucos')) bd.createObjectStore('trucos', { keyPath: 'id' })
       if (!bd.objectStoreNames.contains('diario')) bd.createObjectStore('diario', { keyPath: 'id' })
+      if (!bd.objectStoreNames.contains('critica')) bd.createObjectStore('critica', { keyPath: 'id' })
       if (e.oldVersion > 0 && e.oldVersion < 6) pasarAlDiario(peticion.transaction!)
       if (copia) peticion.transaction!.objectStore('roms').put({ completa: false, n: 0 } satisfies Marca, CLAVE_MARCA)
     }
@@ -978,6 +995,25 @@ export async function aplicarFichas(fichas: FichaJuego[], creada = Infinity): Pr
   return n
 }
 
+/* ---- Nota de la crítica y horas (v0.191.0) ---- */
+
+export function listarCritica(): Promise<DatosCritica[]> {
+  return todos<DatosCritica>('critica')
+}
+
+export function leerCritica(id: string): Promise<DatosCritica | undefined> {
+  return leer<DatosCritica>('critica', id)
+}
+
+/** Pone unos y quita otros en la misma operación */
+export async function ponerCritica(datos: DatosCritica[], quitar: string[] = []): Promise<void> {
+  const bd = await abrir()
+  const tx = bd.transaction('critica', 'readwrite')
+  for (const id of quitar) tx.objectStore('critica').delete(id)
+  for (const d of datos) tx.objectStore('critica').put(d)
+  await terminar(tx)
+}
+
 /* ---- Diario de juegos terminados y abandonados (v0.153.0) ---- */
 
 export function listarDiario(): Promise<EntradaDiario[]> {
@@ -1081,7 +1117,7 @@ export function pesoDe(v: unknown): number {
 export async function pesoDelResto(): Promise<number> {
   const bd = await abrir()
   let total = 0
-  for (const almacen of ['juegos', 'roms', 'caratulas', 'sesiones', 'notas', 'trucos', 'diario']) {
+  for (const almacen of ['juegos', 'roms', 'caratulas', 'sesiones', 'notas', 'trucos', 'diario', 'critica']) {
     await new Promise<void>((resolver, rechazar) => {
       const p = bd.transaction(almacen).objectStore(almacen).openCursor()
       p.onerror = () => rechazar(p.error)

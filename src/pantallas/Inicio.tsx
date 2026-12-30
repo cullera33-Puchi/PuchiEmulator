@@ -35,6 +35,8 @@ interface Props {
   activa?: boolean
   alEstadisticas: () => void
   alAbrirConsola: (c: Consola) => void
+  /** Los juegos de todas las consolas juntos (v0.191.0) */
+  alAbrirTodas: () => void
   /** `cargar`: el estado guardado con el que abrir, en lugar de donde se dejó (v0.86.0) */
   alJugar: (juego: Juego, reanudar: boolean, cargar?: Ranura) => void
   alAjustes: () => void
@@ -60,7 +62,7 @@ function Reloj() {
   return <span className="texto-15 font-semibold text-zinc-500 tabular-nums">{texto}</span>
 }
 
-export function Inicio({ activa = true, alEstadisticas, alAbrirConsola, alJugar, alAjustes }: Props) {
+export function Inicio({ activa = true, alEstadisticas, alAbrirConsola, alAbrirTodas, alJugar, alAjustes }: Props) {
   const { avisar } = useInterfaz()
   const [juegos, setJuegos] = useState<Juego[] | null>(null)
   const vistaMando = useVistaMando()
@@ -477,6 +479,15 @@ export function Inicio({ activa = true, alEstadisticas, alAbrirConsola, alJugar,
           </div>
         )}
       </div>
+      {orden.conJuegos.length > 1 && (
+        <div className="lista mt-3">
+          <button className="fila" aria-label="Todos los juegos" onClick={alAbrirTodas}>
+            <span className="flex-1">Todos los juegos</span>
+            <span className="text-zinc-500">{juegos?.length}</span>
+            <ChevronRight size={18} className="text-zinc-400" />
+          </button>
+        </div>
+      )}
         </>
       )}
       {juegos && juegos.length === 0 && <p className="pie-grupo mt-3 text-center">Añade tus juegos con «+». Cada uno va solo a su consola.</p>}

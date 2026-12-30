@@ -234,6 +234,32 @@ describe('datos de una versión anterior de la app (base de datos 5)', () => {
   })
 })
 
+describe('la nota de la crítica y las horas (v0.191.0)', () => {
+  it('se conservan al quitar el juego y viajan en la copia; lo pegado después de hacerla no se pisa, y se deshace', async () => {
+    const { leerCritica, listarCritica, ponerCritica } = await import('./almacen')
+    const a = await anadir('prueba.gba')
+    const b = await anadir('prueba.gb')
+    await guardarPartida({ id: a.id, datos: new Uint8Array([1]).buffer, fecha: 1 })
+    await ponerCritica([{ id: a.id, fecha: 10, nota: 91, historia: 22.5, impacto: 4, porque: 'Creó escuela' }, { id: b.id, fecha: 10, nota: 70, estimada: true }])
+    await quitarDeLaBiblioteca((await leerJuego(b.id))!)
+    expect(await leerCritica(b.id)).toMatchObject({ nota: 70 })
+    const copia = await prepararCopia(false, '0.191.0')
+
+    await borrarBase()
+    await anadir('prueba.gba')
+    await ponerCritica([{ id: a.id, fecha: 20, nota: 92 }])
+    await ponerCritica([{ id: b.id, fecha: 5, impacto: 1 }])
+    const r = await importarCopia(copia!.fichero)
+    expect(await leerCritica(a.id)).toEqual({ id: a.id, fecha: 20, nota: 92 })
+    expect(await leerCritica(b.id)).toEqual({ id: b.id, fecha: 10, nota: 70, estimada: true })
+    await r.deshacerEstadosYNotas()
+    expect((await listarCritica()).sort((x, y) => y.fecha - x.fecha)).toEqual([{ id: a.id, fecha: 20, nota: 92 }, { id: b.id, fecha: 5, impacto: 1 }])
+    await ponerCritica([], [a.id])
+    await importarCopia(copia!.fichero)
+    expect(await leerCritica(a.id)).toMatchObject({ nota: 91, historia: 22.5, impacto: 4, porque: 'Creó escuela' })
+  })
+})
+
 describe('el diario en la copia de partidas (formato 6)', () => {
   it('ida y vuelta: el diario vuelve con sus notas, también el de un juego que ya no está, y «jugando» sigue marcado', async () => {
     const a = await anadir('prueba.gba')

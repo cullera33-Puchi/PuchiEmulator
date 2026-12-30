@@ -3,13 +3,14 @@
  * La ROM se copia en el iPhone (IndexedDB) para no tener que elegirla cada vez; el fichero original
  * se queda donde estaba.
  */
-import { blobDeRom, borrarCaratula, borrarRom, contarEstados, ficherosDeMas, guardarBiosNeoGeo, guardarCaratula, guardarJuego, hayPartida, leerCaratula, leerJuego, leerRomGuardada, limpiarRomsHuerfanas, listarJuegos, modificarJuego, moverRomsAFicheros, pesoDeMas, quitarJuego, type EnNube, type EstadoJuego, type Juego } from './almacen'
+import { blobDeRom, borrarCaratula, borrarRom, contarEstados, ficherosDeMas, guardarBiosNeoGeo, guardarCaratula, guardarJuego, hayPartida, leerCaratula, leerJuego, leerRomGuardada, limpiarRomsHuerfanas, listarJuegos, modificarJuego, moverRomsAFicheros, pesoDeMas, quitarJuego, type DatosCritica, type EnNube, type EstadoJuego, type Juego } from './almacen'
 import { agruparDiscos, baseGc, borrarCarpetaDisco, conForma, copiarDisco, copiarJuegoVita, copiarPlanJuntar, discoEnZip, discosQueFaltan, ficheroDelDisco, ficherosDelDisco, formaDelDisco, formaDelGrupo, limpiarDiscosHuerfanos, limpiarSobrasDeDiscos, listaDeDiscos, numeroDeDisco, numeroGc, numerosDeDisco, planJuntar, seLeeEntero, sumaDeDisco, type Disco, type GrupoDisco } from './discos'
 import { reconocerDiscoGc } from './discoGc'
 import { abrirJuegoVita, motivoNoListo } from './juegoVita'
 import { idDeVita } from './paqueteVita'
 import { carpetaPrestada, devolver } from './prestados'
 import { registrar } from './registro'
+import { horasDe, pasaFiltro, type FiltroCritica } from './critica'
 import { cambiarAjustes } from './ajustes'
 import { esBiosMcd } from './bios'
 import { CONSOLAS, CONSOLAS_APP, consolaDe, leerRom, nombreDesdeFichero, romsetNeoGeo, tituloInterno, type Consola, type RomLeida, type Sistema } from './sistemas'
@@ -713,14 +714,17 @@ export async function revisarRoms(seguir: () => boolean): Promise<void> {
   if (borradas) registrar('info', 'ROMs sin juego borradas', { borradas })
 }
 
-export type OrdenBiblioteca = 'reciente' | 'nombre' | 'tiempo' | 'anadido' | 'nota' | 'tamano'
+export type OrdenBiblioteca = 'reciente' | 'nombre' | 'tiempo' | 'anadido' | 'nota' | 'tamano' | 'critica' | 'duracion' | 'impacto'
 
 /** Los órdenes de la biblioteca (v0.178.0): su nombre y cómo se dice cada sentido, el de siempre y el contrario */
 export const ORDENES: { orden: OrdenBiblioteca; nombre: string; sentidos: [string, string] }[] = [
   { orden: 'reciente', nombre: 'Últimos jugados', sentidos: ['Primero el último', 'Primero el más antiguo'] },
   { orden: 'tiempo', nombre: 'Horas jugadas', sentidos: ['De más a menos', 'De menos a más'] },
   { orden: 'nombre', nombre: 'Nombre', sentidos: ['De la A a la Z', 'De la Z a la A'] },
-  { orden: 'nota', nombre: 'Nota', sentidos: ['De mejor a peor', 'De peor a mejor'] },
+  { orden: 'nota', nombre: 'Mi nota', sentidos: ['De mejor a peor', 'De peor a mejor'] },
+  { orden: 'critica', nombre: 'Metacritic', sentidos: ['De mejor a peor', 'De peor a mejor'] },
+  { orden: 'impacto', nombre: 'Impacto histórico', sentidos: ['De mayor a menor', 'De menor a mayor'] },
+  { orden: 'duracion', nombre: 'Duración', sentidos: ['De más corto a más largo', 'De más largo a más corto'] },
   { orden: 'anadido', nombre: 'Fecha en que se añadieron', sentidos: ['Primero el último', 'Primero el más antiguo'] },
   { orden: 'tamano', nombre: 'Tamaño', sentidos: ['De mayor a menor', 'De menor a mayor'] },
 ]
@@ -739,15 +743,21 @@ interface Orden {
   /** Tiempo jugado y nota de cada juego */
   tiempos?: Map<string, number>
   notas?: Map<string, number>
+  /** Nota de la crítica y horas que dura (v0.191.0) */
+  critica?: Map<string, DatosCritica>
 }
 
 /** En los dos sentidos, los que no tienen el dato (sin jugar, sin nota) van al final, por nombre */
-export function ordenarJuegos(juegos: Juego[], { orden = 'reciente', inverso = false, tiempos = new Map(), notas = new Map() }: Orden = {}): Juego[] {
-  const sentido = inverso ? -1 : 1
+export function ordenarJuegos(juegos: Juego[], { orden = 'reciente', inverso = false, tiempos = new Map(), notas = new Map(), critica = new Map() }: Orden = {}): Juego[] {
+  // Lo que dura va del más corto al más largo; lo demás, de más a menos
+  const sentido = inverso === (orden === 'duracion') ? 1 : -1
   const lista = [...juegos]
   if (orden === 'nombre') return lista.sort((a, b) => porNombre(a, b) * sentido)
   const dato = (j: Juego): number | undefined => {
     if (orden === 'nota') return notas.get(j.id)
+    if (orden === 'critica') return critica.get(j.id)?.nota
+    if (orden === 'impacto') return critica.get(j.id)?.impacto
+    if (orden === 'duracion') return horasDe(critica.get(j.id))
     if (orden === 'tiempo') return tiempos.get(j.id) || undefined
     return (orden === 'anadido' ? j.anadido : orden === 'tamano' ? j.tam : j.ultimaVez) || undefined
   }
@@ -809,11 +819,12 @@ export function seguirJugando(juegos: Juego[], cuantos = 5): Juego[] {
  */
 export function prepararBiblioteca(
   juegos: Juego[],
-  { texto = '', estado = 'todos', ...como }: Orden & { texto?: string; estado?: EstadoJuego | 'todos' } = {},
+  { texto = '', estado = 'todos', filtro = {}, ...como }: Orden & { texto?: string; estado?: EstadoJuego | 'todos'; filtro?: FiltroCritica } = {},
 ): { favoritos: Juego[]; resto: Juego[] } {
   const palabras = normalizar(texto).split(/\s+/).filter(Boolean)
   const coinciden = juegos.filter((j) => {
     if (estado !== 'todos' && estadoDe(j) !== estado) return false
+    if (!pasaFiltro(como.critica?.get(j.id), filtro)) return false
     const donde = normalizar(`${j.nombre} ${j.titulo}`)
     return palabras.every((p) => donde.includes(p))
   })

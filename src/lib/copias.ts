@@ -28,7 +28,9 @@ import {
   leerNota,
   leerPartida,
   listarClavesEstados,
+  listarCritica,
   listarDiario,
+  ponerCritica,
   listarEstados,
   listarJuegos,
   listarNotas,
@@ -38,6 +40,7 @@ import {
   type EntradaDiario,
   type Estado,
   type EstadoJuego,
+  type DatosCritica,
   type FichaJuego,
   type Nota,
   type Partida,
@@ -47,6 +50,7 @@ import {
 import { zipSync, type Zippable } from 'fflate'
 import type { SesionJuego } from './estadisticas'
 import { cambiarAjustes, leerAjustes } from './ajustes'
+import { MAXIMO_PORQUE } from './critica'
 import { ajustarNota, esFinal } from './notaJuego'
 import { registrar } from './registro'
 import { SISTEMAS, type Sistema } from './sistemas'
@@ -56,9 +60,9 @@ export const FORMATO = 'puchiemulator-partidas'
  * 1: partidas, estados y sesiones. 2: notas de los juegos (v0.14.0). 3: favorito y estado de cada
  * juego (v0.15.0). 4: nueve ranuras y su nombre (v0.19.0). 5: binario con índice al final (v0.60.0).
  * 6: diario de terminados y abandonados con su nota, y «jugando» solo si lo marca el usuario (v0.153.0): en las
- * copias anteriores, «jugando» se lee como «probando».
+ * copias anteriores, «jugando» se lee como «probando». 7: nota de la crítica y horas de cada juego (v0.191.0).
  */
-export const VERSION_FORMATO = 6
+export const VERSION_FORMATO = 7
 /** Desde esta, el estado «jugando» de una ficha es el que marca el usuario */
 const VERSION_DIARIO = 6
 /** Las copias en JSON (formato 1 a 4); se siguen leyendo */
@@ -123,6 +127,8 @@ interface IndiceCopia {
   fichas: FichaJuego[]
   /** Juegos terminados y abandonados, con su nota (desde el formato 6) */
   diario?: EntradaDiario[]
+  /** Nota de la crítica y horas (desde el formato 7) */
+  critica?: DatosCritica[]
 }
 
 /** Principio y final del fichero binario (8 bytes cada uno); antes del final, el tamaño del índice */
@@ -253,13 +259,14 @@ export interface SoloJuego {
 export async function prepararCopia(conEstados: boolean, version: string, alAvanzar?: Avance, solo?: string | SoloJuego, tope?: TopeCopia): Promise<CopiaPreparada | null> {
   const soloJuego = typeof solo === 'string' ? { id: solo } : solo
   const t0 = performance.now()
-  let [juegos, partidas, claves, sesiones, notas, diario] = await Promise.all([
+  let [juegos, partidas, claves, sesiones, notas, diario, critica] = await Promise.all([
     listarJuegos(),
     listarPartidas(),
     conEstados ? listarClavesEstados() : Promise.resolve([]),
     listarSesiones(),
     listarNotas(),
     listarDiario(),
+    listarCritica(),
   ])
   // Un solo juego (v0.79.0, «Enviar los estados de este juego» en su menú)
   if (soloJuego) {
@@ -270,6 +277,7 @@ export async function prepararCopia(conEstados: boolean, version: string, alAvan
     sesiones = sesiones.filter((x) => x.juegoId === id)
     notas = notas.filter((n) => n.id === id)
     diario = diario.filter((e) => e.id === id)
+    critica = critica.filter((c) => c.id === id)
   }
   const copiados = tope ? estadosCopiados() : new Set<string>()
   const yaCopiado = (c: { id: string; ranura: Ranura }) => copiados.has(claveEstado(c.id, c.ranura))
@@ -309,6 +317,7 @@ export async function prepararCopia(conEstados: boolean, version: string, alAvan
     notas,
     fichas: juegos.filter((j) => j.favorito || j.estado).map((j) => ({ id: j.id, favorito: j.favorito, estado: j.estado, terminado: j.terminado })),
     diario,
+    critica,
   }
   for (const p of partidas) {
     indice.partidas.push({
@@ -380,12 +389,13 @@ interface Resto {
   notas: Nota[]
   fichas: FichaJuego[]
   diario: EntradaDiario[]
+  critica: DatosCritica[]
   /** Cuándo se hizo la copia: lo terminado después no se toca */
   creada?: number
 }
 
 /** Lo común a los dos formatos: sesiones, notas, fichas y diario, comprobados */
-function leerResto(a: { version?: number; fecha?: unknown; sesiones?: unknown; notas?: unknown; fichas?: unknown; diario?: unknown }): Resto {
+function leerResto(a: { version?: number; fecha?: unknown; sesiones?: unknown; notas?: unknown; fichas?: unknown; diario?: unknown; critica?: unknown }): Resto {
   // En las copias de antes del diario, un juego estaba en «jugando» con solo abrirlo: ahora eso es «probando»
   const deAntes = (a.version ?? 0) < VERSION_DIARIO
   const sesiones: SesionJuego[] = []
@@ -410,7 +420,15 @@ function leerResto(a: { version?: number; fecha?: unknown; sesiones?: unknown; n
     const nota = typeof e.nota === 'number' && Number.isFinite(e.nota) ? ajustarNota(e.nota) : undefined
     diario.push({ id: e.id, nombre: String(e.nombre ?? '').slice(0, 200), sistema: e.sistema, estado: e.estado, fecha: e.fecha, ...(nota === undefined ? {} : { nota }) })
   }
-  return { sesiones, notas, fichas, diario, creada: Number.isFinite(a.fecha) ? (a.fecha as number) : undefined }
+  const numero = (n: unknown, maximo: number) => (typeof n === 'number' && Number.isFinite(n) && n >= 0 && n <= maximo ? n : undefined)
+  const critica: DatosCritica[] = []
+  for (const c of Array.isArray(a.critica) ? (a.critica as DatosCritica[]) : []) {
+    if (!idValido(c?.id)) throw danada()
+    const [nota, historia, completo] = [numero(c.nota, 100), numero(c.historia, 5000), numero(c.completo, 5000)]
+    const impacto = numero(c.impacto, 5)
+    critica.push({ id: c.id, fecha: Number(c.fecha) || Date.now(), ...(nota === undefined ? {} : { nota, ...(c.estimada ? { estimada: true as const } : {}) }), ...(historia === undefined ? {} : { historia }), ...(completo === undefined ? {} : { completo }), ...(impacto ? { impacto, ...(typeof c.porque === 'string' ? { porque: c.porque.slice(0, MAXIMO_PORQUE) } : {}) } : {}) })
+  }
+  return { sesiones, notas, fichas, diario, critica, creada: Number.isFinite(a.fecha) ? (a.fecha as number) : undefined }
 }
 
 const nombreEstado = (v: unknown) => (typeof v === 'string' && v.trim() ? v.slice(0, 60) : undefined)
@@ -502,7 +520,7 @@ async function aplicar(
   resto: Resto,
   alAvanzar?: Avance,
 ): Promise<Recuperada> {
-  const { sesiones, notas, fichas, diario: entrantes, creada } = resto
+  const { sesiones, notas, fichas, diario: entrantes, critica, creada } = resto
   // Lo que la copia va a sustituir, para «Deshacer» (v0.30.0): los estados (con su nombre) y las notas
   const notasPrevias = await Promise.all(notas.map((n) => leerNota(n.id)))
   const previos: EstadoPrevio[] = []
@@ -569,7 +587,9 @@ async function aplicar(
   const tocados = [...new Set([...fichas.map((f) => f.id), ...diario.map((e) => e.id)])]
   const diarioPrevio = await Promise.all(tocados.map((id) => leerDiario(id)))
   const fichasPrevias: FichaJuego[] = (await Promise.all(fichas.map((f) => leerJuego(f.id)))).flatMap((j) => (j ? [{ id: j.id, favorito: j.favorito, estado: j.estado, terminado: j.terminado }] : []))
+  const criticaPrevia = critica.length ? (await listarCritica()).filter((c) => critica.some((x) => x.id === c.id)) : []
   const deshacerEstadosYNotas = async () => {
+    await ponerCritica(criticaPrevia, critica.map((c) => c.id))
     await deshacerEstados()
     await importarNotas(notasPrevias.filter((n): n is Nota => !!n))
     for (const [i, n] of notas.entries()) if (!notasPrevias[i]) await guardarNota(n.id, '')
@@ -579,6 +599,9 @@ async function aplicar(
   }
   await importarNotas(notas)
   await importarDiario(diario)
+  // Lo más nuevo manda: una copia antigua no pisa lo pegado después (v0.191.0)
+  const suya = new Map(criticaPrevia.map((c) => [c.id, c.fecha]))
+  await ponerCritica(critica.filter((c) => c.fecha >= (suya.get(c.id) ?? 0)))
   // Favorito y estado, en los juegos que ya están en la biblioteca; el diario queda de acuerdo con el estado
   await aplicarFichas(fichas, creada)
   const nuevas = await importarSesiones(sesiones)

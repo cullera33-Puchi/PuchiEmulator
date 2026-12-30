@@ -18,14 +18,14 @@ import { registrar } from './lib/registro'
 import { ponerActualizacion, ponerRegistroSW } from './lib/actualizacion'
 import { cargarNovedades, novedadesPosteriores, type Novedad } from './lib/version'
 import { Ajustes } from './pantallas/Ajustes'
-import { Biblioteca } from './pantallas/Biblioteca'
+import { Biblioteca, type QueBiblioteca } from './pantallas/Biblioteca'
 import { Estadisticas } from './pantallas/Estadisticas'
 import { Inicio } from './pantallas/Inicio'
 import { Juego } from './pantallas/Juego'
 import type { Juego as TipoJuego, Ranura } from './lib/almacen'
-import { consolaDe, type Consola } from './lib/sistemas'
+import { consolaDe } from './lib/sistemas'
 
-type Pantalla = { tipo: 'inicio' } | { tipo: 'estadisticas' } | { tipo: 'biblioteca'; consola: Consola } | { tipo: 'ajustes' } | { tipo: 'juego'; id: string; reanudar: boolean; consola: Consola; cargar?: Ranura }
+type Pantalla = { tipo: 'inicio' } | { tipo: 'estadisticas' } | { tipo: 'biblioteca'; consola: QueBiblioteca } | { tipo: 'ajustes' } | { tipo: 'juego'; id: string; reanudar: boolean; consola: QueBiblioteca; cargar?: Ranura }
 
 const DOS_HORAS = 2 * 60 * 60 * 1000
 
@@ -218,12 +218,15 @@ function Pantallas() {
   const [descargar, setDescargar] = useState<PedidoDescarga | null>(null)
   const enJuego = useRef(false)
   enJuego.current = vista.actual.tipo === 'juego'
+  // Abierto desde «Todos los juegos», se vuelve a ella (v0.191.0)
+  const deTodas = useRef(false)
+  deTodas.current = vista.actual.tipo === 'biblioteca' && vista.actual.consola === 'todas'
   const copiaDiaria = useCopiaDiaria(useCallback(() => !enJuego.current, []))
   const jugar = (j: TipoJuego, reanudar: boolean, cargar?: Ranura) => {
     if (!j.enNube) return abrirJuego(j, reanudar, cargar)
     void siguePrestado(j.id).then((si) => (si ? abrirJuego(j, reanudar, cargar) : setDescargar({ juego: j, reanudar, cargar })))
   }
-  const abrirJuego = (j: TipoJuego, reanudar: boolean, cargar?: Ranura) => ir({ tipo: 'juego', id: j.id, reanudar, consola: consolaDe(j.sistema), cargar }, 'abrir-juego')
+  const abrirJuego = (j: TipoJuego, reanudar: boolean, cargar?: Ranura) => ir({ tipo: 'juego', id: j.id, reanudar, consola: deTodas.current ? 'todas' : consolaDe(j.sistema), cargar }, 'abrir-juego')
 
   const dibujar = (p: Pantalla, rol: Rol) => {
     switch (p.tipo) {
@@ -233,6 +236,7 @@ function Pantallas() {
             activa={rol === 'actual'}
             alEstadisticas={() => ir({ tipo: 'estadisticas' }, 'entrar')}
             alAbrirConsola={(consola) => ir({ tipo: 'biblioteca', consola }, 'entrar')}
+            alAbrirTodas={() => ir({ tipo: 'biblioteca', consola: 'todas' }, 'entrar')}
             alJugar={jugar}
             alAjustes={() => ir({ tipo: 'ajustes' }, 'entrar')}
           />
