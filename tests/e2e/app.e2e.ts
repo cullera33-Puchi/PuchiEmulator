@@ -6,7 +6,7 @@ import { expect, test, type Locator, type Page, type TestInfo } from '@playwrigh
 import { createHash } from 'node:crypto'
 import { existsSync, readFileSync, statSync, writeFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
-import { inflateRawSync, zstdDecompressSync } from 'node:zlib'
+import { crc32, gzipSync, inflateRawSync, zstdDecompressSync } from 'node:zlib'
 import { strFromU8, unzipSync, zipSync } from 'fflate'
 import { huella } from '../../src/lib/sincro/formas'
 
@@ -11392,6 +11392,91 @@ test('Nintendo 3DS: la palanca derecha del mando es el lápiz, en cada disposici
 
 /** El color de un punto de la pantalla de la Vita (960 x 544) */
 const puntoVita = (page: Page, x: number, y: number) => puntoPsp(page, x / 2, y / 2)
+
+/** Una traducción para el programa de prueba (v0.185.0): cambia de sitio dos botones de su tabla y su fichero crece */
+function traduccionDePrueba(eboot: Buffer, serie = 'PUCH00001'): Buffer {
+  const nuevo = Buffer.concat([eboot, Buffer.alloc(100)])
+  const en = eboot.indexOf(Buffer.from([0, 0x10, 0, 0, 0, 0x20, 0, 0]))
+  expect(en).toBeGreaterThan(0)
+  nuevo.writeUInt32LE(0x2000, en)
+  nuevo.writeUInt32LE(0x1000, en + 4)
+  const num = (n: number) => { const r = []; for (; n > 127; n >>>= 7) r.push((n & 127) | 128); return [...r, n] }
+  // Copia hasta la tabla, los ocho bytes nuevos, la copia de lo demás y el relleno
+  const ordenes = Buffer.from([0, ...num(en), 0, 8, ...nuevo.subarray(en, en + 8), ...num(eboot.length - en - 8), 16, ...num(100), ...Buffer.alloc(100)])
+  const cabecera = Buffer.from(JSON.stringify({ serie, idioma: 'es', nombre: 'Español', ficheros: [{ ruta: 'eboot.bin', antes: eboot.length, tam: nuevo.length, piezas: [[0, 0, eboot.length, 0, nuevo.length, crc32(nuevo), ordenes.length]] }] }))
+  const numeros = Buffer.alloc(8)
+  numeros.writeUInt32LE(1, 0)
+  numeros.writeUInt32LE(cabecera.length, 4)
+  return gzipSync(Buffer.concat([Buffer.from('PUCHTRAD'), numeros, cabecera, ordenes]))
+}
+
+test('PS Vita: traducción encima del juego, con su interruptor, y quitarla (v0.185.0)', async ({ page, browserName }) => {
+  test.skip(browserName === 'webkit', SIN_WEBGL_HILO)
+  test.setTimeout(150_000)
+  await page.goto('/')
+  await selector(page).setInputFiles(rom('prueba-vita.zip'))
+  await expect(page.getByText('Juego añadido a PS Vita')).toBeVisible({ timeout: 20_000 })
+  await entrar(page, 'PS Vita')
+  const opciones = async () => {
+    await page.getByRole('button', { name: /Opciones de/ }).first().click()
+    await expect(page.getByTestId('traduccion')).toBeVisible()
+  }
+  const cerrar = async () => {
+    await page.waitForTimeout(600)
+    await cerrarHoja(page)
+    await expect(page.getByTestId('traduccion')).toBeHidden()
+  }
+  /** Qué cuadro enciende el triángulo: el suyo es el 4, y el 5, el del círculo */
+  const triangulo = async () => {
+    await page.getByRole('button', { name: /^Prueba Puchi, PS Vita/ }).first().click()
+    await expect(page.getByText('Cargando…')).toBeHidden({ timeout: 60_000 })
+    await expect.poll(async () => parecido(await puntoVita(page, 80, 80), [255, 0, 0]), { timeout: 60_000 }).toBe(true)
+    await pulsar(page, 'Triángulo', 100)
+    const cual = async () => { for (const i of [4, 5]) if (parecido(await puntoVita(page, 60 + i * 60, 180), [255, 255, 0])) return i; return 0 }
+    await expect.poll(cual, { timeout: 15_000 }).toBeGreaterThan(0)
+    const r = await cual()
+    await page.mouse.up()
+    await page.getByRole('button', { name: 'Menú', exact: true }).click()
+    await page.getByRole('button', { name: /^Salir/ }).click()
+    await expect(page.getByTestId('juego')).toBeHidden({ timeout: 20_000 })
+    return r
+  }
+  const z = readFileSync(rom('prueba-vita.zip'))
+  // El eboot.bin es lo primero del .zip
+  const nombre = z.readUInt16LE(26)
+  const datos = z.subarray(30 + nombre + z.readUInt16LE(28))
+  const eboot = z.readUInt16LE(8) ? inflateRawSync(datos) : datos.subarray(0, z.readUInt32LE(18))
+  expect(z.toString('utf8', 30, 30 + nombre)).toContain('eboot.bin')
+
+  await opciones()
+  const elegir = async (name: string, buffer: Buffer) => {
+    const [fichero] = await Promise.all([page.waitForEvent('filechooser'), page.getByRole('button', { name: 'Añadir una traducción (.puchitrad)' }).click()])
+    await fichero.setFiles({ name, mimeType: 'application/octet-stream', buffer })
+  }
+  await elegir('otra.puchitrad', traduccionDePrueba(eboot, 'PCSE00120'))
+  await expect.poll(async () => (await deRegistro(page, 'No se pudo añadir la traducción')).pop()?.motivo, { timeout: 20_000 }).toBe('Esta traducción es para otro juego (PCSE00120).')
+  await elegir('nada.puchitrad', Buffer.from('nada'))
+  await expect(page.getByText('Ese fichero no es una traducción para la app.')).toBeVisible({ timeout: 20_000 })
+  await elegir('es.puchitrad', traduccionDePrueba(eboot))
+  await expect(page.getByText('Traducción añadida: el juego se abrirá en español')).toBeVisible({ timeout: 20_000 })
+  await expect(page.getByRole('switch', { name: 'Jugar en español' })).toBeChecked()
+  await cerrar()
+  expect(await triangulo()).toBe(5)
+  expect((await deRegistro(page, 'Traducción del juego')).pop()).toMatchObject({ traducido: 1 })
+
+  await opciones()
+  await page.getByRole('switch', { name: 'Jugar en español' }).click()
+  await expect(page.getByRole('switch', { name: 'Jugar en español' })).not.toBeChecked()
+  await cerrar()
+  expect(await triangulo()).toBe(4)
+
+  await opciones()
+  await page.getByRole('button', { name: 'Quitar la traducción' }).click()
+  await page.waitForTimeout(600)
+  await page.getByRole('alertdialog').getByRole('button', { name: 'Quitar' }).click()
+  await expect(page.getByText('Traducción quitada')).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Añadir una traducción (.puchitrad)' })).toBeVisible()
+})
 
 test('PS Vita (en pruebas): juego en .zip, imagen, mando con dos palancas, táctil, sonido y partida guardada (v0.94.0)', async ({ page, browserName }) => {
   test.skip(browserName === 'webkit', SIN_WEBGL_HILO)

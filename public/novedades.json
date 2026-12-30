@@ -1,5 +1,14 @@
 [
   {
+    "version": "0.185.0",
+    "fecha": "30/12/2026",
+    "cambios": [
+      "PS Vita: un juego puede llevar una traducción aparte. Está en sus opciones, en «Traducción».",
+      "Se pone y se quita con un interruptor, sin cambiar el juego ni la partida.",
+      "Si la traducción no es para tu copia, la app lo dice y no toca nada."
+    ]
+  },
+  {
     "version": "0.184.0",
     "fecha": "29/12/2026",
     "cambios": [

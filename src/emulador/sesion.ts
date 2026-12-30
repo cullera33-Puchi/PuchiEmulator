@@ -474,6 +474,7 @@ export class Sesion {
         disco: this.o.juego.disco,
         prestados: juego.disco && ficherosPrestados(juego.id),
         texturas: this.o.texturas,
+        traduccion: juego.traduccion?.puesta ? juego.traduccion.fichero : undefined,
         mando: this.o.mando,
         sistema: this.o.sistema,
         extension: info.extension,

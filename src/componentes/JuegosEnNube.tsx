@@ -155,6 +155,7 @@ export function HojaDescargar({ pedido, alCerrar, alJugar }: { pedido: PedidoDes
               </button>
               <p className="pie-grupo">
                 {juego.enNube?.pack ? `Tenía el pack de texturas «${juego.enNube.pack}»: para volver a ponerlo, el juego tiene que estar en la app. ` : ''}
+                {juego.enNube?.traduccion ? `Tenía la traducción «${juego.enNube.traduccion}»: para volver a ponerla, el juego tiene que estar en la app. ` : ''}
                 Si el fichero es grande, el iPhone tarda un rato en bajarlo de iCloud antes de dárselo a la app.
               </p>
             </>

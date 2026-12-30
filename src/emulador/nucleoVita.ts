@@ -12,11 +12,12 @@ import type { MensajeRegistro } from './ritmoPropio'
 import { desempaquetarTarjeta, empaquetarTarjeta, entradasDeCarpeta, firmaDeCarpeta, TarjetaVacia } from './tarjetaCarpeta'
 import { leerSfo } from '../lib/discoPsp'
 import { indiceDePaquete } from '../lib/paqueteVita'
+import { capasDeFichero, FicheroConCapa } from '../lib/traduccionVita'
 
 /** Solo existe en los hilos, y el proyecto lleva los tipos de una página */
 declare const FileReaderSync: new () => { readAsArrayBuffer(b: Blob): ArrayBuffer }
 
-type LeerWorkerfs = (s: { node: { size: number; contents: Blob; trozo?: { desde: number; datos: Uint8Array } } }, a: Uint8Array, en: number, largo: number, posicion: number) => number
+type LeerWorkerfs = (s: { node: { size: number; contents: Pick<Blob, 'size' | 'slice'>; trozo?: { desde: number; datos: Uint8Array } } }, a: Uint8Array, en: number, largo: number, posicion: number) => number
 
 /** Lo que se lee de una vez del fichero del juego: cada lectura con FileReaderSync cuesta casi lo mismo si es corta */
 const TAM_LECTURA = 256 * 1024
@@ -169,6 +170,10 @@ export class NucleoVita implements NucleoMotor {
   private programasLeidos = -1
   private listaLeida: FicheroSombreadores[] = []
   private tarjetaPuesta = false
+  /** La traducción del juego ya rehecha, si la hay (v0.185.0): se pone antes de `cargarDisco` */
+  traduccion: Blob | null = null
+  /** Si el juego se ha abierto con ella */
+  traducido = false
   private readonly vacia = new TarjetaVacia()
   private partidaLeida: { firma: string; cuando: number; datos: { datos: Uint8Array } | null } | null = null
   private muestras: Int16Array = new Int16Array(0)
@@ -241,7 +246,17 @@ export class NucleoVita implements NucleoMotor {
     const carpeta = `${RAIZ}/vita/ux0/app/${serie}`
     FS.mkdirTree(carpeta)
     FS.filesystems.WORKERFS.stream_ops.read = leerConTrozos
-    FS.mount(FS.filesystems.WORKERFS, { blobs: entradas.map((e) => ({ name: e.ruta, data: paquete.slice(e.desde, e.desde + e.tam) })) }, carpeta)
+    // La traducción (v0.185.0) va encima de los ficheros que cambia; si no es para esta copia, el juego sigue en su idioma
+    const capas = this.traduccion ? await capasDeFichero(this.traduccion).catch(() => []) : []
+    const valen = capas.length > 0 && capas.every((c) => entradas.find((e) => e.ruta === c.ruta)?.tam === c.antes)
+    this.traducido = valen
+    if (this.traduccion) postMessage({ registro: 'Traducción del juego', datos: { traducido: valen ? 1 : 0, ficheros: capas.length } } satisfies MensajeRegistro)
+    const datos = (e: (typeof entradas)[number]) => {
+      const original = paquete.slice(e.desde, e.desde + e.tam)
+      const capa = valen && capas.find((c) => c.ruta === e.ruta)
+      return capa ? new FicheroConCapa(original, this.traduccion!, capa) : original
+    }
+    FS.mount(FS.filesystems.WORKERFS, { blobs: entradas.map((e) => ({ name: e.ruta, data: datos(e) })) }, carpeta)
     return (await this.esperar(this.m.ccall('pv_abrir', 'number', ['string'], [serie], { async: true }))) === 1
   }
 

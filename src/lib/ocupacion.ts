@@ -2,7 +2,7 @@
  * Lo que ocupa cada juego en el iPhone (v0.38.0, Ajustes, Almacenamiento): el juego (la ROM o el
  * disco), sus estados guardados y su partida, de más a menos.
  */
-import type { Juego } from './almacen'
+import { pesoDeMas, type Juego } from './almacen'
 import type { SesionJuego } from './estadisticas'
 import type { Sistema } from './sistemas'
 
@@ -12,6 +12,8 @@ export interface OcupacionJuego {
   bytesJuego: number
   /** El pack de texturas en HD (PSP, v0.90.0) */
   bytesTexturas: number
+  /** La traducción (PS Vita, v0.185.0) */
+  bytesTraduccion: number
   estados: number
   bytesEstados: number
   bytesPartida: number
@@ -28,10 +30,11 @@ export function ocupacionPorJuego(juegos: Juego[], guardado: Map<string, { estad
         juego,
         bytesJuego,
         bytesTexturas: juego.texturas?.tam ?? 0,
+        bytesTraduccion: juego.traduccion?.tam ?? 0,
         estados: g.estados,
         bytesEstados: g.bytesEstados,
         bytesPartida: g.partida,
-        total: bytesJuego + (juego.texturas?.tam ?? 0) + g.bytesEstados + g.partida,
+        total: bytesJuego + pesoDeMas(juego) + g.bytesEstados + g.partida,
       }
     })
     .sort((a, b) => b.total - a.total || a.juego.nombre.localeCompare(b.juego.nombre, 'es'))

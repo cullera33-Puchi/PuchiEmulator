@@ -22,6 +22,7 @@ import {
   leerNota,
   leerPartida,
   listarSesiones,
+  pesoDeMas,
   resumenEstados,
   type EntradaDiario,
   type EstadoJuego,
@@ -42,10 +43,11 @@ import { BorrarEstados, elegibles, nombreDeRanura } from './BorrarEstados'
 import { CapturaEstado } from './CapturaEstado'
 import { HojaCaratula } from './HojaCaratula'
 import { HojaPasar } from './JuegosEnNube'
-import { Hoja, useInterfaz } from './Interfaz'
+import { Hoja, Interruptor, useInterfaz } from './Interfaz'
 import { EtiquetaNota, HojaNota } from './Diario'
 import { EditorNotas } from './Notas'
 import { useTexturasHd } from './TexturasHd'
+import { useTraduccion } from './Traduccion'
 import { admiteParches, consolaDePack, PACKS_DE } from '../lib/packsTexturas'
 
 interface Detalle {
@@ -238,6 +240,12 @@ export function useOpcionesJuego({ alJugar, alCambiar }: Opciones): { abrir: (ju
     avisar('Partida y estados borrados')
   }
 
+  /* ---- Traducción de PS Vita (v0.185.0) ---- */
+  const traduccion = useTraduccion(async (j) => {
+    setDetalle((d) => (d && d.juego.id === j.id ? { ...d, juego: { ...d.juego, traduccion: j.traduccion } } : d))
+    await alCambiar()
+  })
+
   /* ---- Texturas en HD de PSP (v0.90.0) y de PlayStation (v0.104.0) ---- */
   const texturas = useTexturasHd(async (j) => {
     setDetalle((d) => (d && d.juego.id === j.id ? { ...d, juego: { ...d.juego, texturas: j.texturas } } : d))
@@ -394,6 +402,38 @@ export function useOpcionesJuego({ alJugar, alCambiar }: Opciones): { abrir: (ju
               </>
             )}
 
+            {detalle.juego.sistema === 'vita' && detalle.juego.disco && (
+              <>
+                <p className="cabecera-grupo mt-5">Traducción</p>
+                <div className="lista" data-testid="traduccion">
+                  {detalle.juego.traduccion ? (
+                    <>
+                      <div className="fila justify-between gap-3">
+                        <span className="min-w-0 flex-1">
+                          <span className="block truncate">Jugar en {detalle.juego.traduccion.nombre.toLowerCase()}</span>
+                          <span className="block truncate texto-13 text-zinc-500">{tamano(detalle.juego.traduccion.tam)}</span>
+                        </span>
+                        <Interruptor etiqueta={`Jugar en ${detalle.juego.traduccion.nombre.toLowerCase()}`} activo={detalle.juego.traduccion.puesta} alCambiar={(si) => void traduccion.cambiar(detalle.juego, si)} />
+                      </div>
+                      <div className="separador" />
+                      <button className="fila text-acento dark:text-acento-oscuro" onClick={() => traduccion.elegir(detalle.juego)}>
+                        Actualizar la traducción
+                      </button>
+                      <div className="separador" />
+                      <button className="fila text-red-600 dark:text-red-500" onClick={() => void traduccion.quitar(detalle.juego)}>
+                        Quitar la traducción
+                      </button>
+                    </>
+                  ) : (
+                    <button className="fila text-acento dark:text-acento-oscuro" onClick={() => traduccion.elegir(detalle.juego)}>
+                      Añadir una traducción (.puchitrad)
+                    </button>
+                  )}
+                </div>
+                <p className="pie-grupo">El juego no cambia: los textos traducidos van aparte y se quitan cuando quieras. Tu partida vale con y sin ella. Se nota la próxima vez que abras el juego.</p>
+              </>
+            )}
+
             <p className="cabecera-grupo mt-5">Información</p>
             <div className="lista">
               <Dato titulo="Consola" valor={SISTEMAS[detalle.juego.sistema].nombre} />
@@ -432,7 +472,7 @@ export function useOpcionesJuego({ alJugar, alCambiar }: Opciones): { abrir: (ju
                 <div className="lista mt-5">
                   <button className="fila justify-between" onClick={() => setPasar(detalle.juego)}>
                     <span className="text-acento dark:text-acento-oscuro">Pasar a iCloud</span>
-                    <span className="text-zinc-500">{tamano(detalle.juego.tam + (detalle.juego.texturas?.tam ?? 0))}</span>
+                    <span className="text-zinc-500">{tamano(detalle.juego.tam + pesoDeMas(detalle.juego))}</span>
                   </button>
                 </div>
                 <p className="pie-grupo">Libera su sitio en el iPhone. El juego sigue en la biblioteca, con la nube llena, su partida y sus estados. Son tres pasos: guardar una copia en iCloud Drive, comprobarla y quitarlo de la app. Para jugar, tócalo y elige esa copia.</p>
@@ -514,6 +554,7 @@ export function useOpcionesJuego({ alJugar, alCambiar }: Opciones): { abrir: (ju
       {/* Solo con la hoja abierta: las opciones están montadas en el inicio y en la biblioteca a la vez */}
       {detalle && <input ref={selectorPartida} type="file" className="hidden" data-testid="selector-partida" onChange={(e) => void importarPartida(e.target.files?.[0])} />}
 
+      {detalle && traduccion.elementos}
       {detalle && texturas.elementos}
       <HojaPasar
         juego={pasar}

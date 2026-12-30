@@ -3,7 +3,7 @@
  * La ROM se copia en el iPhone (IndexedDB) para no tener que elegirla cada vez; el fichero original
  * se queda donde estaba.
  */
-import { blobDeRom, borrarCaratula, borrarRom, contarEstados, ficherosDelPack, guardarBiosNeoGeo, guardarCaratula, guardarJuego, hayPartida, leerCaratula, leerJuego, leerRomGuardada, limpiarRomsHuerfanas, listarJuegos, modificarJuego, moverRomsAFicheros, quitarJuego, type EnNube, type EstadoJuego, type Juego } from './almacen'
+import { blobDeRom, borrarCaratula, borrarRom, contarEstados, ficherosDeMas, guardarBiosNeoGeo, guardarCaratula, guardarJuego, hayPartida, leerCaratula, leerJuego, leerRomGuardada, limpiarRomsHuerfanas, listarJuegos, modificarJuego, moverRomsAFicheros, pesoDeMas, quitarJuego, type EnNube, type EstadoJuego, type Juego } from './almacen'
 import { agruparDiscos, baseGc, borrarCarpetaDisco, conForma, copiarDisco, copiarJuegoVita, copiarPlanJuntar, discoEnZip, discosQueFaltan, ficheroDelDisco, ficherosDelDisco, formaDelDisco, formaDelGrupo, limpiarDiscosHuerfanos, limpiarSobrasDeDiscos, listaDeDiscos, numeroDeDisco, numeroGc, numerosDeDisco, planJuntar, seLeeEntero, sumaDeDisco, type Disco, type GrupoDisco } from './discos'
 import { reconocerDiscoGc } from './discoGc'
 import { abrirJuegoVita, motivoNoListo } from './juegoVita'
@@ -173,7 +173,7 @@ export async function anadirDisco(g: GrupoDisco, alProgreso?: (fraccion: number)
   const existente = await leerJuego(sha1)
   if (existente && existente.sistema !== g.sistema && existente.disco && (await alEstarEnOtra?.(existente))) {
     // Lo que es de la otra consola (su código, su región o su pack) no pasa; el nombre, la fecha y lo del usuario, sí
-    const { serie: _s, region: _r, texturas: _t, new3ds: _n, ...suyo } = existente
+    const { serie: _s, region: _r, texturas: _t, traduccion: _i, new3ds: _n, ...suyo } = existente
     const juego: Juego = { ...suyo, sistema: g.sistema, titulo: g.titulo ?? '', tam, disco, ...(g.region ? { region: g.region } : {}), ...(g.serie ? { serie: g.serie } : {}) }
     return cambiarCopia(existente, juego)
   }
@@ -491,9 +491,9 @@ export async function huellaDe(datos: Blob[]): Promise<string> {
   return sha1(new Uint8Array(await new Blob(partes).arrayBuffer()))
 }
 
-/** El disco de un juego, sin su pack de texturas */
+/** El disco de un juego, sin su pack de texturas ni su traducción */
 export function discoSinPack(j: Juego): Disco {
-  const pack = new Set(ficherosDelPack(j.texturas))
+  const pack = new Set(ficherosDeMas(j))
   return { ...j.disco!, ficheros: j.disco!.ficheros.filter((n) => !pack.has(n)) }
 }
 
@@ -507,8 +507,8 @@ async function recuerdoDelDisco(j: Juego): Promise<Pick<EnNube, 'huella' | 'form
   return { huella: await huellaDe(datos), forma }
 }
 
-/** Lo que ocupa en el iPhone la copia de un juego: el juego y su pack de texturas */
-export const pesoDescarga = (j: Juego): number => (j.enNube ? 0 : j.tam + (j.texturas?.tam ?? 0))
+/** Lo que ocupa en el iPhone la copia de un juego: el juego, su pack de texturas y su traducción */
+export const pesoDescarga = (j: Juego): number => (j.enNube ? 0 : j.tam + pesoDeMas(j))
 
 /**
  * Quita del iPhone la copia de un juego y lo deja en la biblioteca: la ficha, la carátula, la partida, los estados, las
@@ -526,8 +526,8 @@ export async function quitarDescarga(id: string): Promise<{ juego: Juego; bytes:
     // Puede haber cambiado mientras se leía el disco
     if (ahora.enNube || !ahora.copiaNube || ahora.disco?.carpeta !== antes.disco?.carpeta || ahora.disco?.ficheros.length !== antes.disco?.ficheros.length) return ahora
     quitado = true
-    const { disco: _d, texturas, ...j } = ahora
-    return { ...j, enNube: { fecha: Date.now(), ...recuerdo, ...(discos > 1 ? { discos } : {}), ...(texturas ? { pack: texturas.nombre } : {}) } }
+    const { disco: _d, texturas, traduccion, ...j } = ahora
+    return { ...j, enNube: { fecha: Date.now(), ...recuerdo, ...(discos > 1 ? { discos } : {}), ...(texturas ? { pack: texturas.nombre } : {}), ...(traduccion ? { traduccion: traduccion.nombre } : {}) } }
   })
   if (!juego || !quitado) return null
   if (antes.disco) await borrarCarpetaDisco(antes.disco.carpeta)
@@ -692,7 +692,7 @@ export async function limpiarDiscosQuitados(): Promise<void> {
   const enUso = new Set(juegos.flatMap((j) => (j.disco ? [j.disco.carpeta] : j.enNube ? [carpetaPrestada(j.id)] : [])))
   const borrados = await limpiarDiscosHuerfanos(enUso)
   if (borrados) registrar('info', 'Discos de juegos quitados borrados', { borrados })
-  const sobras = await limpiarSobrasDeDiscos(juegos.flatMap((j) => (j.disco ? [{ carpeta: j.disco.carpeta, ficheros: [...j.disco.ficheros, ...ficherosDelPack(j.texturas)] }] : [])))
+  const sobras = await limpiarSobrasDeDiscos(juegos.flatMap((j) => (j.disco ? [{ carpeta: j.disco.carpeta, ficheros: [...j.disco.ficheros, ...ficherosDeMas(j)] }] : [])))
   if (sobras) registrar('info', 'Copias a medias borradas', { ficheros: sobras })
 }
 

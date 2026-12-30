@@ -1012,6 +1012,27 @@ export async function copiarJuegoVita(ficheros: File[], alProgreso?: (fraccion: 
   }
 }
 
+/** Rehace con los ficheros del juego los de una traducción y los deja en su carpeta (v0.185.0). Si falla, no deja nada */
+export async function traducirJuegoVita(d: Disco, fichero: File, nombre: string, alProgreso?: (fraccion: number) => void): Promise<{ nombre: string; tam: number }> {
+  const hilo = new Worker(new URL('./discos.worker.ts', import.meta.url), { type: 'module' })
+  try {
+    return await new Promise((resolver, rechazar) => {
+      hilo.onmessage = (e: MessageEvent<{ progreso: number; total: number } | { hecho: { nombre: string; tam: number } } | { error: string }>) => {
+        if ('progreso' in e.data) alProgreso?.(e.data.total ? e.data.progreso / e.data.total : 1)
+        else if ('hecho' in e.data) resolver(e.data.hecho)
+        else rechazar(new Error(e.data.error))
+      }
+      hilo.onerror = (e) => rechazar(new Error(e.message || 'El hilo de los discos no ha arrancado'))
+      hilo.postMessage({ orden: 'traducir', carpeta: d.carpeta, fichero, nombre })
+    })
+  } catch (e) {
+    await borrarFicherosDelDisco(d.carpeta, [nombre])
+    throw e
+  } finally {
+    hilo.terminate()
+  }
+}
+
 /**
  * Copia un disco a su carpeta, con el SHA-1 de sus datos (los BIN o el CHD, no la hoja). Si falla a
  * medias, no deja la carpeta.

@@ -7,8 +7,10 @@ import { Crc32 } from './crc32'
 import { CARPETA_DISCOS, type FicheroEscrito } from './discos'
 import { CARPETA_ROMS } from './romsFichero'
 import { abrirJuegoVita } from './juegoVita'
-import { finalDePaquete, idDeVita, PAQUETE_VITA, sobraDelJuego, type EntradaPaquete } from './paqueteVita'
+import { finalDePaquete, idDeVita, indiceDePaquete, PAQUETE_VITA, sobraDelJuego, type EntradaPaquete } from './paqueteVita'
 import { Sha1 } from './sha1'
+import { leerSfo } from './discoPsp'
+import { finalDeCapas, leerTraduccion, rehacerTraduccion } from './traduccionVita'
 
 const TROZO = 8 * 1024 * 1024
 
@@ -135,6 +137,46 @@ async function copiarVita(o: { carpeta: string; ficheros: File[]; rutas?: string
   }
 }
 
+/** La traducción de un juego de PS Vita (v0.185.0): los ficheros que cambian, rehechos con los suyos, en uno solo */
+async function traducirVita(o: { carpeta: string; fichero: File; nombre: string }): Promise<void> {
+  try {
+    const t = await leerTraduccion(o.fichero)
+    const raiz = await (await navigator.storage.getDirectory()).getDirectoryHandle(CARPETA_DISCOS)
+    const carpeta = await raiz.getDirectoryHandle(o.carpeta)
+    const paquete = await (await carpeta.getFileHandle(PAQUETE_VITA)).getFile()
+    const entradas = await indiceDePaquete(paquete)
+    const sfo = entradas.find((e) => e.ruta.toLowerCase() === 'sce_sys/param.sfo')
+    const serie = sfo ? String(leerSfo(new Uint8Array(await paquete.slice(sfo.desde, sfo.desde + sfo.tam).arrayBuffer())).TITLE_ID ?? '') : ''
+    const fichero = await carpeta.getFileHandle(o.nombre, { create: true })
+    const acceso = await (fichero as unknown as { createSyncAccessHandle(): Promise<AccesoSincrono> }).createSyncAccessHandle()
+    let en = 0
+    const anotar = (d: Uint8Array) => {
+      let escrito = 0
+      while (escrito < d.length) {
+        const n = acceso.write(d.subarray(escrito), { at: en + escrito })
+        if (!(n > 0)) throw new DOMException('Sin espacio', 'QuotaExceededError')
+        escrito += n
+      }
+      en += d.length
+    }
+    try {
+      await acceso.truncate(0)
+      let ultimo = 0
+      const capas = await rehacerTraduccion(t, paquete, entradas, serie, anotar, (hecho, total) => {
+        if (hecho - ultimo >= 50 || hecho === total) self.postMessage({ progreso: (ultimo = hecho), total })
+      })
+      anotar(finalDeCapas(capas))
+      await acceso.flush()
+    } finally {
+      await acceso.close()
+    }
+    self.postMessage({ hecho: { nombre: t.nombre, tam: en } })
+  } catch (err) {
+    const error = err as DOMException
+    self.postMessage({ error: error?.name === 'QuotaExceededError' ? 'No cabe en el iPhone: libera espacio y vuelve a intentarlo.' : (error?.message ?? String(err)) })
+  }
+}
+
 /** Si aquí se pueden escribir ficheros de la app (el WebKit de Linux de las pruebas, no) */
 async function sePuede(): Promise<boolean> {
   try {
@@ -145,10 +187,11 @@ async function sePuede(): Promise<boolean> {
   }
 }
 
-self.onmessage = async (e: MessageEvent<Orden | { orden: 'vita'; carpeta: string; ficheros: File[]; rutas?: string[] } | { orden: 'probar' } | { orden: 'rom'; id: string; datos: ArrayBuffer }>) => {
+self.onmessage = async (e: MessageEvent<Orden | { orden: 'vita'; carpeta: string; ficheros: File[]; rutas?: string[] } | { orden: 'traducir'; carpeta: string; fichero: File; nombre: string } | { orden: 'probar' } | { orden: 'rom'; id: string; datos: ArrayBuffer }>) => {
   if (e.data.orden === 'probar') return self.postMessage({ listo: await sePuede() })
   if (e.data.orden === 'rom') return atenderRom(e.data)
   if (e.data.orden === 'vita') return copiarVita(e.data)
+  if (e.data.orden === 'traducir') return traducirVita(e.data)
   const o = e.data
   try {
     const raiz = o.soloSuma ? null : await (await navigator.storage.getDirectory()).getDirectoryHandle(CARPETA_DISCOS, { create: true })

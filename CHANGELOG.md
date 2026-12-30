@@ -1,5 +1,16 @@
 # Cambios
 
+## 0.185.0 (30/12/2026)
+
+Traducciones en PS Vita, para jugar a Persona 4 Golden en español (petición del usuario). La traducción no va en la app ni en el repositorio: es un fichero aparte que elige el usuario.
+
+**PS Vita**
+
+- «Traducción» en las opciones del juego: «Añadir una traducción (.puchitrad)», un interruptor para jugar con ella o en el idioma del juego, actualizarla por otra más nueva y quitarla.
+- El fichero solo lleva las diferencias. La app las aplica en el iPhone sobre los ficheros del propio juego y deja el resultado aparte: el juego no cambia y la partida vale con y sin traducción.
+- Cada trozo rehecho se comprueba con su suma. Si la traducción es para otro juego o para otra versión, la app lo dice y no toca nada.
+- El espacio que ocupa sale en Almacenamiento, y al quitar la descarga de un juego la app recuerda que la tenía.
+
 ## 0.184.0 (29/12/2026)
 
 Persona 4 Golden (PS Vita), con el registro de 14 minutos del usuario (v0.183.0): el juego va a 30 imágenes por segundo, salvo en la calle comercial, a 25, y con paradas de 0,4 a 1,7 segundos al entrar en zonas nuevas.

@@ -1242,6 +1242,15 @@ export function Ajustes({ alVolver }: { alVolver: () => void }) {
                 <span>{ocupacionElegida.juego.disco ? 'Disco' : 'Juego'}</span>
                 <span className="text-zinc-500">{ocupacionElegida.juego.enNube ? 'En iCloud' : tamano(ocupacionElegida.bytesJuego)}</span>
               </div>
+              {ocupacionElegida.bytesTraduccion > 0 && (
+                <>
+                  <div className="separador" />
+                  <div className="fila justify-between">
+                    <span>Traducción</span>
+                    <span className="text-zinc-500">{tamano(ocupacionElegida.bytesTraduccion)}</span>
+                  </div>
+                </>
+              )}
               {ocupacionElegida.bytesTexturas > 0 && (
                 <>
                   <div className="separador" />

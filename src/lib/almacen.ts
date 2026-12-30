@@ -45,6 +45,8 @@ export interface Juego {
   new3ds?: boolean
   /** PSP (v0.90.0): el pack de texturas en HD, en la carpeta del disco con el nombre `fichero` */
   texturas?: PackGuardado
+  /** PS Vita (v0.185.0): la traducción, en la carpeta del disco con el nombre `fichero`. Los ficheros del juego no cambian */
+  traduccion?: TraduccionGuardada
   /**
    * El juego está en iCloud o donde el usuario tenga su fichero, y no en el iPhone (v0.125.0): aquí solo
    * queda su ficha, sin `disco` ni ROM. Para jugar se vuelve a elegir el fichero, que se reconoce por su SHA-1
@@ -62,6 +64,8 @@ export interface EnNube {
   discos?: number
   /** El pack de texturas que se quitó con la descarga */
   pack?: string
+  /** La traducción que se quitó con la descarga (v0.185.0) */
+  traduccion?: string
   /** Para reconocer el fichero al momento, sin leerlo entero (v0.136.0, `huellaDe`) */
   huella?: string
   /** Cómo estaba su disco en la app, con sus hojas y sus .sbi, para dejarlo igual al volver (v0.136.0) */
@@ -80,8 +84,22 @@ export interface PackGuardado extends PackTexturas {
   cambioDibujo?: boolean
 }
 
+/** Una traducción guardada con su juego (v0.185.0); con `puesta` a false, el juego se abre en su idioma */
+export interface TraduccionGuardada {
+  fichero: string
+  nombre: string
+  tam: number
+  puesta: boolean
+}
+
 /** Los ficheros de un pack en la carpeta del juego: el principal y los que van encima */
 export const ficherosDelPack = (t?: Pick<PackGuardado, 'fichero' | 'parches'>): string[] => (t ? [t.fichero, ...(t.parches ?? []).map((p) => p.fichero)] : [])
+
+/** Todo lo que hay en la carpeta de un juego que no es su disco: el pack de texturas y la traducción (v0.185.0) */
+export const ficherosDeMas = (j: Pick<Juego, 'texturas' | 'traduccion'>): string[] => [...ficherosDelPack(j.texturas), ...(j.traduccion ? [j.traduccion.fichero] : [])]
+
+/** Lo que ocupa todo eso */
+export const pesoDeMas = (j: Pick<Juego, 'texturas' | 'traduccion'>): number => (j.texturas?.tam ?? 0) + (j.traduccion?.tam ?? 0)
 
 /**
  * «probando» (v0.153.0, decisión del usuario): lo que se ha abierto. «jugando» es solo lo que él marca como que juega de

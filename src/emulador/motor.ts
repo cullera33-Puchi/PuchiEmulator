@@ -52,6 +52,8 @@ export interface ConfigMotor {
    * GameCube (v0.133.0), también los que van encima y el código del juego
    */
   texturas?: { fichero: string; parches?: string[]; pack: PackTexturas; escala: number; serie?: string }
+  /** PS Vita (v0.185.0): el fichero de la traducción puesta, en la carpeta del disco */
+  traduccion?: string
   /** Tipo de mando del puerto 1, si no es el normal (PlayStation con palancas: DualShock, v0.38.0) */
   mando?: number
   /** Ficheros para /sistema antes de cargar (la BIOS de PlayStation del usuario, v0.37.0) */
@@ -321,6 +323,8 @@ export class Motor {
       const hay = ficheros.filter((f) => f !== null)
       if (hay.length) nucleo.ponerTexturas({ ficheros: hay, consola: nucleo instanceof NucleoPlay ? 'ps2' : 'gc', serie, escala })
     }
+    // Sin ella (borrada o dañada), el juego se abre en su idioma
+    if (c.traduccion && c.disco && nucleo instanceof NucleoVita) nucleo.traduccion = await ficheroDelDisco(c.disco, c.traduccion).catch(() => null)
     const ficheros = c.disco ? (c.prestados ?? (await ficherosDelDisco(c.disco))) : []
     // El disco, leído por adelantado en su propio hilo (v0.133.0). La PS Vita lee el suyo a su manera
     abierto.lector = c.disco && nucleo.ponerLector ? await abrirLector(ficheros, [CARPETA_DISCOS, c.disco.carpeta], candadoPuesto()) : null
