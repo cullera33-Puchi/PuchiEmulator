@@ -312,6 +312,19 @@ struct PuchiPrueba {
                         cpu.puchi_->ver((CODIGO + i) | esThumb);
                     cpu.puchi_->calientes = {CODIGO | static_cast<u32>(esThumb)};
                     cpu.puchi_->veces.clear();
+                    // Algunas instrucciones, con su llamada dentro; y en la mitad de los programas, páginas que el código
+                    // traducido no puede tocar: tiene que salir, hacerlo el intérprete y seguir (v0.190.0)
+                    cpu.puchi_->lentas.clear();
+                    cpu.puchi_->salidas.clear();
+                    for (int i = a(4) == 0 ? 20 : 0; i > 0; i--)
+                        cpu.puchi_->lentas.insert((CODIGO + a(esThumb ? 0x80 : 0x40) * (esThumb ? 2 : 4)) | static_cast<u32>(esThumb));
+                    static std::vector<u8*> sombra(1 << 20);
+                    u8** const deVerdad = cpu.state_.page_pointers;
+                    sombra[CODIGO >> 12] = deVerdad[CODIGO >> 12];
+                    sombra[(CODIGO >> 12) + 1] = deVerdad[(CODIGO >> 12) + 1];
+                    const bool vigiladas = a(2);
+                    for (int i = 0; i < 4; i++)
+                        sombra[(DATOS >> 12) + i] = vigiladas && a(2) ? nullptr : deVerdad[(DATOS >> 12) + i];
                     cpu.puchi_->traducir(cpu);
                     const auto* x = cpu.puchi_->buscar(CODIGO | esThumb);
                     if (!x) {
@@ -321,8 +334,27 @@ struct PuchiPrueba {
                     }
                     const int trozo = a(3) == 0 ? 40 : 1000000;
                     for (int k = 0; k < 100000 && (cpu.state_.PC() & ~1u) != FIN_ && x; k++) {
+                        cpu.state_.page_pointers = sombra.data();
                         const s32 q = reinterpret_cast<s32 (*)(InterpreterState*, u32, s32)>(static_cast<uintptr_t>(x->casilla))(&cpu.state_, x->numero, trozo);
                         ticks += trozo - q;
+                        cpu.state_.page_pointers = deVerdad;
+                        if (puchiSalida) {
+                            salidas++;
+                            if (puchiSalida != (cpu.state_.PC() | (cpu.state_.thumb_mode ? 1u : 0u))) {
+                                printf("salida mal %u\n", semilla + v);
+                                malas++;
+                            }
+                            puchiSalida = 0;
+                            // Hasta que se pueda volver a entrar
+                            do {
+                                bool acierto;
+                                const u32 pc = cpu.state_.PC();
+                                BasicBlock* b = cpu.cache_.LookupOrAllocate(pc, acierto);
+                                if (!acierto)
+                                    cpu.DecodeBlockInto(b, pc);
+                                ticks += cpu.ExecuteBlock(b);
+                            } while ((cpu.state_.PC() & ~1u) != FIN_ && !cpu.puchi_->buscar(cpu.state_.PC() | (cpu.state_.thumb_mode ? 1 : 0)));
+                        }
                         cpu.state_.lazy_flags.Materialize();
                         x = cpu.puchi_->buscar(cpu.state_.PC() | (cpu.state_.thumb_mode ? 1 : 0));
                     }
@@ -371,7 +403,7 @@ struct PuchiPrueba {
                 printf("\n");
             }
         }
-        printf("dudosas por NaN: %d\n", dudosas);
+        printf("dudosas por NaN: %d, salidas: %d\n", dudosas, salidas);
         puchiAjustes[0] = ajuste;
         puchiAjustes[1] = 60;
         cpu.memory_.SetCurrentPageTable(antesMemoria);
@@ -526,7 +558,13 @@ struct PuchiPrueba {
         cpu.state_ = antes;
         return malas;
     }
-    int sobran = 0;
+    int sobran = 0, salidas = 0;
+    int donde(int que, u32 k) {
+        const auto* e = que < 2 ? cpu.puchi_->buscar(k) : nullptr;
+        const u32 v[] = {e ? e->casilla : 0, e ? e->numero : 0, static_cast<u32>(reinterpret_cast<uintptr_t>(&cpu.state_)),
+                         static_cast<u32>(reinterpret_cast<uintptr_t>(&puchiSalida)), E_REGS, E_THUMB, E_FOP, E_FR, E_FA, E_FB, E_FNZCV};
+        return static_cast<int>(v[que]);
+    }
 };
 } // namespace Core::FastInterp
 
@@ -540,4 +578,10 @@ extern "C" __attribute__((used, export_name("puchi_prueba_recarga"))) int puchi_
     auto& cpu = static_cast<Core::FastInterp::ARM_FastInterp&>(Core::System::GetInstance().GetCore(0));
     Core::FastInterp::PuchiPrueba p(cpu);
     return p.recarga();
+}
+
+// Para sacar el código traducido y repetirlo suelto (3ds/com/saca.mjs): dónde está cada cosa
+extern "C" __attribute__((used, export_name("puchi_donde"))) int puchi_donde(int que, u32 clave) {
+    auto& cpu = static_cast<Core::FastInterp::ARM_FastInterp&>(Core::System::GetInstance().GetCore(0));
+    return Core::FastInterp::PuchiPrueba(cpu).donde(que, clave);
 }

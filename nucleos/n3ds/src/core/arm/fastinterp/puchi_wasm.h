@@ -16,7 +16,7 @@ struct PageTable;
 
 struct PuchiMedidas3ds {
     u32 regiones = 0, vivas = 0, bloques = 0, instrucciones = 0, invalidadas = 0, modulos = 0, kb = 0;
-    u32 entradas = 0, interpretados = 0, vaciados = 0, pasos = 0, vectores = 0, rechazados = 0;
+    u32 entradas = 0, interpretados = 0, vaciados = 0, pasos = 0, vectores = 0, rechazados = 0, salidas = 0, rehechas = 0;
     double ms = 0, mTicksTraducido = 0, mTicksInterprete = 0;
 };
 extern PuchiMedidas3ds puchiMedidas;
@@ -24,6 +24,8 @@ extern int puchiAjustes[16];
 // Cuándo se entró por última vez en cada región, por su sitio en la tabla de funciones (v0.188.0)
 extern std::vector<u32> puchiUsos;
 extern u32 puchiAhora;
+// La instrucción en la que se ha dejado una región porque su acceso no va a la memoria corriente, o 0 (v0.190.0)
+extern u32 puchiSalida;
 
 namespace Core::FastInterp {
 class ARM_FastInterp;
@@ -56,6 +58,7 @@ struct PuchiEspacio {
     struct Region {
         std::shared_ptr<Modulo> modulo;
         u32 casilla;
+        u32 primera = 0;
         std::vector<u32> entradas;             // claves
         std::vector<std::pair<u32, u32>> rangos; // de código, para invalidar
         std::vector<std::unique_ptr<BasicBlock>> pasos;
@@ -112,6 +115,9 @@ struct PuchiEspacio {
     void traducir(ARM_FastInterp& cpu);
     void enterrar();
     std::vector<u32> muertas;
+    void salida(u32 k);
+    std::unordered_map<u32, u32> salidas;
+    std::unordered_set<u32> lentas; // las que llevan la llamada dentro
 };
 
 std::shared_ptr<PuchiEspacio> PuchiEspacioDe(const std::shared_ptr<Memory::PageTable>& tabla);

@@ -8,6 +8,7 @@
 //   está en la región con una tabla pequeña y, si no, salen.
 // - La función nunca llama a otra región: devuelve los ciclos que le quedan, con la dirección en r15.
 // - Los indicadores (NZCV) no se calculan al vuelo: se guarda de qué operación salen y se usan al preguntar.
+#include "common/puchi_reloj.h"
 #include "core/arm/fastinterp/puchi_wasm.h"
 
 #if defined(__EMSCRIPTEN__)
@@ -25,10 +26,11 @@
 #include "core/memory.h"
 
 PuchiMedidas3ds puchiMedidas;
-// 0: traducir, 1: veces, 2: bloques por región, 3: instrucciones por región, 4: tope de código (MB)
-int puchiAjustes[16] = {1, 60, 96, 3000, 48};
+// 0: traducir, 1: veces, 2: bloques por región, 3: instrucciones por región, 4: tope de código (MB), 5: salir en los accesos raros
+int puchiAjustes[16] = {1, 60, 96, 3000, 48, 1};
 std::vector<u32> puchiUsos;
 u32 puchiAhora = 0;
+u32 puchiSalida = 0;
 
 EM_JS_DEPS(puchi_traductor, "$wasmTable");
 EM_JS(void, puchiQuitarFunciones, (const u32* p, int n), {
@@ -320,6 +322,7 @@ constexpr u32 desp(std::size_t x) {
     return static_cast<u32>(x);
 }
 const u32 E_REGS = desp(offsetof(InterpreterState, regs));
+const u32 E_PAGINAS = desp(offsetof(InterpreterState, page_pointers));
 const u32 E_VFP = desp(offsetof(InterpreterState, vfp_regs));
 const u32 E_FPSCR = desp(offsetof(InterpreterState, fpscr));
 const u32 E_FPEXC = desp(offsetof(InterpreterState, fpexc));
@@ -344,12 +347,11 @@ struct Traductor {
     PuchiEspacio::Region* region = nullptr;
     std::vector<PuchiBloque> bloques;
     std::map<u32, int> porClave;
-    u32 paginas = 0; // dirección de la tabla de punteros
 
     Codigo c;
     std::vector<u8> locales;
     int locR[16], locS[32];
-    int lN, lZ, lC, lV, lFp, lA, lB, lP, lQ, lPc, lL;
+    int lN, lZ, lC, lV, lFp, lA, lB, lP, lQ, lPc, lL, lTabla, lFuera;
     static constexpr int lEstado = 0, lEntrada = 1, lCiclos = 2;
     u32 usaR = 0, ponR = 0, usaS = 0, ponS = 0;
     bool usaFlags = false, ponFlags = false, usaFp = false;
@@ -817,15 +819,60 @@ struct Traductor {
     }
 
     // ---- Memoria ----
-    // Con la dirección en la pila. pagina(): deja el puntero de la página en lP y la dirección en lA
+    // Con la dirección en la pila. pagina(): deja el puntero de la página en lP y la dirección en lA. La tabla va sumada y no en
+    // el desplazamiento: Safari comprueba aparte los de más de 8 MB, con cinco o seis instrucciones más en cada acceso
     void pagina() {
         tee(lA);
         c.i32(12);
         c.op(SHR_U);
         c.i32(2);
         c.op(SHL);
-        c.mem(L32, 2, paginas);
+        get(lTabla);
+        c.op(ADD);
+        c.mem(L32, 2, 0);
         tee(lP);
+    }
+    // Lo que no es memoria corriente (páginas que vigila la tarjeta gráfica, registros) no se puede hacer aquí (v0.190.0). Hasta la
+    // v0.189.0 se llamaba a una función en medio, y con una llamada, aunque no se haga casi nunca, el compilador final de
+    // Safari guarda en la pila casi todos los registros. Ahora la región se deja en esa instrucción y la hace el intérprete.
+    // Las que salen a menudo (`PuchiEspacio::salida`) se rehacen con la llamada de antes
+    const std::unordered_set<u32>* lentas = nullptr;
+    u32 esta = 0, resto = 0; // la clave de la instrucción y los ciclos del bloque desde ella
+    bool lenta = false, comprobada = false;
+    void fuera() { // con «no se puede» en la pila
+        abrir(SI);
+        const Pieza guarda[4] = {fNZ, fC, fV, fFP};
+        // Devolver los ciclos y avisar se hacen una sola vez, al final de la función: hay una de estas salidas en cada acceso
+        c.i32(resto + 1);
+        set(lFuera);
+        aPcFijo(esta);
+        salir();
+        fNZ = guarda[0];
+        fC = guarda[1];
+        fV = guarda[2];
+        fFP = guarda[3];
+        cerrar();
+    }
+    void comprobar() { // con la dirección en la pila
+        pagina();
+        c.op(EQZ);
+        fuera();
+    }
+    void comprobarVarias(int palabras) { // y se queda en lB
+        tee(lB);
+        pagina();
+        c.op(EQZ);
+        get(lB);
+        get(lB);
+        c.i32(palabras * 4 - 4);
+        c.op(ADD);
+        c.op(XOR);
+        c.i32(12);
+        c.op(SHR_U);
+        c.op(OR);
+        fuera();
+        enPagina();
+        set(lP);
     }
     void enPagina() {
         get(lP);
@@ -836,6 +883,13 @@ struct Traductor {
     }
     // Deja el valor en la pila
     void leer(u8 op, int alin, int ayuda) {
+        if (!lenta) {
+            if (!comprobada)
+                comprobar();
+            enPagina();
+            c.mem(op, 0, 0);
+            return;
+        }
         pagina();
         abrir(SI, I32);
         enPagina();
@@ -851,6 +905,12 @@ struct Traductor {
         (void)alin;
     }
     void leerF() {
+        if (!lenta) {
+            comprobar();
+            enPagina();
+            c.mem(LF32, 0, 0);
+            return;
+        }
         pagina();
         abrir(SI, F32);
         enPagina();
@@ -864,6 +924,14 @@ struct Traductor {
     // Dirección en la pila; el valor lo pone la función
     template <typename F>
     void escribir(u8 op, int ayuda, F valor) {
+        if (!lenta) {
+            if (!comprobada)
+                comprobar();
+            enPagina();
+            valor();
+            c.mem(op, 0, 0);
+            return;
+        }
         pagina();
         abrir(SI);
         enPagina();
@@ -879,6 +947,13 @@ struct Traductor {
     template <typename R, typename L>
     void serie(int palabras, R rapido, L lento) {
         // en la pila, la dirección
+        if (!lenta) {
+            if (!comprobada)
+                comprobarVarias(palabras);
+            for (int i = 0; i < palabras; i++)
+                rapido(i);
+            return;
+        }
         tee(lB);
         pagina();
         c.op(EQZ);
@@ -1141,8 +1216,10 @@ struct Traductor {
             c.op(SHR_U);
             c.i32(3);
             c.op(SHL);
+            c.i32(dirTabla);
+            c.op(ADD);
             tee(lA);
-            c.mem(L32, 2, dirTabla);
+            c.mem(L32, 2, 0);
             get(lPc);
             c.op(EQ);
             get(lCiclos);
@@ -1152,7 +1229,7 @@ struct Traductor {
             abrir(SI);
             asentar(vivosTabla);
             get(lA);
-            c.mem(L32, 2, dirTabla + 4);
+            c.mem(L32, 2, 4);
             set(lEntrada);
             br(etqBucle);
             cerrar();
@@ -1212,9 +1289,21 @@ void Traductor::cargaGuarda(const PuchiInstr& i, u8 op, int ayuda, bool guarda) 
             }
             return (d.ls.flags & 1) ? ADD : SUB;
         };
+        // Si hay que salir, los registros tienen que estar como antes de la instrucción
+        const auto antesDeCambiar = [&] {
+            if (lenta)
+                return;
+            val(efectiva);
+            if (par)
+                comprobarVarias(2);
+            else
+                comprobar();
+            comprobada = true;
+        };
         gr(rn);
         if (d.ls.mode == AddrMode::PostIndex) {
             efectiva = guardarTmp();
+            antesDeCambiar();
             val(efectiva);
             c.op(desplazamiento());
             pr(rn);
@@ -1222,17 +1311,19 @@ void Traductor::cargaGuarda(const PuchiInstr& i, u8 op, int ayuda, bool guarda) 
             c.op(desplazamiento());
             if (d.ls.mode == AddrMode::PreIndex) {
                 efectiva = guardarTmp();
+                antesDeCambiar();
                 val(efectiva);
                 pr(rn);
             } else if (par)
                 efectiva = guardarTmp();
         }
-        if (!efectiva.fijo && !par)
+        if (!efectiva.fijo && !par && !comprobada)
             val(efectiva);
     }
     if (par) {
         const int otro = d.ls.rt2;
-        val(efectiva);
+        if (!comprobada)
+            val(efectiva);
         serie(2,
               [&](int k) {
                   if (guarda) {
@@ -1616,6 +1707,13 @@ bool Traductor::entero(const PuchiInstr& i) {
                 rs.push_back(r);
         const Valor base = copia(rn);
         if (o == O::ThumbPush) { // la base cambia antes
+            if (!lenta && !rs.empty()) {
+                val(base);
+                c.i32(static_cast<u32>(antes));
+                c.op(ADD);
+                comprobarVarias(static_cast<int>(rs.size()));
+                comprobada = true;
+            }
             val(base);
             c.i32(static_cast<u32>(d.lsm.wb_delta));
             c.op(ADD);
@@ -1623,10 +1721,12 @@ bool Traductor::entero(const PuchiInstr& i) {
             vuelve = false;
         }
         if (!rs.empty()) {
-            val(base);
-            if (antes) {
-                c.i32(static_cast<u32>(antes));
-                c.op(ADD);
+            if (!comprobada) {
+                val(base);
+                if (antes) {
+                    c.i32(static_cast<u32>(antes));
+                    c.op(ADD);
+                }
             }
             serie(static_cast<int>(rs.size()),
                   [&](int k) {
@@ -1975,6 +2075,13 @@ bool Traductor::vfp(const PuchiInstr& i) {
     case O::VldrS: dirV(); leerF(); ps(sd); return true;
     case O::VstrS:
         dirV();
+        if (!lenta) {
+            comprobar();
+            enPagina();
+            gs(sd);
+            c.mem(EF32, 0, 0);
+            return true;
+        }
         pagina();
         abrir(SI);
         enPagina();
@@ -2043,6 +2150,7 @@ bool Traductor::vfp(const PuchiInstr& i) {
 
 bool Traductor::instruccion(const PuchiInstr& i) {
     tuberia = i.tuberia;
+    comprobada = false;
     if (!entero(i) && !vfp(i))
         paso(i);
     return true;
@@ -2104,15 +2212,23 @@ void Traductor::bloque(int n) {
         c.op(SUB);
         set(lCiclos);
     }
+    // Cada instrucción, dónde está y lo que queda del bloque desde ella
+    resto = b.ticks;
+    const auto apunta = [&](const PuchiInstr& i) {
+        esta = i.pc | (thumb ? 1 : 0);
+        lenta = !puchiAjustes[5] || (lentas && lentas->count(esta));
+    };
     auto termina = [&](const PuchiInstr& i) { return saltoFijo(i.d, thumb) || saltaPorRegistro(i.d); };
     for (std::size_t k = 0; k < b.ins.size();) {
         const PuchiInstr& i = b.ins[k];
         if (!conCondicion(i.d)) {
+            apunta(i);
             if (termina(i)) {
                 terminal(i);
                 return;
             }
             instruccion(i);
+            resto -= i.d.ticks;
             k++;
             continue;
         }
@@ -2133,10 +2249,12 @@ void Traductor::bloque(int n) {
         abrir(SI);
         condicional = true;
         for (; k < m; k++) {
+            apunta(b.ins[k]);
             if (termina(b.ins[k]))
                 terminal(b.ins[k]);
             else
                 instruccion(b.ins[k]);
+            resto -= b.ins[k].d.ticks;
         }
         condicional = false;
         cerrar();
@@ -2372,6 +2490,8 @@ Codigo Traductor::funcion() {
     lB = local(I32);
     lP = local(I32);
     lQ = local(I32);
+    lTabla = local(I32);
+    lFuera = local(I32);
     lPc = local(I32);
     lL = local(I64);
     etqBloque.assign(bloques.size(), 0);
@@ -2384,6 +2504,20 @@ Codigo Traductor::funcion() {
     cerrar();
     c.op(UNREACH);
     cerrar();
+    // Se ha dejado en un acceso que hará el intérprete
+    c.op(LGET, lFuera);
+    c.op(SI);
+    c.op(VACIO);
+    c.op(LGET, lCiclos);
+    c.op(LGET, lFuera);
+    c.op(ADD);
+    c.i32(1);
+    c.op(SUB);
+    c.op(LSET, lCiclos);
+    c.i32(static_cast<u32>(reinterpret_cast<uintptr_t>(&puchiSalida)));
+    c.op(LGET, lPc);
+    c.mem(E32, 2, 0);
+    c.op(FIN);
 
     Codigo f, l;
     int grupos = 0;
@@ -2408,6 +2542,9 @@ Codigo Traductor::funcion() {
         f.op(LGET, loc);
         f.mem(op, 2, d);
     };
+    f.op(LGET, lEstado);
+    f.mem(L32, 2, E_PAGINAS);
+    f.op(LSET, lTabla);
     for (int r = 0; r < 15; r++)
         if (((usaR | ponR) >> r) & 1)
             lee(L32, E_REGS + 4 * r, locR[r]);
@@ -2719,6 +2856,41 @@ void PuchiEspacio::quitar(Region& r) {
     regiones.pop_back(); // r ya no existe
 }
 
+// Una región se ha dejado en un acceso que no era a la memoria corriente. A las dieciséis veces, esa instrucción se queda con su
+// llamada
+void PuchiEspacio::salida(u32 k) {
+    puchiMedidas.salidas++;
+    if (++salidas[k] < 16)
+        return;
+    lentas.insert(k);
+    puchiMedidas.rehechas++;
+    const auto it = porPagina.find(k >> 12);
+    if (it == porPagina.end())
+        return;
+    const u32 pc = k & ~1u;
+    std::vector<Region*> suyas;
+    for (Region* r : it->second)
+        for (const auto& [a, b] : r->rangos)
+            if (pc >= a && pc < b) {
+                suyas.push_back(r);
+                break;
+            }
+    for (Region* r : suyas) {
+        // Las demás que ya han salido alguna vez de la misma región, de paso
+        for (const auto& [a, b] : r->rangos)
+            for (u32 p = a; p < b; p += 2)
+                for (u32 t : {0u, 1u}) {
+                    const auto s = salidas.find(p | t);
+                    if (s != salidas.end() && s->second > 1)
+                        lentas.insert(p | t);
+                }
+        for (u32 e : r->entradas)
+            veces.erase(e);
+        calientes.push_back(r->primera);
+        quitar(*r);
+    }
+}
+
 void PuchiEspacio::invalidar(u32 desde, u32 largo) {
     const u64 hasta = std::min<u64>(static_cast<u64>(desde) + largo, 1ull << 32);
     if (!largo)
@@ -2778,10 +2950,13 @@ void PuchiEspacio::invalidar(u32 desde, u32 largo) {
         std::erase_if(veces, dentro);
         std::erase_if(tiradas, dentro);
         std::erase_if(destinos, dentro);
+        std::erase_if(salidas, dentro);
+        std::erase_if(lentas, [&](u32 k) { return k < hasta && k >= desde; });
     }
 }
 
 void PuchiEspacio::traducir(ARM_FastInterp& cpu) {
+    PUCHI_MIDE(Traducir);
     const double t0 = emscripten_get_now();
     std::vector<u32> lote;
     lote.swap(calientes);
@@ -2841,8 +3016,9 @@ void PuchiEspacio::traducir(ARM_FastInterp& cpu) {
         }
         auto r = std::make_unique<Region>();
         t.region = r.get();
-        t.paginas = static_cast<u32>(reinterpret_cast<uintptr_t>(cpu.PuchiPaginas()));
+        t.lentas = &lentas;
         t.forzada = intento > 1 ? primera : 0;
+        r->primera = primera;
         r->casilla = nuevaCasilla();
         cuerpos.push_back(t.funcion());
         casillas.push_back(r->casilla);
@@ -2956,7 +3132,8 @@ extern "C" __attribute__((used, export_name("puchi_medida"))) double puchi_medid
     const PuchiMedidas3ds& m = puchiMedidas;
     const double v[] = {(double)m.regiones, (double)m.vivas, (double)m.bloques, (double)m.instrucciones, (double)m.invalidadas,
                         (double)m.modulos, (double)m.kb, m.ms, (double)m.entradas, (double)m.interpretados, (double)m.vaciados,
-                        (double)m.pasos, (double)m.vectores, (double)m.rechazados, m.mTicksTraducido, m.mTicksInterprete};
+                        (double)m.pasos, (double)m.vectores, (double)m.rechazados, m.mTicksTraducido, m.mTicksInterprete,
+                        (double)m.salidas, (double)m.rehechas};
     return i >= 0 && i < (int)std::size(v) ? v[i] : 0;
 }
 extern "C" __attribute__((used, export_name("puchi_ajuste"))) void puchi_ajuste(int i, int v) {

@@ -538,8 +538,8 @@ const MEDIDAS_NDS = [
 /** Ciclos del ARM9 en un fotograma: 263 líneas de 355 puntos, a 12 ciclos por punto */
 const CICLOS_NDS = 263 * 355 * 12
 /** Nintendo 3DS (v0.89.0): las del traductor (nucleos/n3ds/puchi_wasm.cpp) y las del dibujo (`puchi_gl`, puchi_webgl.inc) */
-const MEDIDAS_3DS = ['regiones', 'vivas', 'bloques', 'instrucciones', 'invalidadas', 'modulos', 'kb', 'msTraducir', 'entradas', 'interpretados', 'vaciados'] as const
-const MEDIDAS_GL_3DS = ['dibujos', 'triangulos', 'kbVertices', 'programas', 'lecturas', 'tablas', 'copias', 'sinAcelerar', 'mallas', 'repetidas', 'msDibujo', 'msSombreadores', 'msLecturas', 'saltados', 'fallidos', 'sinEsperar', 'lista', 'msLista', 'pendientes', 'campo', 'sinPintar', 'compartidas', 'msSombMax'] as const
+const MEDIDAS_3DS = ['regiones', 'vivas', 'bloques', 'instrucciones', 'invalidadas', 'modulos', 'kb', 'msTraducir', 'entradas', 'interpretados', 'vaciados', 'pasos', 'vectores', 'rechazados', 'mTraducido', 'mInterprete', 'salidas', 'rehechas'] as const
+const MEDIDAS_GL_3DS = ['dibujos', 'triangulos', 'kbVertices', 'programas', 'lecturas', 'tablas', 'copias', 'sinAcelerar', 'mallas', 'repetidas', 'msDibujo', 'msSombreadores', 'msLecturas', 'saltados', 'fallidos', 'sinEsperar', 'lista', 'msLista', 'pendientes', 'campo', 'sinPintar', 'compartidas', 'msSombMax', 'medidos', 'msResto', 'msProcesador', 'msTraduciendo', 'msSistema', 'msGrafica', 'msPantalla', 'msSonido', 'borrados', 'borradosJuntos'] as const
 
 /**
  * Neo Geo (v0.53.0): FinalBurn Neo lleva Select del mando de la consola de casa en L3 (el Select de
@@ -1280,7 +1280,16 @@ export class Nucleo {
     const r = (x: number) => Math.round(x * 100) / 100
     const avisos = this.textoDe(this.m._puchi_avisos?.(), 1500)
     return {
-      msDibujo: r(d('gl_msDibujo') / n),
+      // En qué se va cada fotograma (v0.190.0, nucleos/n3ds/src/common/puchi_reloj.h): se mide uno de cada 16. El código del juego,
+      // las llamadas al sistema de la consola, las órdenes de dibujo, juntar las pantallas, el sonido y lo demás
+      ...Object.fromEntries((['msProcesador', 'msSistema', 'msGrafica', 'msPantalla', 'msSonido', 'msResto', 'msTraduciendo'] as const).map((k) => [k, r(d(`gl_${k}`) / Math.max(1, d('gl_medidos')))])),
+      // Millones de ciclos de la consola por fotograma: con `msProcesador`, lo que cuesta cada uno
+      mCiclos: r((d('mTraducido') + d('mInterprete')) / n),
+      // Lo que hace el código traducido de todo lo que ejecuta el procesador
+      trPct: Math.round((1000 * d('mTraducido')) / Math.max(1e-6, d('mTraducido') + d('mInterprete'))) / 10,
+      // Borrados con su propia pasada y los que van en la del dibujo
+      borrados: Math.round((10 * d('gl_borrados')) / n) / 10,
+      borradosJuntos: Math.round((10 * d('gl_borradosJuntos')) / n) / 10,
       // Imágenes repetidas que no se han vuelto a pintar (v0.188.0): los juegos a 30 o 20
       sinPintar: d('gl_sinPintar'),
       dibujos: Math.round(d('gl_dibujos') / n),
@@ -1301,6 +1310,9 @@ export class Nucleo {
       entradas: Math.round(d('entradas') / n),
       interpretados: Math.round(d('interpretados') / n),
       regionesNuevas: d('regiones'),
+      // Accesos que no iban a la memoria corriente y ha hecho el intérprete, y regiones rehechas por ellos (v0.190.0)
+      salidas: Math.round(d('salidas') / n),
+      rehechas: d('rehechas'),
       invalidadas: d('invalidadas'),
       msTraducir: Math.round(d('msTraducir')),
       regiones: total('vivas'),

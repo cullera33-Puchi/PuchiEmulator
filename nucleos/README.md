@@ -265,6 +265,12 @@ Cada pantalla con su resolución (v0.189.0, `src/common/puchi_pantallas.h`, opci
 
 Sombreadores nuevos (v0.189.0, `RevisarPendientes`): ninguno se enlaza ni se estrena hasta que no queda otro compilándose, 90 imágenes como mucho.
 
+Accesos a memoria del traductor (v0.190.0): `comprobar` mira si la página es memoria corriente y, si no, `fuera` deja la región en esa instrucción (`puchiSalida`), con los ciclos que faltan devueltos al final de la función; `Run` la hace con el intérprete y sigue. A las 16 salidas de una instrucción (`PuchiEspacio::salida`), la región se rehace con la llamada de antes en ella y en las que ya han salido más de una vez. `puchi_ajuste(5, 0)` vuelve a las llamadas en todas. Se comprueba con `prueba_arm.inc` (núcleo de pruebas): programas al azar con páginas que faltan, frente al intérprete.
+
+Borrados (v0.190.0, `PuchiAplazar` y `PuchiBorrar` en `gl_texture_runtime`): el borrado de una imagen o de una profundidad espera al primer dibujo que la usa y se hace en su misma pasada. Todo lo que lea, copie o suba una textura llama antes a `PuchiVaciar`.
+
+Medidas (v0.190.0, `src/common/puchi_reloj.h`): tiempos por partes, sin contar dos veces, en uno de cada 16 fotogramas.
+
 Imágenes repetidas (v0.188.0, `RendererOpenGL::SwapBuffers`): si ninguna de las dos pantallas ha cambiado de imagen desde la última vez, no se pinta nada. Por si un juego dibuja encima de la que se ve, sin avisar, se pinta al menos una de cada tres. `sinPintar` las cuenta.
 
 Código traducido lleno (v0.188.0, `PuchiEspacio::aligerar`): al llegar a 48 MB se quita lo que lleva más tiempo sin usarse, por módulos enteros, hasta bajar un 40 %. Hasta entonces se tiraba todo. Con un tope de 0 MB, que lo hace más de 1.000 veces en 160 fotogramas, la imagen es la misma.

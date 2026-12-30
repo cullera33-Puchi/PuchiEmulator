@@ -1,5 +1,14 @@
 [
   {
+    "version": "0.190.0",
+    "fecha": "30/12/2026",
+    "cambios": [
+      "Nintendo 3DS: los juegos piden menos trabajo al iPhone, sobre todo al procesador.",
+      "Nintendo 3DS: también menos trabajo para la tarjeta gráfica en cada imagen.",
+      "El registro de los juegos de 3DS dice ahora en qué se va el tiempo, para poder seguir afinando."
+    ]
+  },
+  {
     "version": "0.189.0",
     "fecha": "30/12/2026",
     "cambios": [

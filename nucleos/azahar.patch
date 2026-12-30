@@ -64,6 +64,26 @@ index 50dd278..d75c488 100644
      add_subdirectory(gamemode EXCLUDE_FROM_ALL)
  endif()
  
+diff --git a/src/audio_core/hle/hle.cpp b/src/audio_core/hle/hle.cpp
+index 5044b62..92557fa 100644
+--- a/src/audio_core/hle/hle.cpp
++++ b/src/audio_core/hle/hle.cpp
+@@ -10,6 +10,7 @@
+ #include <boost/serialization/shared_ptr.hpp>
+ #include <boost/serialization/vector.hpp>
+ #include <boost/serialization/weak_ptr.hpp>
++#include "common/puchi_reloj.h"
+ #include "audio_core/audio_types.h"
+ #include "audio_core/hle/aac_decoder.h"
+ #include "audio_core/hle/common.h"
+@@ -480,6 +481,7 @@ StereoFrame16 DspHle::Impl::GenerateCurrentFrame() {
+ }
+ 
+ bool DspHle::Impl::Tick() {
++    PUCHI_MIDE(Sonido);
+     bool is_on = GetDspState() == DspState::On;
+ 
+     if (is_on) {
 diff --git a/src/citra_libretro/CMakeLists.txt b/src/citra_libretro/CMakeLists.txt
 index 5a589f3..f28c182 100644
 --- a/src/citra_libretro/CMakeLists.txt
@@ -78,10 +98,18 @@ index 5a589f3..f28c182 100644
 +  target_compile_definitions(citra_libretro PRIVATE USING_GLES)
 +endif()
 diff --git a/src/citra_libretro/citra_libretro.cpp b/src/citra_libretro/citra_libretro.cpp
-index 3acf136..8625ba3 100644
+index 3acf136..02d1ef8 100644
 --- a/src/citra_libretro/citra_libretro.cpp
 +++ b/src/citra_libretro/citra_libretro.cpp
-@@ -59,7 +59,11 @@
+@@ -12,6 +12,7 @@
+ #include <stdlib.h>
+ 
+ #ifdef ENABLE_OPENGL
++#include "common/puchi_reloj.h"
+ #include "glad/glad.h"
+ #include "video_core/renderer_opengl/gl_vars.h"
+ #endif
+@@ -59,7 +60,11 @@
  
  class CitraLibRetro {
  public:
@@ -93,7 +121,7 @@ index 3acf136..8625ba3 100644
  
      Common::Log::Filter log_filter;
      std::unique_ptr<EmuWindow_LibRetro> emu_window;
-@@ -78,6 +82,16 @@ public:
+@@ -78,6 +83,16 @@ public:
  
  CitraLibRetro* emu_instance;
  
@@ -110,7 +138,22 @@ index 3acf136..8625ba3 100644
  void retro_init() {
      emu_instance = new CitraLibRetro();
      Common::Log::LibRetroStart(LibRetro::GetLoggingBackend());
-@@ -497,7 +511,10 @@ static bool do_load_game() {
+@@ -293,6 +308,14 @@ static void UpdateVideoViews() {
+  * libretro callback; Called every game tick.
+  */
+ void retro_run() {
++#ifdef __EMSCRIPTEN__
++    Common::puchi_reloj.Empieza();
++    struct AlAcabar {
++        ~AlAcabar() {
++            Common::puchi_reloj.Acaba();
++        }
++    } al_acabar;
++#endif
+     if (!emu_instance->game_loaded) {
+         // Game failed to load (e.g. encrypted ROM, bad path).
+         // Present an empty frame so RetroArch doesn't hang.
+@@ -497,7 +520,10 @@ static bool do_load_game() {
      Core::System::GetInstance().GetAppLoader().ReadProgramId(program_id);
      Core::System::GetInstance().GPU().ApplyPerProgramSettings(program_id);
  
@@ -668,10 +711,18 @@ index e67df42..ce8e5bb 100644
  extern char trans_cache_buf[TRANS_CACHE_SIZE];
  extern std::size_t trans_cache_buf_top;
 diff --git a/src/core/arm/fastinterp/fastinterp.cpp b/src/core/arm/fastinterp/fastinterp.cpp
-index cd24691..040dfba 100644
+index cd24691..c0041df 100644
 --- a/src/core/arm/fastinterp/fastinterp.cpp
 +++ b/src/core/arm/fastinterp/fastinterp.cpp
-@@ -40,9 +40,18 @@ ARM_FastInterp::ARM_FastInterp(Core::System& system, Memory::MemorySystem& memor
+@@ -6,6 +6,7 @@
+ #include <cmath>
+ #include <cstring>
+ 
++#include "common/puchi_reloj.h"
+ #include "common/atomic_ops.h"
+ #include "common/logging/log.h"
+ #include "core/arm/dynarmic/arm_tick_counts.h"
+@@ -40,9 +41,18 @@ ARM_FastInterp::ARM_FastInterp(Core::System& system, Memory::MemorySystem& memor
      state_.fpexc = 0;
      state_.thumb_mode = false;
      state_.page_pointers = empty_page_table; // Never null
@@ -691,7 +742,15 @@ index cd24691..040dfba 100644
  
  // Log each unique unhandled encoding once: a bad decode in a loop would
  // otherwise flood the log on every block entry.
-@@ -73,7 +82,48 @@ void ARM_FastInterp::Run() {
+@@ -65,6 +75,7 @@ void ARM_FastInterp::LogUnhandledInstruction(u32 pc) {
+ }
+ 
+ void ARM_FastInterp::Run() {
++    PUCHI_MIDE(Procesador);
+     halted_ = false;
+ 
+     // Run until the timer slice is exhausted, flushing ticks to the timer per block so the
+@@ -73,7 +84,53 @@ void ARM_FastInterp::Run() {
      // "capture the budget once, flush at the end" model. The live downcount lets events that
      // are force-scheduled mid-slice (ForceExceptionCheck) stop execution promptly instead of
      // being overshot, keeping multi-threaded scheduling aligned with Dynarmic.
@@ -729,18 +788,23 @@ index cd24691..040dfba 100644
 +                    queda = reinterpret_cast<s32 (*)(InterpreterState*, u32, s32)>(
 +                        static_cast<uintptr_t>(e->casilla))(&state_, e->numero, queda);
 +                    entradas++;
-+                } while (queda > 0 && (e = puchi_->buscar(state_.regs[15] | (state_.thumb_mode ? 1 : 0))));
++                } while (queda > 0 && !puchiSalida && (e = puchi_->buscar(state_.regs[15] | (state_.thumb_mode ? 1 : 0))));
 +                timer->AddTicks(static_cast<u64>(hay - queda));
 +                puchiMedidas.entradas += entradas;
 +                puchiMedidas.mTicksTraducido += (hay - queda) * 1e-6;
-+                continue;
++                if (!puchiSalida)
++                    continue;
++                // Se ha dejado en un acceso que no es a la memoria corriente: lo hace el intérprete, y detrás se vuelve
++                puchi_->salida(std::exchange(puchiSalida, 0));
++                if (timer->GetDowncount() <= 0)
++                    continue;
 +            }
 +        }
 +#endif
          u32 pc = state_.PC();
  
          // PC in unmapped memory: consume the slice so other threads still run
-@@ -116,6 +166,10 @@ void ARM_FastInterp::Run() {
+@@ -116,6 +173,10 @@ void ARM_FastInterp::Run() {
          // Flush this block's ticks to the timer immediately (Dynarmic-style incremental
          // accounting), keeping the downcount live for the loop condition above. SVC blocks
          // flush inside their handler and return executed==0, so they are not double-counted.
@@ -751,7 +815,7 @@ index cd24691..040dfba 100644
          if (executed > 0) {
              timer->AddTicks(executed);
          }
-@@ -549,6 +603,17 @@ u64 ARM_FastInterp::ExecuteBlock(BasicBlock* block) {
+@@ -549,6 +610,17 @@ u64 ARM_FastInterp::ExecuteBlock(BasicBlock* block) {
      // local_pc syncs back to regs[15] at chain/done (SYNC_PC) and before SVC.
      u32 local_pc = state_.regs[15];
  
@@ -769,7 +833,7 @@ index cd24691..040dfba 100644
  // Macros for PC access through local variable (synced at chain/done)
  #define GET_PC() local_pc
  #define SET_PC(val) (local_pc = (val))
-@@ -788,6 +853,16 @@ u64 ARM_FastInterp::ExecuteBlock(BasicBlock* block) {
+@@ -788,6 +860,16 @@ u64 ARM_FastInterp::ExecuteBlock(BasicBlock* block) {
  
  chain:
      SYNC_PC();
@@ -786,7 +850,7 @@ index cd24691..040dfba 100644
  
      // Try to chain to the next block instead of returning to Run()
      if (chain_count < MAX_CHAINS) {
-@@ -796,7 +871,7 @@ chain:
+@@ -796,7 +878,7 @@ chain:
          // Self-loop fast path: branch back to the same block (tight loops)
          if (next_pc == block->start_pc) {
              chain_count++;
@@ -795,7 +859,7 @@ index cd24691..040dfba 100644
              inst = block->instructions.data();
              end = inst + block->inst_count;
              if (inst < end) {
-@@ -808,7 +883,7 @@ chain:
+@@ -808,7 +890,7 @@ chain:
          BasicBlock* next = block->chain_target;
          if (next && next->start_pc == next_pc && next->IsThumb() == state_.thumb_mode) {
              chain_count++;
@@ -804,7 +868,7 @@ index cd24691..040dfba 100644
              block = next;
              inst = block->instructions.data();
              end = inst + block->inst_count;
-@@ -825,7 +900,7 @@ chain:
+@@ -825,7 +907,7 @@ chain:
                  block->chain_target = next; // Cache for next time
              }
              chain_count++;
@@ -813,7 +877,7 @@ index cd24691..040dfba 100644
              block = next;
              inst = block->instructions.data();
              end = inst + block->inst_count;
-@@ -837,7 +912,7 @@ chain:
+@@ -837,7 +919,7 @@ chain:
  
  done:
      SYNC_PC();
@@ -822,7 +886,7 @@ index cd24691..040dfba 100644
      // Track and reoptimize hot block when threshold is first reached. The chain
      // paths increment exec_count without this check, so a self-chaining block
      // strides past the exact threshold - compare with >= (IsHot() prevents
-@@ -1008,10 +1083,29 @@ u32 ARM_FastInterp::ReadMemory32(u32 addr) {
+@@ -1008,10 +1090,29 @@ u32 ARM_FastInterp::ReadMemory32(u32 addr) {
  
  void ARM_FastInterp::ClearInstructionCache() {
      cache_.Clear();
@@ -852,7 +916,7 @@ index cd24691..040dfba 100644
  }
  
  void ARM_FastInterp::ClearExclusiveState() {
-@@ -1031,7 +1125,14 @@ void ARM_FastInterp::SetPageTable(const std::shared_ptr<Memory::PageTable>& page
+@@ -1031,7 +1132,14 @@ void ARM_FastInterp::SetPageTable(const std::shared_ptr<Memory::PageTable>& page
      } else {
          state_.page_pointers = empty_page_table; // Never null
      }
@@ -1008,6 +1072,18 @@ index 18a6de5..43289f5 100644
      // Helper to get/set PC
      u32 PC() const {
          return regs[15];
+diff --git a/src/core/arm/fastinterp/handlers/arm_misc.inc b/src/core/arm/fastinterp/handlers/arm_misc.inc
+index 0b2d082..b81578b 100644
+--- a/src/core/arm/fastinterp/handlers/arm_misc.inc
++++ b/src/core/arm/fastinterp/handlers/arm_misc.inc
+@@ -29,6 +29,7 @@ handle_Swi: {
+         timer->AddTicks(executed);
+         executed = 0;
+ 
++        PUCHI_MIDE(Sistema);
+         svc_context_->CallSVC(svc_num);
+     }
+     // Kernel may have switched thread context via LoadContext,
 diff --git a/src/core/arm/fastinterp/handlers/arm_vfp.inc b/src/core/arm/fastinterp/handlers/arm_vfp.inc
 index 3ab215f..491ade9 100644
 --- a/src/core/arm/fastinterp/handlers/arm_vfp.inc
@@ -1038,6 +1114,18 @@ index 3ab215f..491ade9 100644
          }
          VFP_S_WRITE_U32(inst->vfp.sd, static_cast<u32>(result));
      }
+diff --git a/src/core/arm/fastinterp/handlers/thumb16.inc b/src/core/arm/fastinterp/handlers/thumb16.inc
+index 1b577ea..6a14df5 100644
+--- a/src/core/arm/fastinterp/handlers/thumb16.inc
++++ b/src/core/arm/fastinterp/handlers/thumb16.inc
+@@ -1049,6 +1049,7 @@ handle_ThumbSwi: {
+         timer->AddTicks(executed);
+         executed = 0;
+ 
++        PUCHI_MIDE(Sistema);
+         svc_context_->CallSVC(svc_num);
+     }
+     local_pc = state_.regs[15];
 diff --git a/src/core/frontend/emu_window.h b/src/core/frontend/emu_window.h
 index 29704da..e09c427 100644
 --- a/src/core/frontend/emu_window.h
@@ -1199,6 +1287,53 @@ index b54f887..d51bcfd 100644
      return MemoryRef(impl->fcram_mem, offset);
  }
  
+diff --git a/src/core/perf_stats.cpp b/src/core/perf_stats.cpp
+index 84055ee..227aacc 100644
+--- a/src/core/perf_stats.cpp
++++ b/src/core/perf_stats.cpp
+@@ -50,6 +50,7 @@ PerfStats::~PerfStats() {
+     file.WriteString(stream.str());
+ }
+ 
++#ifndef __EMSCRIPTEN__
+ void PerfStats::BeginSVCProcessing() {
+     start_svc_time = Clock::now();
+ }
+@@ -73,6 +74,7 @@ void PerfStats::BeginGPUProcessing() {
+ void PerfStats::EndGPUProcessing() {
+     accumulated_gpu_time += (Clock::now() - start_gpu_time);
+ }
++#endif
+ 
+ void PerfStats::StartSwap() {
+     start_swap_time = Clock::now();
+diff --git a/src/core/perf_stats.h b/src/core/perf_stats.h
+index bc60a1d..55d9549 100644
+--- a/src/core/perf_stats.h
++++ b/src/core/perf_stats.h
+@@ -76,12 +76,22 @@ public:
+         PerfArticEvents artic_events{};
+     };
+ 
++#ifdef __EMSCRIPTEN__
++    // PuchiEmulator: asking for the time twice in each system call adds up to thousands of calls per frame, and nobody reads it
++    void BeginSVCProcessing() {}
++    void EndSVCProcessing() {}
++    void BeginIPCProcessing() {}
++    void EndIPCProcessing() {}
++    void BeginGPUProcessing() {}
++    void EndGPUProcessing() {}
++#else
+     void BeginSVCProcessing();
+     void EndSVCProcessing();
+     void BeginIPCProcessing();
+     void EndIPCProcessing();
+     void BeginGPUProcessing();
+     void EndGPUProcessing();
++#endif
+     void StartSwap();
+     void EndSwap();
+     void BeginSystemFrame();
 diff --git a/src/core/savestate.cpp b/src/core/savestate.cpp
 index eab1312..5dca5c2 100644
 --- a/src/core/savestate.cpp
@@ -1266,10 +1401,18 @@ index 1eafa2d..026f13b 100644
          renderer_opengl/gl_texture_mailbox.h
          renderer_opengl/gl_texture_runtime.cpp
 diff --git a/src/video_core/gpu.cpp b/src/video_core/gpu.cpp
-index ba364a9..f681e06 100644
+index ba364a9..b93ce2a 100644
 --- a/src/video_core/gpu.cpp
 +++ b/src/video_core/gpu.cpp
-@@ -357,6 +357,8 @@ void GPU::SetBufferSwap(u32 screen_id, const Service::GSP::FrameBufferInfo& info
+@@ -2,6 +2,7 @@
+ // Licensed under GPLv3 or any later version
+ // Refer to the LICENSE.txt file included.
+ 
++#include "common/puchi_reloj.h"
+ #include "common/archives.h"
+ #include "common/hacks/hack_manager.h"
+ #include "common/microprofile.h"
+@@ -357,6 +358,8 @@ void GPU::SetBufferSwap(u32 screen_id, const Service::GSP::FrameBufferInfo& info
          MicroProfileFlip();
          impl->system.perf_stats->EndGameFrame();
      }
@@ -1278,6 +1421,30 @@ index ba364a9..f681e06 100644
  }
  
  void GPU::SetColorFill(const Pica::ColorFill& fill) {
+@@ -503,6 +506,7 @@ void GPU::SubmitCmdList(u32 index) {
+         return;
+     }
+ 
++    PUCHI_MIDE(Dibujo);
+     impl->pica.ProcessCmdList(addr, size);
+     config.trigger[index] = 0;
+ }
+@@ -515,6 +519,7 @@ void GPU::MemoryFill(u32 index, u32 intr_index) {
+     }
+ 
+     // Perform memory fill.
++    PUCHI_MIDE(Dibujo);
+     if (right_eye_disabler->ShouldAllowFill(config.GetStartAddress(), config.GetEndAddress()) &&
+         !impl->rasterizer->AccelerateFill(config)) {
+         impl->sw_blitter->MemoryFill(config);
+@@ -549,6 +554,7 @@ void GPU::MemoryTransfer() {
+     }
+ 
+     MICROPROFILE_SCOPE(GPU_DisplayTransfer);
++    PUCHI_MIDE(Dibujo);
+ 
+     // Notify debugger about the display transfer.
+     if (impl->debug_context) {
 diff --git a/src/video_core/rasterizer_accelerated.cpp b/src/video_core/rasterizer_accelerated.cpp
 index 5f459ea..9d80a98 100644
 --- a/src/video_core/rasterizer_accelerated.cpp
@@ -1348,7 +1515,7 @@ index fa159d1..1c5dc17 100644
          // x2, y2 have +1 added to cover the entire pixel area, otherwise you might get cracks when
          // scaling or doing multisampling.
 diff --git a/src/video_core/rasterizer_cache/rasterizer_cache.h b/src/video_core/rasterizer_cache/rasterizer_cache.h
-index 49efaff..0aea504 100644
+index 49efaff..185896b 100644
 --- a/src/video_core/rasterizer_cache/rasterizer_cache.h
 +++ b/src/video_core/rasterizer_cache/rasterizer_cache.h
 @@ -8,6 +8,7 @@
@@ -1368,7 +1535,18 @@ index 49efaff..0aea504 100644
      const u32 samples = renderer.GetSampleCount();
      const bool resolution_scale_changed = resolution_scale_factor != scale_factor;
      const bool sample_count_changed = sample_count != samples;
-@@ -279,7 +280,7 @@ bool RasterizerCache<T>::AccelerateTextureCopy(const Pica::DisplayTransferConfig
+@@ -225,8 +226,10 @@ void RasterizerCache<T>::RemoveTextureCubeFace(SurfaceId surface_id) {
+ 
+ template <class T>
+ bool RasterizerCache<T>::AccelerateTextureCopy(const Pica::DisplayTransferConfig& config) {
++#ifndef __EMSCRIPTEN__
+     const DebugScope scope{runtime, Common::Vec4f{0.f, 0.f, 1.f, 1.f},
+                            "RasterizerCache::AccelerateTextureCopy ({})", config.DebugName()};
++#endif
+     DebugOpScope op_scope(*this, SurfaceOp::TextureCopy, config.GetPhysicalInputAddress(),
+                           config.GetPhysicalInputAddress() + config.texture_copy.size, nullptr,
+                           nullptr, {.output_addr = config.GetPhysicalOutputAddress()});
+@@ -279,7 +282,7 @@ bool RasterizerCache<T>::AccelerateTextureCopy(const Pica::DisplayTransferConfig
  
      const SurfaceParams src_info = slot_surfaces[src_surface_id];
      if (output_gap != 0 &&
@@ -1377,7 +1555,7 @@ index 49efaff..0aea504 100644
                               (src_info.is_tiled ? 8 : 1) ||
           output_gap % src_info.BytesInPixels(src_info.is_tiled ? 64 : 1) != 0)) {
          return false;
-@@ -287,10 +288,10 @@ bool RasterizerCache<T>::AccelerateTextureCopy(const Pica::DisplayTransferConfig
+@@ -287,10 +290,10 @@ bool RasterizerCache<T>::AccelerateTextureCopy(const Pica::DisplayTransferConfig
  
      SurfaceParams dst_params = src_info;
      dst_params.addr = config.GetPhysicalOutputAddress();
@@ -1390,7 +1568,7 @@ index 49efaff..0aea504 100644
      dst_params.res_scale = src_info.res_scale;
      dst_params.UpdateParams();
  
-@@ -326,6 +327,7 @@ bool RasterizerCache<T>::AccelerateTextureCopy(const Pica::DisplayTransferConfig
+@@ -326,6 +329,7 @@ bool RasterizerCache<T>::AccelerateTextureCopy(const Pica::DisplayTransferConfig
          .extent = {src_rect.GetWidth(), src_rect.GetHeight()},
      };
      runtime.CopyTextures(src_surface, dst_surface, texture_copy);
@@ -1398,7 +1576,18 @@ index 49efaff..0aea504 100644
      MarkDebugUsage(src_surface, SurfaceUsageBits::TransferSource);
      MarkDebugUsage(dst_surface, SurfaceUsageBits::TransferDest);
      RecordDebugOp(SurfaceOp::Copy, dst_params.addr, dst_params.end, &dst_surface, &src_surface);
-@@ -405,6 +407,7 @@ bool RasterizerCache<T>::AccelerateDisplayTransfer(const Pica::DisplayTransferCo
+@@ -337,8 +341,10 @@ bool RasterizerCache<T>::AccelerateTextureCopy(const Pica::DisplayTransferConfig
+ 
+ template <class T>
+ bool RasterizerCache<T>::AccelerateDisplayTransfer(const Pica::DisplayTransferConfig& config) {
++#ifndef __EMSCRIPTEN__
+     const DebugScope scope{runtime, Common::Vec4f{0.f, 0.f, 1.f, 1.f},
+                            "RasterizerCache::AccelerateDisplayTransfer ({})", config.DebugName()};
++#endif
+     SurfaceParams src_params;
+     src_params.addr = config.GetPhysicalInputAddress();
+     src_params.width = config.output_width;
+@@ -405,6 +411,7 @@ bool RasterizerCache<T>::AccelerateDisplayTransfer(const Pica::DisplayTransferCo
          .dst_rect = dst_rect,
      };
      runtime.BlitTextures(src_surface, dst_surface, texture_blit);
@@ -1406,7 +1595,18 @@ index 49efaff..0aea504 100644
      MarkDebugUsage(src_surface, SurfaceUsageBits::TransferSource);
      MarkDebugUsage(dst_surface, SurfaceUsageBits::TransferDest);
      RecordDebugOp(SurfaceOp::Blit, dst_params.addr, dst_params.end, &dst_surface, &src_surface);
-@@ -536,14 +539,15 @@ void RasterizerCache<T>::CopySurface(Surface& src_surface, Surface& dst_surface,
+@@ -416,8 +423,10 @@ bool RasterizerCache<T>::AccelerateDisplayTransfer(const Pica::DisplayTransferCo
+ 
+ template <class T>
+ bool RasterizerCache<T>::AccelerateFill(const Pica::MemoryFillConfig& config) {
++#ifndef __EMSCRIPTEN__
+     const DebugScope scope{runtime, Common::Vec4f{1.f, 0.f, 1.f, 1.f},
+                            "RasterizerCache::AccelerateFill ({})", config.DebugName()};
++#endif
+ 
+     SurfaceParams params;
+     params.addr = config.GetStartAddress();
+@@ -536,14 +545,15 @@ void RasterizerCache<T>::CopySurface(Surface& src_surface, Surface& dst_surface,
          return;
      }
  
@@ -1426,7 +1626,7 @@ index 49efaff..0aea504 100644
      }
  
      const auto src_rect = src_surface.GetScaledSubRect(subrect_params);
-@@ -676,7 +680,7 @@ SurfaceId RasterizerCache<T>::GetTextureSurface(const Pica::Texture::TextureInfo
+@@ -676,7 +686,7 @@ SurfaceId RasterizerCache<T>::GetTextureSurface(const Pica::Texture::TextureInfo
      params.levels = max_level + 1;
      params.is_tiled = true;
      params.pixel_format = PixelFormatFromTextureFormat(info.format);
@@ -1435,7 +1635,7 @@ index 49efaff..0aea504 100644
      SurfaceFlagBits initial_flags{};
      if (info.is_shadow_source) {
          initial_flags |= SurfaceFlagBits::ShadowSource;
-@@ -747,7 +751,7 @@ typename T::Surface& RasterizerCache<T>::GetTextureCube(const TextureCubeConfig&
+@@ -747,7 +757,7 @@ typename T::Surface& RasterizerCache<T>::GetTextureCube(const TextureCubeConfig&
          };
          info.SetDefaultStride();
  
@@ -1444,7 +1644,7 @@ index 49efaff..0aea504 100644
          for (u32 i = 0; i < addresses.size(); i++) {
              if (!addresses[i]) {
                  continue;
-@@ -848,7 +852,8 @@ FramebufferHelper<T> RasterizerCache<T>::GetFramebufferSurfaces(bool using_color
+@@ -848,7 +858,8 @@ FramebufferHelper<T> RasterizerCache<T>::GetFramebufferSurfaces(bool using_color
  
      SurfaceParams color_params;
      color_params.is_tiled = true;
@@ -1454,7 +1654,31 @@ index 49efaff..0aea504 100644
      color_params.sample_count = sample_count;
      color_params.width = config.GetWidth();
      color_params.height = config.GetHeight();
-@@ -1024,7 +1029,7 @@ SurfaceId RasterizerCache<T>::FindMatch(const SurfaceParams& params, ScaleMatch
+@@ -902,6 +913,13 @@ FramebufferHelper<T> RasterizerCache<T>::GetFramebufferSurfaces(bool using_color
+                                            color_id ? &slot_surfaces[color_id] : nullptr,
+                                            depth_id ? &slot_surfaces[depth_id] : nullptr, {}, true);
+     }
++#endif
++#ifdef __EMSCRIPTEN__
++    // PuchiEmulator: lo que haya que borrar, en la misma pasada que el dibujo
++    if (!regs.framebuffer.IsShadowRendering() && color_id && depth_id &&
++        slot_surfaces[color_id].LevelOf(color_params.addr) == 0 && slot_surfaces[depth_id].LevelOf(depth_params.addr) == 0) {
++        runtime.PuchiAplazar(slot_surfaces[color_id].Handle(), slot_surfaces[depth_id].Handle());
++    }
+ #endif
+     if (color_id) {
+         // Validation can grow slot_surfaces, reference lifetime should expire after validation
+@@ -937,6 +955,9 @@ FramebufferHelper<T> RasterizerCache<T>::GetFramebufferSurfaces(bool using_color
+         Surface* depth_surface = depth_id ? &slot_surfaces[depth_id] : nullptr;
+         it->second = slot_framebuffers.insert(runtime, fb_params, color_surface, depth_surface);
+     }
++#ifdef __EMSCRIPTEN__
++    runtime.PuchiBorrar(slot_framebuffers[it->second].Handle());
++#endif
+ 
+     return FramebufferHelper<T>{this,
+                                 &slot_framebuffers[it->second],
+@@ -1024,7 +1045,7 @@ SurfaceId RasterizerCache<T>::FindMatch(const SurfaceParams& params, ScaleMatch
                                          std::optional<SurfaceInterval> validate_interval) {
      SurfaceId match_id{};
      bool match_valid = false;
@@ -1463,7 +1687,7 @@ index 49efaff..0aea504 100644
      u8 match_sample_count = 0;
      SurfaceInterval match_interval{};
  
-@@ -1499,12 +1504,12 @@ bool RasterizerCache<T>::ValidateByReinterpretation(Surface& surface, SurfacePar
+@@ -1499,12 +1520,12 @@ bool RasterizerCache<T>::ValidateByReinterpretation(Surface& surface, SurfacePar
          if (boost::icl::is_empty(copy_interval & interval)) {
              return false;
          }
@@ -1478,7 +1702,7 @@ index 49efaff..0aea504 100644
          }
          const PAddr addr = boost::icl::lower(interval);
          const SurfaceParams copy_params = surface.FromInterval(copy_interval);
-@@ -1722,7 +1727,8 @@ SurfaceId RasterizerCache<T>::CreateSurface(const SurfaceParams& params,
+@@ -1722,7 +1743,8 @@ SurfaceId RasterizerCache<T>::CreateSurface(const SurfaceParams& params,
                  // The surface parameters match the incoming texture
                  && (surface == params)
                  // Its resolution scale is equal or less than the incoming texture
@@ -1488,7 +1712,7 @@ index 49efaff..0aea504 100644
                  // Its sample count is equal or less than the incoming texture
                  && (surface.sample_count <= params.sample_count);
          });
-@@ -1755,7 +1761,7 @@ SurfaceId RasterizerCache<T>::CreateSurface(const SurfaceParams& params,
+@@ -1755,7 +1777,7 @@ SurfaceId RasterizerCache<T>::CreateSurface(const SurfaceParams& params,
          RemoveFramebuffers(surface_id);
          surface.ScaleUp(params.res_scale, params.sample_count);
          RecordDebugOp(SurfaceOp::ScaleUp, surface.addr, surface.end, &surface, nullptr,
@@ -1497,7 +1721,7 @@ index 49efaff..0aea504 100644
      }
      surface.MarkInvalid(surface.GetInterval());
      return surface_id;
-@@ -1863,7 +1869,7 @@ SurfaceOpSurface RasterizerCache<T>::DescribeForDebugOp(Surface* surface) {
+@@ -1863,7 +1885,7 @@ SurfaceOpSurface RasterizerCache<T>::DescribeForDebugOp(Surface* surface) {
                        : static_cast<u8>(surface->pixel_format),
          .type = static_cast<u8>(surface->type),
          .texture_type = static_cast<u8>(surface->texture_type),
@@ -1506,7 +1730,7 @@ index 49efaff..0aea504 100644
          .levels = static_cast<u8>(surface->levels),
          .is_tiled = surface->is_tiled,
      };
-@@ -2258,7 +2264,7 @@ SurfaceDebugImage RasterizerCache<T>::ReadScaledSurfaceForDebug(Surface& surface
+@@ -2258,7 +2280,7 @@ SurfaceDebugImage RasterizerCache<T>::ReadScaledSurfaceForDebug(Surface& surface
      if (surface.is_tiled && image.error.empty()) {
          Common::FlipRGBA8Texture(image.rgba, image.width, image.height);
      }
@@ -2561,10 +2785,10 @@ index aac24a4..395640a 100644
      if (!coherent && size > 0) {
          glFlushMappedBufferRange(gl_target, buffer_pos - mapped_offset, size);
 diff --git a/src/video_core/renderer_opengl/gl_stream_buffer.h b/src/video_core/renderer_opengl/gl_stream_buffer.h
-index 8b3e29f..3b569a4 100644
+index 8b3e29f..544396b 100644
 --- a/src/video_core/renderer_opengl/gl_stream_buffer.h
 +++ b/src/video_core/renderer_opengl/gl_stream_buffer.h
-@@ -5,12 +5,24 @@
+@@ -5,12 +5,25 @@
  #pragma once
  
  #include <tuple>
@@ -2582,6 +2806,7 @@ index 8b3e29f..3b569a4 100644
 +           sinAcelerar = 0, mallas = 0, repetidas = 0, saltados = 0, fallidos = 0, sinEsperar = 0, lista = 0, msLista = 0, sinPintar = 0;
 +    unsigned campo = 0;
 +    double msDibujo = 0, msSombreadores = 0, msLecturas = 0, msSombMax = 0;
++    double borrados = 0, borradosJuntos = 0; ///< Los que llevan su propia pasada y los que van con el dibujo
 +};
 +extern PuchiGl puchiGl;
 +#endif
@@ -2589,7 +2814,7 @@ index 8b3e29f..3b569a4 100644
  class OGLStreamBuffer : private NonCopyable {
  public:
      explicit OGLStreamBuffer(Driver& driver, GLenum target, GLsizeiptr size,
-@@ -44,6 +56,9 @@ private:
+@@ -44,6 +57,9 @@ private:
      GLintptr mapped_offset = 0;
      GLsizeiptr mapped_size = 0;
      u8* mapped_ptr = nullptr;
@@ -2600,7 +2825,7 @@ index 8b3e29f..3b569a4 100644
  
  } // namespace OpenGL
 diff --git a/src/video_core/renderer_opengl/gl_texture_runtime.cpp b/src/video_core/renderer_opengl/gl_texture_runtime.cpp
-index 842c32c..d0dbe05 100644
+index 842c32c..b764260 100644
 --- a/src/video_core/renderer_opengl/gl_texture_runtime.cpp
 +++ b/src/video_core/renderer_opengl/gl_texture_runtime.cpp
 @@ -11,6 +11,10 @@
@@ -2649,7 +2874,17 @@ index 842c32c..d0dbe05 100644
      const bool should_convert = pixel_format == PixelFormat::RGBA8 || // Needs byteswap
                                  pixel_format == PixelFormat::RGB8;    // Is converted to RGBA8
      return driver.IsOpenGLES() && should_convert;
-@@ -211,6 +225,9 @@ bool TextureRuntime::ClearTextureWithoutFbo(Surface& surface,
+@@ -185,6 +199,9 @@ bool TextureRuntime::SupportsCustomFormat(VideoCore::CustomPixelFormat pixel_for
+ 
+ bool TextureRuntime::Reinterpret(Surface& source, Surface& dest,
+                                  const VideoCore::TextureCopy& copy) {
++#ifdef __EMSCRIPTEN__
++    PuchiVaciar();
++#endif
+     const PixelFormat src_format = source.pixel_format;
+     const PixelFormat dst_format = dest.pixel_format;
+ 
+@@ -211,6 +228,9 @@ bool TextureRuntime::ClearTextureWithoutFbo(Surface& surface,
          *this, Common::Vec4f{}, "TextureRuntime::ClearTextureWithoutFbo ({}, {}, {}, {})",
          clear.value.color.r(), clear.value.color.g(), clear.value.color.b(), clear.value.color.a());
  
@@ -2659,17 +2894,69 @@ index 842c32c..d0dbe05 100644
      if (!driver.HasArbClearTexture() || driver.HasBug(DriverBug::BrokenClearTexture)) {
          return false;
      }
-@@ -256,6 +273,9 @@ void TextureRuntime::ClearTexture(Surface& surface, const VideoCore::TextureClea
+@@ -256,6 +276,15 @@ void TextureRuntime::ClearTexture(Surface& surface, const VideoCore::TextureClea
      if (ClearTextureWithoutFbo(surface, clear)) {
          return;
      }
 +#ifdef __EMSCRIPTEN__
++    if (surface.GetSampleCount() == 1 && clear.texture_level == 0 && clear.texture_layer == 0 &&
++        surface.Handle() == puchi_destinos[surface.type == SurfaceType::Color || surface.type == SurfaceType::Texture ? 0 : 1]) {
++        puchi_borrados.push_back({clear, surface.Handle(), surface.type});
++        return;
++    }
 +    puchi_sombra = 0;
++    puchiGl.borrados++;
 +#endif
  
      OpenGLState state = OpenGLState::GetCurState();
      state.scissor.enabled = true;
-@@ -308,6 +328,11 @@ bool TextureRuntime::CopyTextures(Surface& source, Surface& dest,
+@@ -303,11 +332,57 @@ void TextureRuntime::ClearTexture(Surface& surface, const VideoCore::TextureClea
+     }
+ }
+ 
++#ifdef __EMSCRIPTEN__
++void TextureRuntime::PuchiBorrar(GLuint fbo) {
++    puchi_destinos = {};
++    if (puchi_borrados.empty())
++        return;
++    puchi_sombra = 0;
++    OpenGLState state = OpenGLState::GetCurState();
++    state.scissor.enabled = true;
++    state.color_mask = {GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE};
++    state.depth.write_mask = GL_TRUE;
++    state.stencil.write_mask = -1;
++    for (const auto& [clear, textura, tipo] : puchi_borrados) {
++        const bool color = tipo == SurfaceType::Color || tipo == SurfaceType::Texture;
++        const bool ambas = tipo == SurfaceType::DepthStencil;
++        state.scissor.x = clear.texture_rect.left;
++        state.scissor.y = clear.texture_rect.bottom;
++        state.scissor.width = clear.texture_rect.GetWidth();
++        state.scissor.height = clear.texture_rect.GetHeight();
++        state.draw.draw_framebuffer = fbo ? fbo : draw_fbos[FboIndex(tipo)].handle;
++        state.Apply();
++        if (fbo) {
++            puchiGl.borradosJuntos++;
++        } else {
++            puchiGl.borrados++;
++            glFramebufferTexture2D(GL_DRAW_FRAMEBUFFER, color ? GL_COLOR_ATTACHMENT0 : ambas ? GL_DEPTH_STENCIL_ATTACHMENT : GL_DEPTH_ATTACHMENT,
++                                   GL_TEXTURE_2D, textura, 0);
++        }
++        if (color)
++            glClearBufferfv(GL_COLOR, 0, clear.value.color.AsArray());
++        else if (ambas)
++            glClearBufferfi(GL_DEPTH_STENCIL, 0, clear.value.depth, clear.value.stencil);
++        else
++            glClearBufferfv(GL_DEPTH, 0, &clear.value.depth);
++    }
++    puchi_borrados.clear();
++}
++#endif
++
+ bool TextureRuntime::CopyTextures(Surface& source, Surface& dest,
+                                   std::span<const VideoCore::TextureCopy> copies) {
++#ifdef __EMSCRIPTEN__
++    PuchiVaciar();
++#endif
      const DebugScope scope(*this, Common::Vec4f{}, "TextureRuntime::CopyTexture ({} copies)",
                             copies.size());
  
@@ -2681,9 +2968,13 @@ index 842c32c..d0dbe05 100644
      const GLenum src_textarget = source.texture_type == VideoCore::TextureType::CubeMap
                                       ? GL_TEXTURE_CUBE_MAP
                                       : GL_TEXTURE_2D;
-@@ -326,6 +351,9 @@ bool TextureRuntime::CopyTextures(Surface& source, Surface& dest,
+@@ -325,7 +400,13 @@ bool TextureRuntime::CopyTextures(Surface& source, Surface& dest,
+ 
  bool TextureRuntime::BlitTextures(Surface& source, Surface& dest,
                                    const VideoCore::TextureBlit& blit) {
++#ifdef __EMSCRIPTEN__
++    PuchiVaciar();
++#endif
      const DebugScope scope(*this, Common::Vec4f{}, "TextureRuntime::BlitTextures");
 +#ifdef __EMSCRIPTEN__
 +    puchi_sombra = 0;
@@ -2691,7 +2982,17 @@ index 842c32c..d0dbe05 100644
  
      // Must resolve images first
      // Todo(wunk): Add a "dirty" flag for msaa resolves to avoid redundant image resolves
-@@ -432,6 +460,10 @@ Surface::Surface(TextureRuntime& runtime_, const VideoCore::SurfaceBase& surface
+@@ -357,6 +438,9 @@ bool TextureRuntime::BlitTextures(Surface& source, Surface& dest,
+ }
+ 
+ void TextureRuntime::GenerateMipmaps(Surface& surface) {
++#ifdef __EMSCRIPTEN__
++    PuchiVaciar();
++#endif
+     const DebugScope scope(*this, Common::Vec4f{}, "TextureRuntime::GenerateMipmaps");
+ 
+     OpenGLState state = OpenGLState::GetCurState();
+@@ -432,6 +516,10 @@ Surface::Surface(TextureRuntime& runtime_, const VideoCore::SurfaceBase& surface
  
  Surface::~Surface() = default;
  
@@ -2702,7 +3003,7 @@ index 842c32c..d0dbe05 100644
  GLuint Surface::Handle(u32 index) const noexcept {
      if (!textures[index].handle) {
          return textures[0].handle;
-@@ -447,6 +479,11 @@ GLuint Surface::CopyHandle() noexcept {
+@@ -447,6 +535,11 @@ GLuint Surface::CopyHandle() noexcept {
                                    tuple, DebugName(true));
      }
  
@@ -2714,7 +3015,16 @@ index 842c32c..d0dbe05 100644
      for (u32 level = 0; level < levels; level++) {
          const u32 width = GetScaledWidth() >> level;
          const u32 height = GetScaledHeight() >> level;
-@@ -465,6 +502,9 @@ void Surface::Upload(const VideoCore::BufferTextureCopy& upload,
+@@ -459,12 +552,18 @@ GLuint Surface::CopyHandle() noexcept {
+ 
+ void Surface::Upload(const VideoCore::BufferTextureCopy& upload,
+                      const VideoCore::StagingData& staging) {
++#ifdef __EMSCRIPTEN__
++    runtime->PuchiVaciar();
++#endif
+     const DebugScope scope(*runtime, Common::Vec4f{}, "Surface::Upload");
+ 
+     ASSERT(stride * GetFormatBytesPerPixel(pixel_format) % 4 == 0);
  
      const u32 unscaled_width = upload.texture_rect.GetWidth();
      const u32 unscaled_height = upload.texture_rect.GetHeight();
@@ -2724,7 +3034,27 @@ index 842c32c..d0dbe05 100644
      glPixelStorei(GL_UNPACK_ROW_LENGTH, unscaled_width);
  
      glActiveTexture(TEMP_UNIT);
-@@ -557,6 +597,12 @@ void Surface::Download(const VideoCore::BufferTextureCopy& download,
+@@ -491,6 +590,9 @@ void Surface::Upload(const VideoCore::BufferTextureCopy& upload,
+ }
+ 
+ void Surface::UploadCustom(const VideoCore::Material* material, u32 level) {
++#ifdef __EMSCRIPTEN__
++    runtime->PuchiVaciar();
++#endif
+     const DebugScope scope(*runtime, Common::Vec4f{}, "Surface::UploadCustom");
+ 
+     const u32 width = material->width;
+@@ -538,6 +640,9 @@ void Surface::UploadCustom(const VideoCore::Material* material, u32 level) {
+ 
+ void Surface::Download(const VideoCore::BufferTextureCopy& download,
+                        const VideoCore::StagingData& staging) {
++#ifdef __EMSCRIPTEN__
++    runtime->PuchiVaciar();
++#endif
+     const DebugScope scope(*runtime, Common::Vec4f{}, "Surface::Download");
+ 
+     ASSERT(stride * GetFormatBytesPerPixel(pixel_format) % 4 == 0);
+@@ -557,6 +662,12 @@ void Surface::Download(const VideoCore::BufferTextureCopy& download,
          BlitScale(blit, false);
      }
  
@@ -2737,19 +3067,22 @@ index 842c32c..d0dbe05 100644
      // Try to download without using an fbo. This should succeed on recent desktop drivers
      if (DownloadWithoutFbo(download, staging)) {
          return;
-@@ -664,9 +710,9 @@ void Surface::Attach(GLenum target, u32 level, u32 layer, u32 handle) {
+@@ -664,9 +775,12 @@ void Surface::Attach(GLenum target, u32 level, u32 layer, u32 handle) {
      }
  }
  
 -void Surface::ScaleUp(u32 new_scale, u8 new_sample_count) {
 +void Surface::ScaleUp(Common::PuchiEscala new_scale, u8 new_sample_count) {
++#ifdef __EMSCRIPTEN__
++    runtime->PuchiVaciar();
++#endif
      const DebugScope scope(*runtime, Common::Vec4f{},
 -                           "Surface::ScaleUp (NewScale:{} NewSamples:{})", new_scale,
 +                           "Surface::ScaleUp (NewScale:{} NewSamples:{})", new_scale.Veces(),
                             new_sample_count);
  
      const bool res_scale_modified = res_scale != new_scale;
-@@ -724,7 +770,7 @@ void Surface::BlitScale(const VideoCore::TextureBlit& blit, bool up_scale) {
+@@ -724,7 +838,7 @@ void Surface::BlitScale(const VideoCore::TextureBlit& blit, bool up_scale) {
  Framebuffer::Framebuffer(TextureRuntime& runtime, const VideoCore::FramebufferParams& params,
                           const Surface* color, const Surface* depth)
      : VideoCore::FramebufferParams{params},
@@ -2758,7 +3091,7 @@ index 842c32c..d0dbe05 100644
        sample_count{color ? color->sample_count : (depth ? depth->sample_count : 1u)} {
  
      if (shadow_rendering && !color) {
-@@ -753,6 +799,18 @@ Framebuffer::Framebuffer(TextureRuntime& runtime, const VideoCore::FramebufferPa
+@@ -753,6 +867,18 @@ Framebuffer::Framebuffer(TextureRuntime& runtime, const VideoCore::FramebufferPa
      state.draw.draw_framebuffer = framebuffer.handle;
      state.Apply();
  
@@ -2777,7 +3110,7 @@ index 842c32c..d0dbe05 100644
      if (shadow_rendering) {
          glFramebufferParameteri(GL_DRAW_FRAMEBUFFER, GL_FRAMEBUFFER_DEFAULT_WIDTH,
                                  color->width * res_scale);
-@@ -807,8 +865,18 @@ Framebuffer::~Framebuffer() = default;
+@@ -807,8 +933,18 @@ Framebuffer::~Framebuffer() = default;
  Sampler::Sampler(TextureRuntime&, VideoCore::SamplerParams params) {
      const GLenum mag_filter = PicaToGL::TextureMagFilterMode(params.mag_filter);
      const GLenum min_filter = PicaToGL::TextureMinFilterMode(params.min_filter, params.mip_filter);
@@ -2796,7 +3129,7 @@ index 842c32c..d0dbe05 100644
      const Common::Vec4f gl_color = PicaToGL::ColorRGBA8(params.border_color);
      const auto lod_min = static_cast<float>(params.lod_min);
      const auto lod_max = static_cast<float>(params.lod_max);
-@@ -822,7 +890,9 @@ Sampler::Sampler(TextureRuntime&, VideoCore::SamplerParams params) {
+@@ -822,7 +958,9 @@ Sampler::Sampler(TextureRuntime&, VideoCore::SamplerParams params) {
      glSamplerParameteri(handle, GL_TEXTURE_WRAP_S, wrap_s);
      glSamplerParameteri(handle, GL_TEXTURE_WRAP_T, wrap_t);
  
@@ -2806,11 +3139,26 @@ index 842c32c..d0dbe05 100644
  
      glSamplerParameterf(handle, GL_TEXTURE_MIN_LOD, lod_min);
      glSamplerParameterf(handle, GL_TEXTURE_MAX_LOD, lod_max);
+@@ -830,6 +968,7 @@ Sampler::Sampler(TextureRuntime&, VideoCore::SamplerParams params) {
+ 
+ Sampler::~Sampler() = default;
+ 
++#ifndef __EMSCRIPTEN__
+ DebugScope::DebugScope(TextureRuntime& runtime, Common::Vec4f, std::string_view label)
+     : local_scope_depth{Settings::values.renderer_debug ? global_scope_depth++ : 0} {
+     if (!Settings::values.renderer_debug) {
+@@ -846,5 +985,6 @@ DebugScope::~DebugScope() {
+     glPopDebugGroup();
+     global_scope_depth--;
+ }
++#endif
+ 
+ } // namespace OpenGL
 diff --git a/src/video_core/renderer_opengl/gl_texture_runtime.h b/src/video_core/renderer_opengl/gl_texture_runtime.h
-index ea883d3..207f735 100644
+index ea883d3..6690766 100644
 --- a/src/video_core/renderer_opengl/gl_texture_runtime.h
 +++ b/src/video_core/renderer_opengl/gl_texture_runtime.h
-@@ -99,6 +99,14 @@ public:
+@@ -99,6 +99,28 @@ public:
          blit_helper.ResolveTexture(surface, level, layer);
      }
  
@@ -2820,12 +3168,42 @@ index ea883d3..207f735 100644
 +    void PuchiDuplicar(Surface& surface, GLuint destino);
 +    void PuchiPrepararSombra(Surface& surface, GLuint fbo);
 +    GLuint puchi_sombra = 0; ///< Mapa de sombras en el que se está dibujando
++
++    // El juego borra el color y la profundidad y dibuja encima. Cada borrado con su framebuffer es una pasada más en el iPhone,
++    // que escribe la imagen entera en la memoria y la vuelve a leer para dibujar. Mientras se preparan el color y la profundidad
++    // de un dibujo (`GetFramebufferSurfaces`), los borrados se apuntan y se hacen en su propio framebuffer: la pasada empieza
++    // ya borrada (v0.190.0)
++    void PuchiAplazar(GLuint color, GLuint profundidad) {
++        puchi_destinos = {color, profundidad};
++    }
++    void PuchiBorrar(GLuint fbo);
++    /// Lo que se vaya a leer, copiar o subir no puede esperar
++    void PuchiVaciar() {
++        if (!puchi_borrados.empty())
++            PuchiBorrar(0);
++    }
 +#endif
 +
  private:
      /// Returns the OpenGL driver class
      const Driver& GetDriver() const {
-@@ -162,7 +170,7 @@ public:
+@@ -112,6 +134,15 @@ private:
+     const Driver& driver;
+     const VideoCore::RendererBase& renderer;
+     BlitHelper blit_helper;
++#ifdef __EMSCRIPTEN__
++    struct PuchiBorrado {
++        VideoCore::TextureClear clear;
++        GLuint textura;
++        VideoCore::SurfaceType tipo;
++    };
++    std::vector<PuchiBorrado> puchi_borrados;
++    std::array<GLuint, 2> puchi_destinos{};
++#endif
+     std::vector<u8> staging_buffer;
+     std::array<OGLFramebuffer, 3> draw_fbos;
+     std::array<OGLFramebuffer, 3> read_fbos;
+@@ -162,7 +193,7 @@ public:
      void Attach(GLenum target, u32 level, u32 layer, u32 handle = 1);
  
      /// Scales up the surface to match the new resolution scale and sample-count.
@@ -2834,7 +3212,7 @@ index ea883d3..207f735 100644
  
      /// Returns the bpp of the internal surface format
      u32 GetInternalBytesPerPixel() const;
-@@ -171,6 +179,11 @@ private:
+@@ -171,6 +202,11 @@ private:
      /// Performs blit between the scaled/unscaled images
      void BlitScale(const VideoCore::TextureBlit& blit, bool up_scale);
  
@@ -2846,7 +3224,7 @@ index ea883d3..207f735 100644
      /// Attempts to download without using an fbo
      bool DownloadWithoutFbo(const VideoCore::BufferTextureCopy& download,
                              const VideoCore::StagingData& staging);
-@@ -195,7 +208,7 @@ public:
+@@ -195,7 +231,7 @@ public:
      Framebuffer(Framebuffer&& o) noexcept = default;
      Framebuffer& operator=(Framebuffer&& o) noexcept = default;
  
@@ -2855,7 +3233,7 @@ index ea883d3..207f735 100644
          return res_scale;
      }
  
-@@ -216,10 +229,13 @@ public:
+@@ -216,10 +252,13 @@ public:
      }
  
  private:
@@ -2870,19 +3248,44 @@ index ea883d3..207f735 100644
  };
  
  class Sampler {
+@@ -241,6 +280,15 @@ private:
+     OGLSampler sampler;
+ };
+ 
++#ifdef __EMSCRIPTEN__
++/// PuchiEmulator: el texto de cada paso se montaba siempre, aunque nadie lo leyera
++class DebugScope {
++public:
++    template <typename... T>
++    explicit DebugScope(T&&...) {}
++    ~DebugScope() {}
++};
++#else
+ class DebugScope {
+ public:
+     template <typename... T>
+@@ -254,6 +302,7 @@ private:
+     inline static GLuint global_scope_depth = 0;
+     const GLuint local_scope_depth{};
+ };
++#endif
+ 
+ struct Traits {
+     using Runtime = OpenGL::TextureRuntime;
 diff --git a/src/video_core/renderer_opengl/renderer_opengl.cpp b/src/video_core/renderer_opengl/renderer_opengl.cpp
-index 92121df..deb6ceb 100644
+index 92121df..e28d13d 100644
 --- a/src/video_core/renderer_opengl/renderer_opengl.cpp
 +++ b/src/video_core/renderer_opengl/renderer_opengl.cpp
-@@ -2,6 +2,7 @@
+@@ -2,6 +2,8 @@
  // Licensed under GPLv3 or any later version
  // Refer to the LICENSE.txt file included.
  
++#include "common/puchi_reloj.h"
 +#include "common/puchi_pantallas.h"
  #include "common/logging/log.h"
  #include "common/microprofile.h"
  #include "common/settings.h"
-@@ -11,6 +12,8 @@
+@@ -11,6 +13,8 @@
  #include "core/memory.h"
  #include "video_core/pica/pica_core.h"
  #include "video_core/renderer_opengl/gl_state.h"
@@ -2891,11 +3294,12 @@ index 92121df..deb6ceb 100644
  #include "video_core/renderer_opengl/gl_texture_mailbox.h"
  #include "video_core/renderer_opengl/post_processing_opengl.h"
  #include "video_core/renderer_opengl/renderer_opengl.h"
-@@ -93,19 +96,55 @@ RendererOpenGL::~RendererOpenGL() {
+@@ -93,19 +97,56 @@ RendererOpenGL::~RendererOpenGL() {
  }
  
  void RendererOpenGL::SwapBuffers() {
 +#ifdef __EMSCRIPTEN__
++    PUCHI_MIDE(Pantalla);
 +    puchiGl.campo++;
 +    Puchi::RevisarPendientes();
 +#endif
@@ -2949,7 +3353,7 @@ index 92121df..deb6ceb 100644
  
      const bool present_to_screen = !Settings::values.use_skip_duplicate_frames.GetValue() ||
                                     Core::PerfStats::game_frames_updated;
-@@ -158,6 +197,9 @@ void RendererOpenGL::SwapBuffers() {
+@@ -158,6 +199,9 @@ void RendererOpenGL::SwapBuffers() {
  }
  
  void RendererOpenGL::LimitFramesAheadOfGpu() {
@@ -2959,7 +3363,7 @@ index 92121df..deb6ceb 100644
      const GLsync game_frame_fence = glFenceSync(GL_SYNC_GPU_COMMANDS_COMPLETE, 0);
      glFlush();
      if (previous_game_frame_fence) {
-@@ -299,6 +341,9 @@ void RendererOpenGL::LoadFBToScreenInfo(const Pica::FramebufferConfig& framebuff
+@@ -299,6 +343,9 @@ void RendererOpenGL::LoadFBToScreenInfo(const Pica::FramebufferConfig& framebuff
      // only allows rows to have a memory alignement of 4.
      ASSERT(pixel_stride % 4 == 0);
  
@@ -2969,7 +3373,7 @@ index 92121df..deb6ceb 100644
      if (!rasterizer.AccelerateDisplay(framebuffer, framebuffer_addr, static_cast<u32>(pixel_stride),
                                        screen_info)) {
          // Reset the screen info's display texture to its own permanent texture
-@@ -596,7 +641,7 @@ void RendererOpenGL::DrawSingleScreen(const ScreenInfo& screen_info, float x, fl
+@@ -596,7 +643,7 @@ void RendererOpenGL::DrawSingleScreen(const ScreenInfo& screen_info, float x, fl
          break;
      }
  
@@ -2978,7 +3382,7 @@ index 92121df..deb6ceb 100644
      const GLuint sampler = samplers[Settings::values.filter_mode.GetValue()].handle;
      glUniform4f(uniform_i_resolution, static_cast<float>(screen_info.texture.width * scale_factor),
                  static_cast<float>(screen_info.texture.height * scale_factor),
-@@ -666,7 +711,7 @@ void RendererOpenGL::DrawSingleScreenStereo(const ScreenInfo& screen_info_l,
+@@ -666,7 +713,7 @@ void RendererOpenGL::DrawSingleScreenStereo(const ScreenInfo& screen_info_l,
          break;
      }
  

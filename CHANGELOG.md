@@ -1,5 +1,15 @@
 # Cambios
 
+## 0.190.0 (30/12/2026)
+
+Nintendo 3DS: menos trabajo para el procesador y para la tarjeta gráfica, pedido por el usuario («sigue con la optimización»).
+
+- Traductor de ARM: los accesos a memoria ya no llevan una llamada a función en medio. Con ella, aunque casi nunca se haga, el compilador final de Safari guarda en la memoria casi todos los registros. Lo que no va a la memoria corriente (páginas que vigila la tarjeta gráfica, registros de la consola) deja el código traducido en esa instrucción, la hace el intérprete y se sigue; si una instrucción sale 16 veces, su región se rehace con la llamada de antes. Con el compilador final de Safari para ARM y un programa propio de objetos y colisiones, un 27 % menos de instrucciones y un 62 % menos de accesos a memoria. Mismo resultado que el intérprete en 4.800 programas al azar, con más de 1.800 salidas de por medio. `salidas` y `rehechas` en el registro.
+- Los borrados de la imagen y de la profundidad van en la misma pasada que el primer dibujo: de tres pasadas por pantalla a una. En la tarjeta gráfica del iPhone, cada pasada guarda y vuelve a leer la imagen entera. `borrados` y `borradosJuntos` en el registro.
+- Fuera los relojes y los textos de depuración que el emulador preparaba en cada llamada del sistema y en cada dibujo.
+- El registro dice en qué se va cada fotograma: procesador, traducir, sistema, dibujo, pantallas y sonido (se mide uno de cada 16), los ciclos del procesador y cuántos van en código traducido (`mCiclos`, `trPct`).
+- `msSombMax`, añadido en la v0.189.0, salía siempre a 0. Corregido.
+
 ## 0.189.0 (30/12/2026)
 
 Nintendo 3DS: cada pantalla con su resolución, pedido por el usuario con su registro de Super Mario 3D Land («tener la pantalla principal a por 1 con FSR y la pantalla secundaria a por 1,5 sin FSR»), y sin las paradas de varios segundos al preparar gráficos nuevos.

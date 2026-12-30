@@ -11,6 +11,7 @@
 #include <emscripten/html5_webgl.h>
 #include <sys/stat.h>
 #include <utility>
+#include "common/puchi_reloj.h"
 #include "common/puchi_pantallas.h"
 #include "common/hash.h"
 #include "common/logging/log.h"
@@ -302,7 +303,12 @@ extern "C" EMSCRIPTEN_KEEPALIVE double puchi_gl(int i) {
                         puchiGl.sinEsperar,     puchiGl.lista,      puchiGl.msLista,
                         static_cast<double>(pendientes.size()), static_cast<double>(puchiGl.campo),
                         puchiGl.sinPintar,
-                        static_cast<double>(Common::puchi_pantallas.compartidas), std::exchange(puchiGl.msSombMax, 0)};
+                        static_cast<double>(Common::puchi_pantallas.compartidas), puchiGl.msSombMax,
+                        static_cast<double>(Common::puchi_reloj.medidos), Common::puchi_reloj.ms[0], Common::puchi_reloj.ms[1],
+                        Common::puchi_reloj.ms[2],  Common::puchi_reloj.ms[3], Common::puchi_reloj.ms[4],
+                        Common::puchi_reloj.ms[5],  Common::puchi_reloj.ms[6], puchiGl.borrados, puchiGl.borradosJuntos};
+    if (i == 22)
+        puchiGl.msSombMax = 0; // la más larga desde la medida anterior
     return i >= 0 && i < static_cast<int>(std::size(v)) ? v[i] : 0;
 }
 
