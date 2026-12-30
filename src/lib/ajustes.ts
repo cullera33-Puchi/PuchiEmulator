@@ -434,6 +434,36 @@ export function cambiarAjustes(cambio: Partial<Ajustes>): void {
   oyentes.forEach((f) => f())
 }
 
+/** Lo que es de este iPhone y no va en una copia: las BIOS que tiene guardadas y cuándo se hicieron sus copias */
+const DE_ESTE_IPHONE: readonly (keyof Ajustes)[] = ['biosPsx', 'biosNeoGeo', 'biosSaturn', 'biosDc', 'biosMcd', 'ultimaCopia', 'copiaSinEstados', 'copiaOfrecida', 'copiaAplazada', 'bienvenidaVista']
+
+/** Los ajustes para la copia completa (v0.192.0), también los de cada juego */
+export function ajustesParaCopia(): Partial<Ajustes> {
+  return Object.fromEntries(Object.entries(actuales).filter(([k]) => !DE_ESTE_IPHONE.includes(k as keyof Ajustes))) as Partial<Ajustes>
+}
+
+/**
+ * Pone los de una copia: los que la app conoce y son de su tipo. Los de cada juego se suman a los que hay. Devuelve los de
+ * antes, para deshacer.
+ */
+export function ponerAjustesDeCopia(copia: Partial<Ajustes>): Ajustes {
+  const antes = actuales
+  const valen = Object.entries(copia).filter(([k, v]) => {
+    if (DE_ESTE_IPHONE.includes(k as keyof Ajustes) || v === null || v === undefined) return false
+    const suyo = POR_DEFECTO[k as keyof Ajustes]
+    return suyo === undefined ? k === 'dibujoAparteGc' || k === 'copiaDiaria' || k === 'copiarDeNube' : typeof v === typeof suyo && Array.isArray(v) === Array.isArray(suyo)
+  })
+  const nuevos = Object.fromEntries(valen) as Partial<Ajustes>
+  cambiarAjustes({ ...nuevos, ...(nuevos.mandos ? { mandos: { ...antes.mandos, ...nuevos.mandos } } : {}) })
+  return antes
+}
+
+/** Deja los ajustes exactamente como estaban */
+export function volverAjustes(antes: Ajustes): void {
+  actuales = {} as Ajustes
+  cambiarAjustes(antes)
+}
+
 export function useAjustes(): Ajustes {
   return useSyncExternalStore(
     (f) => {

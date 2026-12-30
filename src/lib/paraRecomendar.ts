@@ -2,9 +2,10 @@
  * La biblioteca, las estadísticas y las notas en un texto para el chat (v0.191.0, pedido por el usuario): con él, Claude
  * puede recomendar a qué jugar. Funciones puras. Solo lo exporta el usuario, y nunca lleva juegos ni partidas.
  */
-import type { DatosCritica, EntradaDiario, EstadoJuego, Juego, Nota } from './almacen'
+import type { DatosCritica, EntradaDiario, EstadoJuego, Juego, JuegoFuera, Nota } from './almacen'
 import { ESTADOS, estadoDe } from './biblioteca'
 import { resumenCritica } from './critica'
+import { textoFecha } from './fuera'
 import { duracion, porConsola, porHora, franjaFavorita, total, type SesionJuego } from './estadisticas'
 import { esFinal, textoNota } from './notaJuego'
 import { entre } from './resumen'
@@ -17,6 +18,8 @@ export interface DatosBiblioteca {
   notas: Nota[]
   /** Nota de la crítica y horas que dura */
   critica?: DatosCritica[]
+  /** Los que juega fuera de la app (v0.192.0) */
+  fuera?: JuegoFuera[]
 }
 
 const DIA = 86_400_000
@@ -76,7 +79,7 @@ function jugado(t: Tiempo | undefined): string {
   return trozos.join(', ')
 }
 
-export function textoParaRecomendar({ juegos, sesiones, diario, notas, critica = [] }: DatosBiblioteca, ahora: number, version: string): string {
+export function textoParaRecomendar({ juegos, sesiones, diario, notas, critica = [], fuera: deFuera = [] }: DatosBiblioteca, ahora: number, version: string): string {
   const t = tiempos(sesiones, ahora)
   const deCritica = new Map(critica.map((c) => [c.id, resumenCritica(c)]))
   const enDiario = new Map(diario.map((e) => [e.id, e]))
@@ -84,7 +87,7 @@ export function textoParaRecomendar({ juegos, sesiones, diario, notas, critica =
   const lineas: string[] = [
     '# Mi biblioteca de juegos (PuchiEmulator)',
     '',
-    'Recomiéndame a qué jugar ahora de los juegos que tengo en la biblioteca. Mira lo que he jugado últimamente, mis notas (de 0 a 10), lo que he terminado y lo que he abandonado, la nota de Metacritic, la duración y el impacto histórico de los que los tengan, y lo que ya sepas de mis gustos. Dame tres opciones por orden, con el porqué y cuánto duran más o menos, y no me cuentes la trama.',
+    `Recomiéndame a qué jugar ahora de los juegos que tengo en la biblioteca. Mira lo que he jugado últimamente, mis notas (de 0 a 10), lo que he terminado y lo que he abandonado, la nota de Metacritic, la duración y el impacto histórico de los que los tengan, y lo que ya sepas de mis gustos.${deFuera.length ? ' Los de «Fuera de la app» los juego en otras plataformas: cuentan para mis gustos, y los pendientes también valen.' : ''} Dame tres opciones por orden, con el porqué y cuánto duran más o menos, y no me cuentes la trama.`,
     '',
     `Datos del ${fecha(ahora)}, versión ${version} de la app. Los juegos «en iCloud» también se pueden jugar: hay que elegir su fichero.`,
   ]
@@ -153,7 +156,30 @@ export function textoParaRecomendar({ juegos, sesiones, diario, notas, critica =
     }
   }
 
+  if (deFuera.length) {
+    lineas.push('', `## Fuera de la app: ${deFuera.length} ${deFuera.length === 1 ? 'juego' : 'juegos'}`)
+    for (const estado of ['jugando', 'terminado', 'abandonado', 'pendiente'] as const) {
+      const suyos = deFuera.filter((j) => j.estado === estado).sort((a, b) => (esFinal(estado) ? (b.fecha ?? 0) - (a.fecha ?? 0) : 0) || (a.plataforma ?? '').localeCompare(b.plataforma ?? '', 'es') || a.nombre.localeCompare(b.nombre, 'es'))
+      if (!suyos.length) continue
+      lineas.push('', `### ${estado === 'pendiente' ? 'Pendientes' : TITULOS[estado]}: ${suyos.length}`)
+      for (const j of suyos) {
+        const campos = [limpio(j.nombre), limpio(j.plataforma ?? 'sin plataforma')]
+        if (esFinal(estado)) {
+          const f = textoFecha(j)
+          campos.push(`${estado === 'terminado' ? 'terminado' : 'dejado'} ${f ? `${j.precision ? 'en' : 'el'} ${f}` : 'sin fecha'}`)
+        }
+        if (j.nota !== undefined) campos.push(`mi nota ${textoNota(j.nota)}`)
+        else if (esFinal(estado)) campos.push('sin nota')
+        const c = deCritica.get(j.id)
+        if (c) campos.push(c)
+        if (j.horas) campos.push(`${String(j.horas).replace('.', ',')} h jugadas`)
+        lineas.push(`- ${campos.join(' | ')}`)
+      }
+    }
+  }
+
   const nombre = new Map([...fuera].map(([id, j]) => [id, j.nombre]))
+  for (const j of deFuera) nombre.set(j.id, j.nombre)
   for (const j of juegos) nombre.set(j.id, j.nombre)
   const conTexto = notas.filter((n) => n.texto.trim() && nombre.has(n.id)).sort((a, b) => b.fecha - a.fecha)
   if (conTexto.length) {

@@ -1,5 +1,15 @@
 [
   {
+    "version": "0.192.0",
+    "fecha": "30/12/2026",
+    "cambios": [
+      "En Estadísticas, «Mis juegos», puedes apuntar los juegos de Nintendo Switch 2, PlayStation 5, PC u otra plataforma, con su estado, su nota, sus horas y su carátula.",
+      "Los de otros años se añaden pegando una lista. Si no sabes la plataforma o el día, se ponen después. Lo que ya tengas puesto no cambia.",
+      "La copia guarda ahora todos los datos de la app: partidas, estados, diario, notas, juegos de fuera, carátulas, trucos, ajustes y la lista de juegos. Está en Ajustes, «Copia de toda la app».",
+      "Antes de actualizar, la app te ofrece guardar una copia en iCloud."
+    ]
+  },
+  {
     "version": "0.191.0",
     "fecha": "30/12/2026",
     "cambios": [

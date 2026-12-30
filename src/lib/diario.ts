@@ -5,6 +5,7 @@
  */
 import { entradaDiario, modificarConDiario, type EntradaDiario, type EstadoJuego, type Juego } from './almacen'
 import { conEstado, estadoDe } from './biblioteca'
+import type { EntradaVista } from './fuera'
 import { ajustarNota, esFinal, type Final } from './notaJuego'
 
 export { ajustarNota, esFinal, NOTA_MAXIMA, PASO_NOTA, textoNota, type Final } from './notaJuego'
@@ -76,7 +77,7 @@ export async function quitarDelDiario(id: string): Promise<() => Promise<void>> 
 export type FiltroDiario = 'todos' | Final
 
 /** El diario, de lo más reciente a lo más antiguo */
-export function ordenarDiario(entradas: EntradaDiario[], filtro: FiltroDiario = 'todos'): EntradaDiario[] {
+export function ordenarDiario(entradas: EntradaVista[], filtro: FiltroDiario = 'todos'): EntradaVista[] {
   return entradas
     .filter((e) => filtro === 'todos' || e.estado === filtro)
     .sort((a, b) => b.fecha - a.fecha || a.nombre.localeCompare(b.nombre, 'es', { numeric: true, sensitivity: 'base' }))
@@ -92,7 +93,7 @@ export interface ResumenDiario {
   media: number | null
 }
 
-export function resumenDiario(entradas: EntradaDiario[], ahora = Date.now()): ResumenDiario {
+export function resumenDiario(entradas: EntradaVista[], ahora = Date.now()): ResumenDiario {
   const año = new Date(ahora).getFullYear()
   const notas = entradas.flatMap((e) => (e.nota === undefined ? [] : [e.nota]))
   return {

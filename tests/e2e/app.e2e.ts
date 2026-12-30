@@ -1314,6 +1314,125 @@ test('la nota de Metacritic y las horas se pegan desde el chat, y con ellas se o
   await expect(biblioteca.locator('[data-juego]')).toHaveCount(3)
 })
 
+test('juegos de fuera de la app: se añaden, se pega una lista de otros años y nada de lo puesto cambia; van en la copia de toda la app (v0.192.0)', async ({ page }, info) => {
+  const punto = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==', 'base64')
+  const buscadas: string[] = []
+  await page.route('https://en.wikipedia.org/**', (r) => {
+    const q = new URL(r.request().url()).searchParams.get('gsrsearch')!
+    buscadas.push(q)
+    const titulo = q.replace(/ video game$/, '')
+    const pages = titulo === 'Balatro' ? [] : [{ title: titulo, index: 1, description: '2025 video game', thumbnail: { source: 'https://upload.wikimedia.org/portada.png' } }]
+    return r.fulfill({ json: { query: { pages } }, headers: { 'access-control-allow-origin': '*' } })
+  })
+  await page.route('https://upload.wikimedia.org/**', (r) => r.fulfill({ body: punto, contentType: 'image/png', headers: { 'access-control-allow-origin': '*' } }))
+  await page.goto('/')
+  await selector(page).setInputFiles([rom('prueba.gba')])
+  await expect(page.getByText(/añadido/i)).toBeVisible()
+  await page.getByRole('button', { name: /Estadísticas/ }).click()
+  await page.getByRole('radio', { name: 'Mis juegos' }).click()
+  const fuera = page.getByTestId('fuera-de-la-app')
+  const editor = page.getByTestId('editor-fuera')
+
+  // Uno a mano: jugando, con su carátula, que se pone sola
+  await fuera.getByRole('button', { name: 'Añadir un juego' }).click()
+  await expect(page.getByRole('button', { name: 'Añadir', exact: true })).toBeDisabled()
+  await editor.getByRole('textbox', { name: 'Nombre' }).fill('Mario Kart World')
+  await editor.getByRole('combobox', { name: 'Plataforma' }).selectOption('Nintendo Switch 2')
+  await editor.getByRole('textbox', { name: 'Horas jugadas' }).fill('12,5')
+  await page.waitForTimeout(500)
+  await page.screenshot({ path: info.outputPath('anadir.png') })
+  await page.getByRole('button', { name: 'Añadir', exact: true }).click()
+  await expect(editor.getByRole('button', { name: /^Carátula/ }).locator('img')).toBeVisible()
+  await page.screenshot({ path: info.outputPath('ficha.png') })
+  await cerrarHoja(page)
+  await expect(page.getByTestId('jugando-ahora').getByTestId('fila-jugando-fuera')).toContainText('Nintendo Switch 2, 13 h')
+
+  // La lista de otros años: uno sin plataforma, uno con solo el año y otro que ya estaba y no cambia
+  await fuera.getByRole('button', { name: 'Pegar una lista de juegos' }).click()
+  await page.getByRole('textbox', { name: 'Lista de juegos' }).fill('nombre | plataforma | estado | mi nota | fecha | horas | comentario\nHades | - | terminado | 9,25 | 2021 | 60 | Muy bueno\nBalatro | PC | pendiente\nMario Kart World | Switch 2 | abandonado | 2 | 2025 | 99')
+  const resumen = page.getByTestId('resumen-lista')
+  await expect(resumen).toContainText('2 juegos nuevos')
+  await expect(resumen).toContainText('1 viene sin plataforma')
+  await page.waitForTimeout(500)
+  await page.screenshot({ path: info.outputPath('pegar.png') })
+  await page.getByRole('button', { name: 'Añadir 2 juegos' }).click()
+  // Y se piden las plataformas que faltan
+  const plataforma = page.getByTestId('poner-plataformas').getByRole('combobox', { name: 'Plataforma de Hades' })
+  await plataforma.selectOption('PlayStation 5')
+  await expect(plataforma).toHaveValue('PlayStation 5')
+  await page.waitForTimeout(500)
+  await page.screenshot({ path: info.outputPath('plataformas.png') })
+  await cerrarHoja(page)
+  await expect(fuera.getByRole('button', { name: /Poner las plataformas/ })).toHaveCount(0)
+  await expect(fuera.getByTestId('fila-pendiente-fuera')).toContainText('Balatro')
+  // Sigue jugándose: la lista no lo ha pasado a abandonado
+  await expect(page.getByTestId('jugando-ahora').getByTestId('fila-jugando-fuera')).toContainText('Mario Kart World')
+  const enDiario = page.getByTestId('diario').getByTestId('fila-diario')
+  await expect(enDiario).toHaveCount(1)
+  await expect(enDiario).toContainText('Terminado en 2021, 60 h, PlayStation 5')
+
+  // Las carátulas que faltan, solo las seguras
+  await fuera.getByRole('button', { name: /Buscar las carátulas/ }).click()
+  await expect(page.getByText('1 carátula puesta')).toBeVisible()
+  await expect(enDiario.locator('img')).toHaveCount(1)
+  expect(buscadas).toContain('Hades video game')
+  await page.screenshot({ path: info.outputPath('mis-juegos.png'), fullPage: true })
+
+  // La ficha se guarda sola: terminar el pendiente y ponerle nota
+  await fuera.getByTestId('fila-pendiente-fuera').click()
+  await editor.getByRole('radio', { name: 'Terminado' }).click()
+  await editor.getByRole('slider').fill('8.5')
+  await editor.getByRole('button', { name: /^Carátula/ }).click()
+  await expect(page.getByText('No hay carátulas con ese nombre')).toBeVisible()
+  // Al cerrar las carátulas se vuelve a la ficha
+  await page.waitForTimeout(500)
+  await page.mouse.click(200, 40)
+  await expect(editor).toBeVisible()
+  await cerrarHoja(page)
+  await expect(enDiario).toHaveCount(2)
+  await expect(enDiario.first()).toContainText('hoy, PC')
+  await expect(enDiario.first()).toContainText('8,5')
+  await expect(page.getByTestId('resumen-diario')).toHaveText('2 terminados (1 este año), nota media 8,88')
+  await page.getByRole('radio', { name: 'Resumen' }).click()
+  await expect(page.getByTestId('terminados-resumen')).toContainText('Balatro')
+  await expect(page.getByTestId('terminados-resumen')).not.toContainText('Hades')
+
+  // La copia de toda la app
+  await page.goto('/')
+  await page.getByRole('button', { name: 'Ajustes', exact: true }).click()
+  await page.getByRole('button', { name: 'Tu biblioteca y Claude' }).click()
+  await expect(page.getByTestId('juegos-buscados')).toHaveText('0 de 4')
+  await page.getByRole('button', { name: 'Ajustes', exact: true }).click()
+  await page.getByRole('button', { name: /^Copia de toda la app/ }).click()
+  await page.waitForTimeout(500)
+  await page.screenshot({ path: info.outputPath('copia.png') })
+  const [d] = await Promise.all([page.waitForEvent('download'), page.getByRole('button', { name: 'Guardar una copia en iCloud' }).click()])
+  const ruta = info.outputPath('toda.puchicopia')
+  await d.saveAs(ruta)
+  await expect(page.getByText(/^Copia lista: .* 3 juegos de fuera de la app$/)).toBeVisible()
+
+  // En un iPhone nuevo: sin preguntar, vuelve todo; el juego, pendiente de elegir su fichero
+  await page.evaluate(async () => {
+    localStorage.clear()
+    for (const b of await indexedDB.databases()) indexedDB.deleteDatabase(b.name!)
+  })
+  await page.goto('/')
+  await page.evaluate(() => localStorage.setItem('puchiemulator-ajustes', JSON.stringify({ bienvenidaVista: true })))
+  await page.goto('/')
+  await page.getByRole('button', { name: 'Ajustes', exact: true }).click()
+  await page.getByRole('button', { name: /^Copia de toda la app/ }).click()
+  await page.getByTestId('selector-copia').setInputFiles(ruta)
+  await expect(page.getByText(/^Recuperado: .* 3 juegos de fuera de la app$/)).toBeVisible()
+  await page.goto('/')
+  await entrar(page, 'Game Boy Advance')
+  await expect(page.getByTestId('biblioteca').locator('[data-juego]')).toHaveCount(1)
+  await page.goto('/')
+  await page.getByRole('button', { name: /Estadísticas/ }).click()
+  await page.getByRole('radio', { name: 'Mis juegos' }).click()
+  await expect(enDiario).toHaveCount(2)
+  await expect(enDiario.locator('img')).toHaveCount(1)
+})
+
 test('juego de Nintendo 3DS en Ajustes: si está cifrado, sus idiomas, y sacar los textos (v0.186.0)', async ({ page, browserName }) => {
   const letras = (t: string) => new TextEncoder().encode(t)
   const programa = programa3ds({ ficheros: { 'message/EU_Spanish/a.msbt': letras('MsgStdBn hola'), 'message/EU_English/a.msbt': letras('MsgStdBn hello'), 'datos/mapa.bin': new Uint8Array(70_000).fill(7) }, marcado: false })
@@ -1482,12 +1601,12 @@ test('copia de partidas con muchos megas de estados: se guarda, se recupera y el
 
   await page.getByRole('button', { name: 'Consolas' }).click()
   await page.getByRole('button', { name: 'Ajustes' }).click()
-  await page.getByRole('button', { name: /^Guardar y recuperar partidas/ }).click()
+  await page.getByRole('button', { name: /^Copia de toda la app/ }).click()
   const descarga = page.waitForEvent('download', { timeout: 60_000 })
-  await page.getByRole('button', { name: 'Guardar las partidas en Archivos' }).click()
+  await page.getByRole('button', { name: 'Guardar una copia en iCloud' }).click()
   // Mientras se prepara, se ve cómo va y los botones esperan
   await expect(page.getByTestId('progreso-copia')).toBeVisible()
-  await expect(page.getByRole('button', { name: 'Recuperar partidas desde Archivos' })).toBeDisabled()
+  await expect(page.getByRole('button', { name: 'Recuperar una copia' })).toBeDisabled()
   const d = await descarga
   expect(d.suggestedFilename()).toMatch(/^PuchiEmulator-partidas-\d{4}-\d\d-\d\d-\d\d\.\d\d\.\d\d\.puchicopia$/)
   const ruta = info.outputPath('copia.puchicopia')
@@ -1512,7 +1631,10 @@ test('copia de partidas con muchos megas de estados: se guarda, se recupera y el
     bd.close()
   })
   await page.getByTestId('selector-copia').setInputFiles(ruta)
-  await expect(page.getByText('Recuperadas 1 partida y 32 estados')).toBeVisible({ timeout: 60_000 })
+  // El juego sigue en la app: se pregunta qué se recupera (v0.192.0)
+  await page.waitForTimeout(600)
+  await page.getByRole('alertdialog').getByRole('button', { name: 'Sin los ajustes ni la lista de juegos' }).click()
+  await expect(page.getByText('Recuperado: 1 partida y 32 estados')).toBeVisible({ timeout: 60_000 })
   const recuperados = await page.evaluate(async () => {
     const bd = await new Promise<IDBDatabase>((r) => {
       const p = indexedDB.open('puchiemulator')
@@ -1546,7 +1668,7 @@ test('copia de partidas con muchos megas de estados: se guarda, se recupera y el
     })
   })
   await page.getByRole('switch', { name: 'Incluir los estados guardados' }).click()
-  await page.getByRole('button', { name: 'Guardar las partidas en Archivos' }).click()
+  await page.getByRole('button', { name: 'Guardar una copia en iCloud' }).click()
   await page.getByRole('button', { name: 'Guardar', exact: true }).click()
   await expect(page.getByText('Copia lista: 1 partida', { exact: true })).toBeVisible()
   expect(await page.evaluate(() => (window as unknown as { compartida: string }).compartida)).toMatch(/\.puchicopia \d+$/)
@@ -2225,7 +2347,7 @@ test('ajustes: registro con lo ocurrido, copias de seguridad y restaurar con Des
   await expect(page.getByRole('dialog')).toHaveCount(0)
 
   await page.getByRole('button', { name: 'Ajustes', exact: true }).click()
-  await page.getByRole('button', { name: /^Copias de seguridad/ }).click()
+  await page.getByRole('button', { name: /^Copias en este iPhone/ }).click()
   const copias = page.getByTestId('copias')
   await page.getByRole('button', { name: 'Crear copia ahora' }).click()
   await expect(page.getByText('Copia creada: 1 partida')).toBeVisible()
@@ -2241,7 +2363,7 @@ test('ajustes: registro con lo ocurrido, copias de seguridad y restaurar con Des
 
   // De vuelta en la lista, el apartado enseña cuántas copias hay
   await page.getByRole('button', { name: 'Ajustes', exact: true }).click()
-  await expect(page.getByRole('button', { name: /^Copias de seguridad\s*\d/ })).toBeVisible()
+  await expect(page.getByRole('button', { name: /^Copias en este iPhone\s*\d/ })).toBeVisible()
   await page.getByRole('button', { name: 'Consolas' }).click()
   await expect(page.getByTestId('consolas')).toBeVisible()
 })
@@ -2459,7 +2581,7 @@ test('pantalla grande: en vertical, la imagen de GBA de borde a borde; sin ella,
 
 test('tiempo jugado: se cuenta al jugar y se ve en la biblioteca, el detalle y las estadísticas', async ({ page }) => {
   await page.goto('/')
-  await expect(page.getByRole('button', { name: 'Estadísticas' })).toHaveCount(0)
+  await expect(page.getByRole('button', { name: 'Estadísticas' })).toBeVisible()
   await anadir(page, 'prueba.gba')
   await page.getByRole('button', { name: /prueba.*Game Boy Advance/i }).click()
   await expect(page.getByText('Cargando…')).toBeHidden()
@@ -2981,9 +3103,9 @@ test('enviar los estados de este juego desde su menú: un .zip con la copia de e
   })
   await page.getByRole('button', { name: 'Consolas' }).click()
   await page.getByRole('button', { name: 'Ajustes' }).click()
-  await page.getByRole('button', { name: /^Guardar y recuperar partidas/ }).click()
+  await page.getByRole('button', { name: /^Copia de toda la app/ }).click()
   await page.getByTestId('selector-copia').setInputFiles(copia)
-  await expect(page.getByText(/^Recuperad[ao]s? .*\b1 estado$/)).toBeVisible({ timeout: 30_000 })
+  await expect(page.getByText(/^Recuperado: .*\b1 estado$/)).toBeVisible({ timeout: 30_000 })
   const claves = await page.evaluate(async () => {
     const bd = await new Promise<IDBDatabase>((r) => {
       const p = indexedDB.open('puchiemulator')

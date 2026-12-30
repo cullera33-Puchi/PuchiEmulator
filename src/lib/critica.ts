@@ -72,11 +72,15 @@ export function codigos(juegos: Pick<Juego, 'id'>[]): Map<string, string> {
 
 const limpio = (t: string) => t.replace(/\s+/g, ' ').replace(/\|/g, '/').trim()
 
+/** Un juego de la app, con su consola, o de fuera, con su plataforma (v0.192.0) */
+export type JuegoDeLista = Pick<Juego, 'id' | 'nombre'> & { sistema?: Juego['sistema']; plataforma?: string }
+const plataforma = (j: JuegoDeLista): string => (j.sistema ? SISTEMAS[j.sistema].nombre : limpio(j.plataforma ?? '-'))
+
 /** La lista para el chat, con lo que se pide y cómo tiene que volver */
-export function textoParaRellenar(juegos: Juego[], todos: Juego[] = juegos): string {
+export function textoParaRellenar(juegos: JuegoDeLista[], todos: JuegoDeLista[] = juegos): string {
   const codigo = codigos(todos)
-  const lista = [...juegos].sort((a, b) => SISTEMAS[a.sistema].nombre.localeCompare(SISTEMAS[b.sistema].nombre, 'es') || a.nombre.localeCompare(b.nombre, 'es', { numeric: true }))
-  return `Busca la nota, la duración y el impacto histórico de ${juegos.length === 1 ? 'este juego' : `estos ${juegos.length} juegos`} de mi biblioteca, cada uno en su consola:
+  const lista = [...juegos].sort((a, b) => plataforma(a).localeCompare(plataforma(b), 'es') || a.nombre.localeCompare(b.nombre, 'es', { numeric: true }))
+  return `Busca la nota, la duración y el impacto histórico de ${juegos.length === 1 ? 'este juego' : `estos ${juegos.length} juegos`} de mi biblioteca, cada uno en su plataforma (con un guion, no está indicada: la versión más conocida):
 - Nota: la de la crítica en Metacritic, de 0 a 100. Si el juego no está allí (los anteriores a 1996 o así no suelen estar), pon una aproximada con las críticas que encuentres y una ~ delante, como ~85.
 - Horas: las de HowLongToBeat, la historia principal y todo al completo.
 - Impacto histórico: tu valoración de 1 a 5 de lo que supuso para los videojuegos, y por qué en una frase corta, sin contar la trama. 5, cambió la industria o creó un género; 4, muy influyente; 3, importante en su género o en su consola; 2, recordado por sus jugadores; 1, poca huella.
@@ -86,7 +90,7 @@ Devuélvemelo en un bloque de código, una línea por juego, con el código sin 
 código | nota | horas de la historia | horas al completo | impacto | por qué | nombre
 Si son muchos, hazlo por partes: puedo pegarlas una a una.
 
-${lista.map((j) => `${codigo.get(j.id)} | ${limpio(j.nombre)} | ${SISTEMAS[j.sistema].nombre}`).join('\n')}
+${lista.map((j) => `${codigo.get(j.id)} | ${limpio(j.nombre)} | ${plataforma(j)}`).join('\n')}
 `
 }
 

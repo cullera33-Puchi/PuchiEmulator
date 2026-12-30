@@ -2,8 +2,8 @@
  * Resumen de un mes o de un año natural (v0.178.0, pedido por el usuario): lo que se ha jugado, los juegos terminados y los
  * abandonados con sus horas y su nota, y, en un año, mes a mes. Funciones puras sobre las sesiones y el diario.
  */
-import type { EntradaDiario } from './almacen'
 import { claveDia, porDia, porJuego, total, type Columna, type SesionJuego } from './estadisticas'
+import type { EntradaVista } from './fuera'
 import type { Sistema } from './sistemas'
 
 export interface Tramo {
@@ -64,17 +64,20 @@ export function entre(sesiones: SesionJuego[], ini: number, fin: number): Sesion
   return r
 }
 
+/** De un juego de fuera de la app puede saberse solo el año, o nada (v0.192.0): no sale en un mes cualquiera */
+const fechado = (e: EntradaVista, tipo: Tramo['tipo']) => e.fecha > 0 && (tipo === 'ano' || e.precision !== 'ano')
+
 /** El primer mes o año con algo que contar, o null si no hay nada */
-export function primerTramo(sesiones: SesionJuego[], diario: EntradaDiario[], tipo: Tramo['tipo']): Tramo | null {
+export function primerTramo(sesiones: SesionJuego[], diario: EntradaVista[], tipo: Tramo['tipo']): Tramo | null {
   let t = Infinity
   for (const s of sesiones) t = Math.min(t, s.inicio)
-  for (const e of diario) t = Math.min(t, e.fecha)
+  for (const e of diario) if (fechado(e, tipo)) t = Math.min(t, e.fecha)
   return Number.isFinite(t) ? tramoDe(t, tipo) : null
 }
 
 /** Un juego terminado o abandonado en el tramo */
 export interface JuegoAcabado {
-  entrada: EntradaDiario
+  entrada: EntradaVista
   /** Todo lo jugado a ese juego hasta que acaba el tramo, también antes de que empezara */
   ms: number
 }
@@ -87,7 +90,7 @@ export interface JuegoJugado {
   ms: number
   sesiones: number
   /** Cómo acabó, si acabó dentro del tramo */
-  estado?: EntradaDiario['estado']
+  estado?: EntradaVista['estado']
 }
 
 export interface MesResumen {
@@ -121,7 +124,7 @@ export interface ResumenTramo {
   meses: MesResumen[]
 }
 
-const dentro = (diario: EntradaDiario[], ini: number, fin: number) => diario.filter((e) => e.fecha >= ini && e.fecha < fin)
+const dentro = (diario: EntradaVista[], ini: number, fin: number, tipo: Tramo['tipo']) => diario.filter((e) => fechado(e, tipo) && e.fecha >= ini && e.fecha < fin)
 
 function columnasDe(sesiones: SesionJuego[], t: Tramo): Columna[] {
   const dias = porDia(sesiones)
@@ -142,7 +145,7 @@ function columnasDe(sesiones: SesionJuego[], t: Tramo): Columna[] {
   })
 }
 
-function jugadosDe(del: SesionJuego[], acabados: EntradaDiario[]): { jugados: JuegoJugado[]; probados: number } {
+function jugadosDe(del: SesionJuego[], acabados: EntradaVista[]): { jugados: JuegoJugado[]; probados: number } {
   const estados = new Map(acabados.map((e) => [e.id, e.estado]))
   const filas = porJuego(del)
   const jugados = filas
@@ -151,10 +154,10 @@ function jugadosDe(del: SesionJuego[], acabados: EntradaDiario[]): { jugados: Ju
   return { jugados, probados: filas.length - jugados.length }
 }
 
-export function resumir(sesiones: SesionJuego[], diario: EntradaDiario[], t: Tramo, ahora: number): ResumenTramo {
+export function resumir(sesiones: SesionJuego[], diario: EntradaVista[], t: Tramo, ahora: number): ResumenTramo {
   const [ini, fin] = limites(t)
   const del = entre(sesiones, ini, fin)
-  const acabados = dentro(diario, ini, fin)
+  const acabados = dentro(diario, ini, fin, t.tipo)
   const enCurso = ahora >= ini && ahora < fin
 
   // Con el tramo a medias, el anterior se cuenta hasta la misma altura: si no, siempre parecería que se juega menos
@@ -163,11 +166,11 @@ export function resumir(sesiones: SesionJuego[], diario: EntradaDiario[], t: Tra
   const antes = primera < ini ? total(entre(sesiones, ia, enCurso ? Math.min(fa, ia + (ahora - ini)) : fa)) : null
 
   const horas = new Map(porJuego(entre(sesiones, 0, fin)).map((f) => [f.juegoId, f.ms]))
-  const lista = (estado: EntradaDiario['estado']): JuegoAcabado[] =>
+  const lista = (estado: EntradaVista['estado']): JuegoAcabado[] =>
     acabados
       .filter((e) => e.estado === estado)
       .sort((a, b) => b.fecha - a.fecha || a.nombre.localeCompare(b.nombre, 'es', { numeric: true, sensitivity: 'base' }))
-      .map((entrada) => ({ entrada, ms: horas.get(entrada.id) ?? 0 }))
+      .map((entrada) => ({ entrada, ms: horas.get(entrada.id) ?? entrada.ms ?? 0 }))
   const terminados = lista('terminado')
   const abandonados = lista('abandonado')
   const puntuados = [...terminados, ...abandonados].filter((j) => j.entrada.nota !== undefined)
@@ -179,7 +182,7 @@ export function resumir(sesiones: SesionJuego[], diario: EntradaDiario[], t: Tra
       const tramo: Tramo = { tipo: 'mes', ano: t.ano, mes }
       const [a, b] = limites(tramo)
       const s = entre(del, a, b)
-      const d = dentro(acabados, a, b)
+      const d = dentro(acabados, a, b, 'mes')
       if (!s.length && !d.length) continue
       meses.push({
         tramo,

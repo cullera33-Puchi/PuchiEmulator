@@ -475,9 +475,9 @@ export function Biblioteca({ consola, alJugar, alVolver, alCambiarConsola }: Pro
             <p className="cabecera-grupo mt-4">Impacto histórico</p>
             <Segmentado etiqueta="Impacto histórico" valor={filtroPuesto.impacto ?? 0} opciones={[[0, 'Todos'], ...IMPACTOS.map((n) => [n, n < 5 ? `${n} o más` : 'Solo 5'] as [number, string])]} alCambiar={(n) => filtrar({ ...filtroPuesto, impacto: n || undefined })} />
             <p className="pie-grupo">Un juego sin el dato no sale al filtrar por él. La duración es la de la historia principal.</p>
-            <p className="cabecera-grupo mt-4">Orden</p>
           </div>
         )}
+        {hayCritica && <p className="cabecera-grupo">Orden</p>}
         <div className="lista" role="radiogroup" aria-label="Ordenar los juegos">
           {ORDENES.filter((o) => hayCritica || !DE_CRITICA.includes(o.orden)).map((o, i) => (
             <div key={o.orden}>

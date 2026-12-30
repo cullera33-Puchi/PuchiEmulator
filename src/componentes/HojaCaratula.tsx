@@ -1,16 +1,30 @@
 /**
  * Elegir la carátula de un juego: búsqueda en el archivo de libretro por nombre, foto propia o
  * quitarla. Las miniaturas de la búsqueda se cargan de internet solo mientras la hoja está abierta.
+ * Para un juego de fuera de la app (v0.192.0), la búsqueda es en la Wikipedia (`portadas.ts`).
  */
 import { Search } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
-import { borrarCaratula, guardarCaratula, leerCaratula, modificarJuego, type Caratula, type Juego } from '../lib/almacen'
-import { buscarCaratulas, descargarCaratula, nombreVisible, reducirImagen, urlCaratula, type Candidato } from '../lib/caratulas'
+import { borrarCaratula, guardarCaratula, leerCaratula, modificarJuego, type Caratula, type Juego, type JuegoFuera } from '../lib/almacen'
+import { buscarCaratulas, descargarCaratula, nombreVisible, reducirImagen, urlCaratula } from '../lib/caratulas'
+import { buscarPortadas } from '../lib/portadas'
 import { registrar } from '../lib/registro'
 import { Hoja, useInterfaz } from './Interfaz'
 
+/** Una carátula encontrada */
+interface Hallada {
+  nombre: string
+  url: string
+}
+
+async function hallar(j: Juego | JuegoFuera, q: string): Promise<Hallada[]> {
+  if (!('sistema' in j)) return (await buscarPortadas(q)).map((p) => ({ nombre: p.titulo, url: p.url }))
+  const { repo, candidatos } = await buscarCaratulas(j.sistema, q)
+  return candidatos.map((c) => ({ nombre: nombreVisible(c.nombre), url: urlCaratula(repo, c.nombre) }))
+}
+
 interface Props {
-  juego: Juego | null
+  juego: Juego | JuegoFuera | null
   alCerrar: () => void
   alCambiar: () => void
 }
@@ -18,19 +32,16 @@ interface Props {
 export function HojaCaratula({ juego, alCerrar, alCambiar }: Props) {
   const { avisar } = useInterfaz()
   const [consulta, setConsulta] = useState('')
-  const [repo, setRepo] = useState('')
-  const [candidatos, setCandidatos] = useState<Candidato[] | null>(null)
+  const [candidatos, setCandidatos] = useState<Hallada[] | null>(null)
   const [estado, setEstado] = useState<'buscando' | 'error' | 'listo'>('listo')
   const [guardando, setGuardando] = useState<string | null>(null)
   const [tieneCaratula, setTieneCaratula] = useState(false)
   const selector = useRef<HTMLInputElement>(null)
 
-  const buscar = async (j: Juego, q: string) => {
+  const buscar = async (j: Juego | JuegoFuera, q: string) => {
     setEstado('buscando')
     try {
-      const r = await buscarCaratulas(j.sistema, q)
-      setRepo(r.repo)
-      setCandidatos(r.candidatos)
+      setCandidatos(await hallar(j, q))
       setEstado('listo')
     } catch {
       setEstado('error')
@@ -46,10 +57,11 @@ export function HojaCaratula({ juego, alCerrar, alCambiar }: Props) {
   }, [juego])
 
   if (!juego) return null
+  const deFuera = !('sistema' in juego)
 
   /** Lo que elige el usuario manda: la búsqueda automática ya no toca este juego. */
   const marcarElegida = async () => {
-    await modificarJuego(juego.id, (j) => (j.caratulaBuscada ? j : { ...j, caratulaBuscada: true }))
+    if (!deFuera) await modificarJuego(juego.id, (j) => (j.caratulaBuscada ? j : { ...j, caratulaBuscada: true }))
   }
 
   const poner = async (c: Omit<Caratula, 'fecha'>, anterior: Caratula | undefined) => {
@@ -64,12 +76,12 @@ export function HojaCaratula({ juego, alCerrar, alCambiar }: Props) {
     })
   }
 
-  const elegir = async (nombre: string) => {
-    setGuardando(nombre)
+  const elegir = async (url: string) => {
+    setGuardando(url)
     try {
       const anterior = await leerCaratula(juego.id)
-      const datos = await descargarCaratula(urlCaratula(repo, nombre))
-      await poner({ id: juego.id, datos, origen: 'libretro' }, anterior)
+      const datos = await descargarCaratula(url)
+      await poner({ id: juego.id, datos, origen: deFuera ? 'wikipedia' : 'libretro' }, anterior)
       registrar('info', 'Carátula descargada')
     } catch (e) {
       registrar('aviso', 'No se pudo descargar la carátula', (e as Error).message)
@@ -128,16 +140,20 @@ export function HojaCaratula({ juego, alCerrar, alCambiar }: Props) {
       {estado === 'listo' && candidatos && candidatos.length > 0 && (
         <div className="grid grid-cols-3 gap-3" data-testid="candidatos">
           {candidatos.map((c) => (
-            <button key={c.nombre} className="text-left active:opacity-60 disabled:opacity-40" disabled={!!guardando} onClick={() => void elegir(c.nombre)}>
+            <button key={c.url} className="text-left active:opacity-60 disabled:opacity-40" disabled={!!guardando} onClick={() => void elegir(c.url)}>
               <span className="block aspect-square overflow-hidden rounded-lg bg-zinc-200 dark:bg-zinc-800">
-                <img src={urlCaratula(repo, c.nombre)} alt="" loading="lazy" className="h-full w-full object-contain" crossOrigin="anonymous" />
+                <img src={c.url} alt="" loading="lazy" className="h-full w-full object-contain" crossOrigin="anonymous" />
               </span>
-              <span className="mt-1 line-clamp-2 texto-11 leading-tight text-zinc-600 dark:text-zinc-400">{guardando === c.nombre ? 'Guardando…' : nombreVisible(c.nombre)}</span>
+              <span className="mt-1 line-clamp-2 texto-11 leading-tight text-zinc-600 dark:text-zinc-400">{guardando === c.url ? 'Guardando…' : c.nombre}</span>
             </button>
           ))}
         </div>
       )}
-      <p className="pie-grupo">Carátulas del archivo público de libretro. La búsqueda se hace en el iPhone; las miniaturas se cargan de ese archivo y se guarda solo la que elijas.</p>
+      <p className="pie-grupo">
+        {deFuera
+          ? 'Carátulas de la Wikipedia en inglés: busca el juego por su nombre en inglés. Solo se manda el nombre que buscas, y se guarda solo la que elijas.'
+          : 'Carátulas del archivo público de libretro. La búsqueda se hace en el iPhone; las miniaturas se cargan de ese archivo y se guarda solo la que elijas.'}
+      </p>
 
       <div className="lista mt-4">
         <button className="fila text-acento dark:text-acento-oscuro" onClick={() => selector.current?.click()}>

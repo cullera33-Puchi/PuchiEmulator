@@ -69,7 +69,7 @@ export const COMPROBACION: GrupoComprobacion[] = [
       { id: 'horizontal', texto: 'Sin mando y con el iPhone en horizontal, en las consolas que uses: el menú, las herramientas y L y R no pisan la imagen. ¿Llegas bien a todos los botones?' },
       { id: 'salir', texto: 'Sal de un juego desde el menú: sale «Guardando…» y vuelves a la biblioteca.' },
       { id: 'volver-abrir', texto: 'Vuelve a abrir ese juego: sigue donde lo dejaste.' },
-      { id: 'copia-partidas', texto: 'Ajustes, Guardar y recuperar partidas, con «Incluir los estados guardados»: guarda la copia en Archivos y después recupérala. ¿Termina sin cerrarse la app y dice cuántas partidas y estados?' },
+      { id: 'copia-partidas', texto: 'Ajustes, Copia de toda la app, con «Incluir los estados guardados»: guarda la copia en Archivos y después recupérala. ¿Termina sin cerrarse la app y dice cuántas partidas y estados?', antes: 'Ajustes, Guardar y recuperar partidas, con «Incluir los estados guardados»: guarda la copia en Archivos y después recupérala. ¿Termina sin cerrarse la app y dice cuántas partidas y estados?' },
       { id: 'liberar', texto: 'Ajustes, Almacenamiento: apunta lo que dice «Espacio usado», pulsa «Liberar espacio» y mira cuánto baja. Tus juegos y partidas siguen ahí.' },
       { id: 'letra', texto: 'En los Ajustes del iPhone, Pantalla y brillo, Tamaño del texto, súbelo: los textos de la app crecen y nada se corta.' },
       { id: 'tele', texto: 'Jugar en la tele, si tienes AirPlay a mano: mide el retraso con la prueba y apunta en las notas con cuántos milisegundos juegas a gusto.' },

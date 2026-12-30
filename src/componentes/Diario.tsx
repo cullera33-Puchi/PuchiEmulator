@@ -3,9 +3,9 @@
  * diario de terminados y abandonados con su nota de 0 a 10, que se conserva aunque el juego se quite; y la colección
  * por estado. La hoja de la nota se usa también desde las opciones de cada juego.
  */
-import { Minus, Plus, Star } from 'lucide-react'
+import { ChevronRight, Star } from 'lucide-react'
 import { useEffect, useMemo, useRef, useState } from 'react'
-import type { EntradaDiario, Juego } from '../lib/almacen'
+import type { EntradaDiario, Juego, JuegoFuera } from '../lib/almacen'
 import { ESTADOS, NOMBRE_ESTADO, resumenEstados } from '../lib/biblioteca'
 import {
   ajustarNota,
@@ -13,9 +13,7 @@ import {
   cambiarFinal,
   jugandoAhora,
   marcarJugando,
-  NOTA_MAXIMA,
   ordenarDiario,
-  PASO_NOTA,
   ponerNota,
   quitarDelDiario,
   resumenDiario,
@@ -26,9 +24,12 @@ import {
 } from '../lib/diario'
 import { claveDia, duracionCorta } from '../lib/estadisticas'
 import { cuandoCorto, plural } from '../lib/formato'
+import { conFuera, esDeFuera, lugarDe, repartirFuera, siglas, type EntradaVista } from '../lib/fuera'
 import { registrar } from '../lib/registro'
 import { CONSOLAS_APP, consolaDe, SISTEMAS, type Sistema } from '../lib/sistemas'
+import { FueraDeLaApp, HojaFuera } from './Fuera'
 import { Hoja, Interruptor, Segmentado, useInterfaz } from './Interfaz'
+import { SelectorNota } from './SelectorNota'
 
 const FINALES: [Final, string][] = [
   ['terminado', 'Terminado'],
@@ -110,39 +111,11 @@ function EditorNota({ entrada, enBiblioteca, alCambiar, alCerrar }: { entrada: E
     avisar('Quitado del diario', { fn: () => void deshacer().then(() => avisarCambio.current()) })
   }
 
-  const valor = nota ?? 0
   return (
     <div className="pb-2" data-testid="editor-nota">
       <Segmentado etiqueta="Cómo lo dejaste" valor={estado} opciones={FINALES} alCambiar={(e) => void cambiarEstado(e)} />
 
-      <div className="mt-6 flex items-baseline justify-center gap-2">
-        <Star size={26} fill={nota === undefined ? 'none' : 'currentColor'} className="self-center text-acento dark:text-acento-oscuro" aria-hidden />
-        <span className="texto-40 leading-none font-bold tabular-nums" data-testid="nota-elegida">
-          {nota === undefined ? 'Sin nota' : textoNota(nota)}
-        </span>
-        {nota !== undefined && <span className="texto-17 text-zinc-500">de {NOTA_MAXIMA}</span>}
-      </div>
-
-      <div className="mt-5 flex items-center gap-2">
-        <button className="boton-icono" aria-label="Un cuarto de punto menos" disabled={nota === undefined || valor <= 0} onClick={() => poner(valor - PASO_NOTA)}>
-          <Minus size={20} />
-        </button>
-        <input
-          type="range"
-          min={0}
-          max={NOTA_MAXIMA}
-          step={PASO_NOTA}
-          value={valor}
-          onChange={(e) => poner(Number(e.target.value))}
-          aria-label="Nota, de 0 a 10"
-          aria-valuetext={nota === undefined ? 'Sin nota' : textoNota(nota)}
-          className="deslizador min-w-0 flex-1"
-        />
-        <button className="boton-icono" aria-label="Un cuarto de punto más" disabled={valor >= NOTA_MAXIMA} onClick={() => poner(nota === undefined ? PASO_NOTA : valor + PASO_NOTA)}>
-          <Plus size={20} />
-        </button>
-      </div>
-      <p className="mt-2 text-center texto-13 text-zinc-500">De 0 a 10, de cuarto en cuarto de punto.</p>
+      <SelectorNota nota={nota} alCambiar={poner} />
 
       <div className="lista mt-6">
         <label className="fila justify-between gap-3">
@@ -172,9 +145,9 @@ export function HojaNota({ entrada, enBiblioteca, alCerrar, alCambiar }: { entra
   )
 }
 
-/** La carátula en pequeño o, sin ella, las letras de la consola con su color */
-function Caratula({ sistema, imagen }: { sistema: Sistema; imagen?: string }) {
-  const info = SISTEMAS[sistema]
+/** La carátula en pequeño o, sin ella, las letras de la consola con su color; de fuera de la app, las de su plataforma */
+export function Caratula({ sistema, plataforma, imagen }: { sistema?: Sistema; plataforma?: string; imagen?: string }) {
+  const info = sistema ? SISTEMAS[sistema] : { color: '#6E6E73', corto: siglas(plataforma) }
   return (
     <span className="size-11 shrink-0 overflow-hidden rounded-lg" style={{ background: info.color }}>
       {imagen ? <img decoding="sync" src={imagen} alt="" className="h-full w-full object-cover" /> : <span className="grid h-full place-items-center texto-10 font-bold text-white">{info.corto}</span>}
@@ -187,11 +160,19 @@ export const nombreConsola = (s: Sistema) => CONSOLAS_APP[consolaDe(s)].nombre
 /** Lo jugado a un juego para una línea: «32 h», o nada con menos de un minuto */
 export const tiempo = (ms = 0) => (ms >= 60_000 ? duracionCorta(ms) : '')
 
+/** Cuándo se terminó: de un juego de fuera de la app puede saberse solo el mes o el año, o nada (v0.192.0) */
+function cuandoFue(e: EntradaVista, ahora: number): string {
+  if (!e.fecha) return 'sin fecha'
+  if (e.precision === 'ano') return `en ${new Date(e.fecha).getFullYear()}`
+  if (e.precision === 'mes') return `en ${new Date(e.fecha).toLocaleDateString('es-ES', { month: 'long', year: 'numeric' })}`
+  return cuandoCorto(e.fecha, ahora)
+}
+
 /** Un juego terminado o abandonado, con su nota o «Poner nota»; al tocarlo se abre su hoja */
-export function FilaAcabado({ entrada: e, imagen, detalle, alTocar }: { entrada: EntradaDiario; imagen?: string; detalle: string[]; alTocar: () => void }) {
+export function FilaAcabado({ entrada: e, imagen, detalle, alTocar }: { entrada: EntradaVista; imagen?: string; detalle: string[]; alTocar: () => void }) {
   return (
     <button className="flex w-full items-center gap-3 py-2 text-left" data-testid="fila-diario" onClick={alTocar}>
-      <Caratula sistema={e.sistema} imagen={imagen} />
+      <Caratula sistema={e.sistema} plataforma={e.plataforma} imagen={imagen} />
       <span className="min-w-0 flex-1">
         <span className="block truncate texto-15">{e.nombre || 'Juego sin nombre'}</span>
         <span className="block truncate texto-12 text-zinc-500">{detalle.filter(Boolean).join(', ')}</span>
@@ -207,15 +188,20 @@ const A_LA_VISTA = 6
 interface Props {
   juegos: Juego[]
   diario: EntradaDiario[]
+  /** Los que juega fuera de la app (v0.192.0) */
+  fuera: JuegoFuera[]
   caratulas: Map<string, string>
   /** Tiempo jugado de cada juego, en ms */
   tiempos: Map<string, number>
   ahora: number
   /** Vuelve a leer los juegos y el diario */
   alCambiar: () => void | Promise<void>
+  /** Y las carátulas */
+  alCambiarCaratulas: () => void | Promise<void>
 }
 
-function JugandoAhora({ juegos, caratulas, tiempos, ahora, alCambiar }: Omit<Props, 'diario'>) {
+function JugandoAhora({ juegos, fuera, caratulas, tiempos, ahora, alCambiar, alAbrir }: Omit<Props, 'diario' | 'alCambiarCaratulas'> & { alAbrir: (id: string) => void }) {
+  const deFuera = useMemo(() => repartirFuera(fuera).jugando, [fuera])
   const { jugando, probando } = useMemo(() => jugandoAhora(juegos), [juegos])
   const [todos, setTodos] = useState(false)
   const marcar = async (j: Juego, si: boolean) => {
@@ -241,8 +227,18 @@ function JugandoAhora({ juegos, caratulas, tiempos, ahora, alCambiar }: Omit<Pro
     <section className="mb-5" data-testid="jugando-ahora">
       <p className="cabecera-grupo">Jugando ahora</p>
       <div className="lista p-4">
-        {jugando.length === 0 && <p className="texto-15 text-zinc-500">{probando.length ? 'Marca los juegos a los que juegas de verdad.' : 'Abre un juego y aparecerá aquí para marcarlo.'}</p>}
+        {jugando.length === 0 && deFuera.length === 0 && <p className="texto-15 text-zinc-500">{probando.length ? 'Marca los juegos a los que juegas de verdad.' : 'Abre un juego y aparecerá aquí para marcarlo.'}</p>}
         {jugando.map((j) => fila(j, true))}
+        {deFuera.map((j) => (
+          <button key={j.id} className="flex w-full items-center gap-3 py-2 text-left" data-testid="fila-jugando-fuera" onClick={() => alAbrir(j.id)}>
+            <Caratula plataforma={j.plataforma} imagen={caratulas.get(j.id)} />
+            <span className="min-w-0 flex-1">
+              <span className="block truncate texto-15">{j.nombre}</span>
+              <span className="block truncate texto-12 text-zinc-500">{[lugarDe(j), j.horas ? tiempo(j.horas * 3_600_000) : ''].filter(Boolean).join(', ')}</span>
+            </span>
+            <ChevronRight size={18} className="shrink-0 text-zinc-400" />
+          </button>
+        ))}
         {probando.length > 0 && (
           <>
             <p className="mt-4 mb-1 texto-13 font-semibold text-zinc-500">Probando</p>
@@ -266,7 +262,8 @@ const FILTROS: [FiltroDiario, string][] = [
   ['abandonado', 'Abandonados'],
 ]
 
-function DiarioJuegos({ juegos, diario, caratulas, tiempos, ahora, alCambiar }: Props) {
+function DiarioJuegos({ juegos, diario: deLaApp, fuera, caratulas, tiempos, ahora, alCambiar, alAbrir }: Omit<Props, 'alCambiarCaratulas'> & { alAbrir: (id: string) => void }) {
+  const diario = useMemo(() => conFuera(deLaApp, fuera), [deLaApp, fuera])
   const [filtro, setFiltro] = useState<FiltroDiario>('todos')
   const [todos, setTodos] = useState(false)
   const [abierta, setAbierta] = useState<string | null>(null)
@@ -274,7 +271,7 @@ function DiarioJuegos({ juegos, diario, caratulas, tiempos, ahora, alCambiar }: 
   const lista = useMemo(() => ordenarDiario(diario, filtro), [diario, filtro])
   const enBiblioteca = useMemo(() => new Set(juegos.map((j) => j.id)), [juegos])
   const visibles = todos ? lista : lista.slice(0, A_LA_VISTA)
-  const entrada = abierta ? (diario.find((e) => e.id === abierta) ?? null) : null
+  const entrada = abierta ? (deLaApp.find((e) => e.id === abierta) ?? null) : null
   const resumen = [
     r.terminados ? plural(r.terminados, 'terminado', 'terminados') + (r.esteAño ? ` (${r.esteAño} este año)` : '') : '',
     r.abandonados ? plural(r.abandonados, 'abandonado', 'abandonados') : '',
@@ -301,8 +298,8 @@ function DiarioJuegos({ juegos, diario, caratulas, tiempos, ahora, alCambiar }: 
                 key={e.id}
                 entrada={e}
                 imagen={caratulas.get(e.id)}
-                detalle={[`${NOMBRE_ESTADO[e.estado]} ${cuandoCorto(e.fecha, ahora)}`, tiempo(tiempos.get(e.id)), nombreConsola(e.sistema), enBiblioteca.has(e.id) ? '' : 'ya no está en la biblioteca']}
-                alTocar={() => setAbierta(e.id)}
+                detalle={[`${NOMBRE_ESTADO[e.estado]} ${cuandoFue(e, ahora)}`, tiempo(tiempos.get(e.id) ?? e.ms), lugarDe(e), esDeFuera(e) || enBiblioteca.has(e.id) ? '' : 'ya no está en la biblioteca']}
+                alTocar={() => (esDeFuera(e) ? alAbrir(e.id) : setAbierta(e.id))}
               />
             ))}
             {lista.length > A_LA_VISTA && (
@@ -334,17 +331,21 @@ function Coleccion({ juegos }: { juegos: Juego[] }) {
           ))}
         </div>
       </div>
-      <p className="pie-grupo">El estado se cambia en las opciones de cada juego, en su biblioteca.</p>
+      <p className="pie-grupo">Los juegos de la app. El estado se cambia en las opciones de cada uno, en su biblioteca.</p>
     </section>
   )
 }
 
 export function MisJuegos(p: Props) {
+  // La ficha de uno de fuera de la app (v0.192.0): su identificador, o «nuevo» para añadir uno
+  const [ficha, setFicha] = useState<string | null>(null)
   return (
     <div data-testid="mis-juegos">
-      <JugandoAhora juegos={p.juegos} caratulas={p.caratulas} tiempos={p.tiempos} ahora={p.ahora} alCambiar={p.alCambiar} />
-      <DiarioJuegos juegos={p.juegos} diario={p.diario} caratulas={p.caratulas} tiempos={p.tiempos} ahora={p.ahora} alCambiar={p.alCambiar} />
+      <JugandoAhora {...p} alAbrir={setFicha} />
+      <FueraDeLaApp {...p} alAbrir={setFicha} />
+      <DiarioJuegos {...p} alAbrir={setFicha} />
       {p.juegos.length > 0 && <Coleccion juegos={p.juegos} />}
+      <HojaFuera id={ficha} fuera={p.fuera} caratulas={p.caratulas} alCerrar={() => setFicha(null)} alAnadir={setFicha} alCambiar={p.alCambiar} alCambiarCaratulas={p.alCambiarCaratulas} />
     </div>
   )
 }

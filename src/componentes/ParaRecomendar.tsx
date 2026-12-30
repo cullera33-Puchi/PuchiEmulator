@@ -5,9 +5,9 @@
  */
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { ChevronRight } from 'lucide-react'
-import { listarCritica, listarDiario, listarJuegos, listarNotas, listarSesiones, ponerCritica, type DatosCritica, type Juego } from '../lib/almacen'
+import { listarCritica, listarDiario, listarFuera, listarJuegos, listarNotas, listarSesiones, ponerCritica, type DatosCritica, type JuegoFuera } from '../lib/almacen'
 import { compartirFicheros } from '../lib/copias'
-import { juntarCritica, leerRespuesta, textoParaRellenar } from '../lib/critica'
+import { juntarCritica, leerRespuesta, textoParaRellenar, type JuegoDeLista } from '../lib/critica'
 import { plural } from '../lib/formato'
 import { textoParaRecomendar, type DatosBiblioteca } from '../lib/paraRecomendar'
 import { copiarTexto, registrar } from '../lib/registro'
@@ -41,7 +41,7 @@ function useSacarTexto() {
   }
 }
 
-function NotaYDuracion({ juegos, critica, alCambiar }: { juegos: Juego[]; critica: DatosCritica[]; alCambiar: () => Promise<void> }) {
+function NotaYDuracion({ juegos, critica, alCambiar }: { juegos: JuegoDeLista[]; critica: DatosCritica[]; alCambiar: () => Promise<void> }) {
   const { avisar } = useInterfaz()
   const sacar = useSacarTexto()
   const [soloFaltan, setSoloFaltan] = useState(true)
@@ -125,14 +125,14 @@ function NotaYDuracion({ juegos, critica, alCambiar }: { juegos: Juego[]; critic
 
 export function ParaRecomendar() {
   const sacar = useSacarTexto()
-  const [datos, setDatos] = useState<(DatosBiblioteca & { critica: DatosCritica[] }) | null>(null)
+  const [datos, setDatos] = useState<(DatosBiblioteca & { critica: DatosCritica[]; fuera: JuegoFuera[] }) | null>(null)
   const [conApuntes, setConApuntes] = useState(true)
   const [ver, setVer] = useState(false)
 
   const cargar = useCallback(async () => {
     try {
-      const [juegos, sesiones, diario, notas, critica] = await Promise.all([listarJuegos(), listarSesiones(), listarDiario(), listarNotas(), listarCritica()])
-      setDatos({ juegos, sesiones, diario, notas, critica })
+      const [juegos, sesiones, diario, notas, critica, fuera] = await Promise.all([listarJuegos(), listarSesiones(), listarDiario(), listarNotas(), listarCritica(), listarFuera()])
+      setDatos({ juegos, sesiones, diario, notas, critica, fuera })
     } catch (e) {
       registrar('error', 'No se puede leer la biblioteca para el chat', (e as Error)?.message)
     }
@@ -140,14 +140,17 @@ export function ParaRecomendar() {
   useEffect(() => void cargar(), [cargar])
 
   const texto = useMemo(() => (datos ? textoParaRecomendar(conApuntes ? datos : { ...datos, notas: [] }, Date.now(), APP_VERSION) : ''), [datos, conApuntes])
-  const listo = !!datos && (datos.juegos.length > 0 || datos.sesiones.length > 0 || datos.diario.length > 0)
+  const listo = !!datos && (datos.juegos.length > 0 || datos.sesiones.length > 0 || datos.diario.length > 0 || datos.fuera.length > 0)
+
+  // Los de la app y los de fuera (v0.192.0)
+  const todos = useMemo(() => (datos ? [...datos.juegos, ...datos.fuera] : []), [datos])
 
   // Sin nombres en el registro, solo cuántos
-  const anotar = (como: string | null) => como && registrar('info', 'Biblioteca para el chat', { como, juegos: datos?.juegos.length, partidas: datos?.sesiones.length, diario: datos?.diario.length, kb: Math.round(texto.length / 1024) })
+  const anotar = (como: string | null) => como && registrar('info', 'Biblioteca para el chat', { como, juegos: datos?.juegos.length, partidas: datos?.sesiones.length, diario: datos?.diario.length, fuera: datos?.fuera.length, kb: Math.round(texto.length / 1024) })
 
   return (
     <>
-      {datos && <NotaYDuracion juegos={datos.juegos} critica={datos.critica} alCambiar={cargar} />}
+      {datos && <NotaYDuracion juegos={todos} critica={datos.critica} alCambiar={cargar} />}
       <p className="cabecera-grupo mt-6">A qué jugar ahora</p>
       <div className="lista">
         <div className="fila justify-between">
@@ -157,7 +160,7 @@ export function ParaRecomendar() {
         <div className="separador" />
         <button className="fila disabled:opacity-40" disabled={!listo} onClick={() => setVer(true)}>
           <span className="flex-1">Ver lo que lleva</span>
-          {datos && <span className="text-zinc-500">{plural(datos.juegos.length, 'juego', 'juegos')}</span>}
+          {datos && <span className="text-zinc-500">{plural(todos.length, 'juego', 'juegos')}</span>}
           <ChevronRight size={18} className="text-zinc-400" />
         </button>
         <div className="separador" />
@@ -172,7 +175,7 @@ export function ParaRecomendar() {
       <p className="pie-grupo">
         {datos && !listo
           ? 'Todavía no hay juegos ni partidas.'
-          : 'Un texto con todos tus juegos, también los que están en iCloud, el tiempo que has jugado a cada uno, los terminados y abandonados con tu nota, la de Metacritic y las horas si las has puesto, y lo que ya no tienes. Pégalo en el chat y pídele a Claude a qué jugar. No lleva juegos ni partidas.'}
+          : 'Un texto con todos tus juegos, también los que están en iCloud y los que juegas fuera de la app, el tiempo que has jugado a cada uno, los terminados y abandonados con tu nota, la de Metacritic y las horas si las has puesto, y lo que ya no tienes. Pégalo en el chat y pídele a Claude a qué jugar. No lleva juegos ni partidas.'}
       </p>
 
       <Hoja abierta={ver} alCerrar={() => setVer(false)} titulo="Lo que lleva">

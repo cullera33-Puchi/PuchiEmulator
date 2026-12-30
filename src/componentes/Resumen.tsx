@@ -4,13 +4,15 @@
  */
 import { ChevronLeft, ChevronRight, CircleOff, Gamepad2, Star, Trophy } from 'lucide-react'
 import { useMemo, useState } from 'react'
-import type { EntradaDiario, Juego } from '../lib/almacen'
+import type { EntradaDiario, Juego, JuegoFuera } from '../lib/almacen'
 import { NOMBRE_ESTADO } from '../lib/biblioteca'
 import { textoMedia, textoNota } from '../lib/diario'
 import { duracion, duracionCorta, juegosDeColumna, type SesionJuego } from '../lib/estadisticas'
 import { plural } from '../lib/formato'
+import { conFuera, esDeFuera, lugarDe } from '../lib/fuera'
 import { entre, limites, mismoTramo, moverTramo, nombreCorto, nombreTramo, primerTramo, resumir, tramoDe, type JuegoAcabado, type ResumenTramo, type Tramo } from '../lib/resumen'
 import { FilaAcabado, HojaNota, nombreConsola, tiempo } from './Diario'
+import { HojaFuera } from './Fuera'
 import { Cifra, FilaBarra, GraficoColumnas, Miniatura, Tarjeta } from './Graficos'
 import { Segmentado } from './Interfaz'
 
@@ -33,17 +35,25 @@ function comparacion(r: ResumenTramo, t: Tramo): string {
 
 const dia = (t: number) => new Date(t).toLocaleDateString('es-ES', { day: 'numeric', month: 'short' })
 
+/** De los de fuera de la app puede no saberse el día */
+const diaDe = (e: { fecha: number; precision?: 'mes' | 'ano' }) => (e.precision === 'ano' ? '' : e.precision === 'mes' ? new Date(e.fecha).toLocaleDateString('es-ES', { month: 'long' }) : dia(e.fecha))
+
 interface Props {
   sesiones: SesionJuego[]
   juegos: Juego[]
   diario: EntradaDiario[]
+  /** Los que juega fuera de la app (v0.192.0): los terminados y los abandonados cuentan en su mes y en su año */
+  fuera: JuegoFuera[]
   caratulas: Map<string, string>
   ahora: number
   /** Vuelve a leer los juegos y el diario */
   alCambiar: () => void | Promise<void>
+  alCambiarCaratulas: () => void | Promise<void>
 }
 
-export function Resumen({ sesiones, juegos, diario, caratulas, ahora, alCambiar }: Props) {
+export function Resumen({ sesiones, juegos, diario: deLaApp, fuera, caratulas, ahora, alCambiar, alCambiarCaratulas }: Props) {
+  const diario = useMemo(() => conFuera(deLaApp, fuera), [deLaApp, fuera])
+  const [ficha, setFicha] = useState<string | null>(null)
   const [tramo, setTramo] = useState<Tramo>(() => tramoDe(ahora, 'mes'))
   const [todos, setTodos] = useState(false)
   const [abierta, setAbierta] = useState<string | null>(null)
@@ -51,7 +61,7 @@ export function Resumen({ sesiones, juegos, diario, caratulas, ahora, alCambiar 
   const del = useMemo(() => entre(sesiones, ...limites(tramo)), [sesiones, tramo])
   const enBiblioteca = useMemo(() => new Set(juegos.map((j) => j.id)), [juegos])
   const primero = primerTramo(sesiones, diario, tramo.tipo)
-  const entrada = abierta ? (diario.find((e) => e.id === abierta) ?? null) : null
+  const entrada = abierta ? (deLaApp.find((e) => e.id === abierta) ?? null) : null
 
   const ir = (t: Tramo) => {
     setTodos(false)
@@ -75,7 +85,7 @@ export function Resumen({ sesiones, juegos, diario, caratulas, ahora, alCambiar 
     lista.length > 0 && (
       <Tarjeta titulo={titulo} testid={testid}>
         {lista.map((j) => (
-          <FilaAcabado key={j.entrada.id} entrada={j.entrada} imagen={caratulas.get(j.entrada.id)} detalle={[dia(j.entrada.fecha), tiempo(j.ms) && `${tiempo(j.ms)} en total`, nombreConsola(j.entrada.sistema)]} alTocar={() => setAbierta(j.entrada.id)} />
+          <FilaAcabado key={j.entrada.id} entrada={j.entrada} imagen={caratulas.get(j.entrada.id)} detalle={[diaDe(j.entrada), tiempo(j.ms) && `${tiempo(j.ms)} en total`, lugarDe(j.entrada)]} alTocar={() => (esDeFuera(j.entrada) ? setFicha : setAbierta)(j.entrada.id)} />
         ))}
       </Tarjeta>
     )
@@ -174,6 +184,7 @@ export function Resumen({ sesiones, juegos, diario, caratulas, ahora, alCambiar 
         </>
       )}
       <HojaNota entrada={entrada} enBiblioteca={!!entrada && enBiblioteca.has(entrada.id)} alCerrar={() => setAbierta(null)} alCambiar={alCambiar} />
+      <HojaFuera id={ficha} fuera={fuera} caratulas={caratulas} alCerrar={() => setFicha(null)} alCambiar={alCambiar} alCambiarCaratulas={alCambiarCaratulas} />
     </div>
   )
 }

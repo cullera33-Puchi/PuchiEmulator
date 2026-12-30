@@ -22,9 +22,9 @@ import { NOMBRE_REGION_MCD, problemaBiosNeoGeo, problemaBiosPsx, validarBiosDc, 
 import { quitarDeLaBiblioteca } from '../lib/biblioteca'
 import { calcularSobrante, guardadoSinJuego, ocupacionPorJuego, type JuegoQuitado, type OcupacionJuego } from '../lib/ocupacion'
 import { aplicarLetra } from '../lib/letra'
-import { type Juego, borrarEstadosDe, borrarProgreso, espacioUsado, liberarEspacio, listarSesiones, moverRomsAFicheros, OtraVentana, pesoDelResto, guardarBiosDc, guardarBiosMcd, guardarBiosNeoGeo, guardarBiosPsx, guardarBiosSaturn, listarJuegos, ocupacionGuardada, restaurarEstados, listarPartidas, pedirPersistencia, sustituirPartidas } from '../lib/almacen'
-import { ErrorArchivo, exportarCopia, guardarCopia, importarCopia, type CopiaPreparada } from '../lib/copias'
-import { cuando, plural, tamano } from '../lib/formato'
+import { type Juego, borrarEstadosDe, borrarProgreso, espacioUsado, liberarEspacio, listarSesiones, moverRomsAFicheros, OtraVentana, pesoDelResto, guardarBiosDc, guardarBiosMcd, guardarBiosNeoGeo, guardarBiosPsx, guardarBiosSaturn, listarFuera, listarJuegos, ocupacionGuardada, restaurarEstados, listarPartidas, pedirPersistencia, sustituirPartidas } from '../lib/almacen'
+import { ErrorArchivo, exportarCopia, guardarCopia, importarCopia, mirarCopia, type CopiaPreparada } from '../lib/copias'
+import { cuando, cuandoCorto, plural, tamano } from '../lib/formato'
 import { borrarRegistro, copiarTexto, enviarTexto, leerRegistro, registrar, suscribirRegistro, textoRegistro } from '../lib/registro'
 import { buscarCaratulasPendientes } from '../lib/caratulasAuto'
 import { borrarCopia, borrarTodasLasCopias, crearCopia, listarCopias, restaurarCopia, tamanoCopias, type MetaCopia } from '../lib/seguridad'
@@ -97,7 +97,7 @@ function PaginaApartado({ saliendo, alVolverDeslizando, fondo, children }: { sal
 
 export function Ajustes({ alVolver }: { alVolver: () => void }) {
   const a = useAjustes()
-  const { avisar, confirmar } = useInterfaz()
+  const { avisar, confirmar, elegir } = useInterfaz()
   const pantalla = useRef<HTMLDivElement>(null)
   const [conEstados, setConEstados] = useState(true)
   // Copia de partidas en marcha (v0.60.0): con muchos estados tarda, y se enseña cómo va
@@ -199,16 +199,19 @@ export function Ajustes({ alVolver }: { alVolver: () => void }) {
 
   /* ---- Datos ---- */
 
-  const resumenCopia = (partidas: number, estados: number) => `${plural(partidas, 'partida', 'partidas')}${estados ? ` y ${plural(estados, 'estado', 'estados')}` : ''}`
+  const resumenCopia = (partidas: number, estados: number, deFuera = 0) => {
+    const partes = [plural(partidas, 'partida', 'partidas'), estados ? plural(estados, 'estado', 'estados') : '', deFuera ? `${plural(deFuera, 'juego', 'juegos')} de fuera de la app` : ''].filter(Boolean)
+    return partes.length > 1 ? `${partes.slice(0, -1).join(', ')} y ${partes[partes.length - 1]}` : partes[0]
+  }
   // Guardar con otro toque (v0.60.0): si la copia tardó en prepararse, el iPhone ya no deja abrir la hoja
   const ofrecerGuardar = (c: CopiaPreparada) =>
-    avisar(`Copia preparada: ${resumenCopia(c.partidas, c.estados)}, ${tamano(c.fichero.size)}`, {
+    avisar(`Copia preparada: ${resumenCopia(c.partidas, c.estados, c.deFuera)}, ${tamano(c.fichero.size)}`, {
       texto: 'Guardar',
       fn: () =>
         void guardarCopia(c).then(
           (r) => {
             if (r === 'sin-permiso') ofrecerGuardar(c)
-            else if (r !== 'cancelado') avisar(`Copia lista: ${resumenCopia(c.partidas, c.estados)}`)
+            else if (r !== 'cancelado') avisar(`Copia lista: ${resumenCopia(c.partidas, c.estados, c.deFuera)}`)
           },
           () => avisar('No se ha podido guardar la copia'),
         ),
@@ -219,9 +222,9 @@ export function Ajustes({ alVolver }: { alVolver: () => void }) {
     setProgresoCopia('Preparando la copia…')
     try {
       const r = await exportarCopia(conEstados, APP_VERSION, (hechos, total) => total && setProgresoCopia(`Preparando la copia: ${hechos} de ${plural(total, 'estado', 'estados')}`))
-      if (r.resultado === 'vacia') avisar('Aún no hay partidas que copiar')
+      if (r.resultado === 'vacia') avisar('Aún no hay nada que copiar')
       else if (r.resultado === 'sin-permiso' && r.copia) ofrecerGuardar(r.copia)
-      else if (r.resultado !== 'cancelado') avisar(`Copia lista: ${resumenCopia(r.partidas, r.estados)}`)
+      else if (r.resultado !== 'cancelado') avisar(`Copia lista: ${resumenCopia(r.partidas, r.estados, r.copia?.deFuera)}`)
     } catch (e) {
       registrar('error', 'No se pudo exportar la copia', (e as Error).message)
       avisar('No se ha podido crear la copia')
@@ -235,12 +238,24 @@ export function Ajustes({ alVolver }: { alVolver: () => void }) {
     if (!f || progresoCopia) return
     setProgresoCopia('Recuperando la copia…')
     try {
-      const antes = await listarPartidas()
+      // La copia de toda la app (v0.192.0): con la app recién instalada, todo; si ya se usa, se pregunta
+      const mirada = await mirarCopia(f)
+      const [antes, juegos, deFuera] = await Promise.all([listarPartidas(), listarJuegos(), listarFuera()])
+      let conTodo = !!mirada
+      if (mirada && (antes.length || juegos.length || deFuera.length)) {
+        const cual = await elegir({
+          titulo: '¿Qué quieres recuperar?',
+          mensaje: `Las partidas y los estados de la copia sustituyen a los de esos juegos. Del diario, las notas, los favoritos y los juegos de fuera de la app se queda lo más nuevo.${mirada.juegosQueFaltan ? ` La copia tiene ${plural(mirada.juegosQueFaltan, 'juego que no está', 'juegos que no están')} en este iPhone: volverían a la biblioteca, y al abrirlos se elige su fichero.` : ''}`,
+          opciones: ['Todo, también los ajustes', 'Sin los ajustes ni la lista de juegos'],
+        })
+        if (cual === null) return
+        conTodo = cual === 0
+      }
       await crearCopia('previa')
-      const r = await importarCopia(f, (hechos, total) => total && setProgresoCopia(`Recuperando la copia: ${hechos} de ${plural(total, 'estado', 'estados')}`))
-      registrar('info', 'Copia de partidas recuperada', { partidas: r.partidas, estados: r.estados, sesiones: r.sesiones, notas: r.notas, mb: Math.round(f.size / 1e5) / 10 })
+      const r = await importarCopia(f, (hechos, total) => total && setProgresoCopia(`Recuperando la copia: ${hechos} de ${plural(total, 'estado', 'estados')}`), conTodo)
+      registrar('info', 'Copia de partidas recuperada', { partidas: r.partidas, estados: r.estados, sesiones: r.sesiones, notas: r.notas, fuera: r.fuera, juegos: r.juegos, conTodo, mb: Math.round(f.size / 1e5) / 10 })
       recargarCopias()
-      avisar(`Recuperadas ${resumenCopia(r.partidas, r.estados)}`, {
+      avisar(`Recuperado: ${resumenCopia(r.partidas, r.estados, r.fuera)}`, {
         fn: () =>
           void Promise.all([sustituirPartidas(antes), r.deshacerEstadosYNotas()]).then(
             () => registrar('info', 'Recuperar copia deshecho'),
@@ -310,7 +325,7 @@ export function Ajustes({ alVolver }: { alVolver: () => void }) {
     const uno = lista.length === 1
     const ok = await confirmar({
       titulo: uno ? `¿Borrar lo guardado de «${lista[0].nombre ?? 'juego sin nombre'}»?` : `¿Borrar lo guardado de los ${lista.length} juegos quitados?`,
-      mensaje: `Son ${tamano(bytes)} de partidas y estados. Los estados no se pueden recuperar; de las partidas se hace antes una copia en Copias de seguridad.`,
+      mensaje: `Son ${tamano(bytes)} de partidas y estados. Los estados no se pueden recuperar; de las partidas se hace antes una copia en «Copias en este iPhone».`,
       aceptar: 'Borrar',
       destructivo: true,
     })
@@ -622,9 +637,9 @@ export function Ajustes({ alVolver }: { alVolver: () => void }) {
     temas: { titulo: 'Temas del juego', icono: Palette, color: '#FF9500' },
     caratulas: { titulo: 'Carátulas', icono: ImageIcon, color: '#AF52DE', valor: a.caratulasAuto ? 'Automáticas' : 'A mano' },
     bios: { titulo: 'BIOS', icono: Disc, color: '#8A8A93', valor: valorBios(a) },
-    partidas: { titulo: 'Guardar y recuperar partidas', icono: FolderOpen, color: '#007AFF' },
+    partidas: { titulo: 'Copia de toda la app', valor: a.ultimaCopia ? cuandoCorto(a.ultimaCopia) : 'Sin copia', icono: FolderOpen, color: '#007AFF' },
     windows: { titulo: 'Partidas con Windows', icono: Laptop, color: '#5856D6' },
-    copias: { titulo: 'Copias de seguridad', icono: ArchiveRestore, color: '#34C759', valor: copias ? String(copias.length) : undefined },
+    copias: { titulo: 'Copias en este iPhone', icono: ArchiveRestore, color: '#34C759', valor: copias ? String(copias.length) : undefined },
     almacenamiento: { titulo: 'Almacenamiento', icono: HardDrive, color: '#8E8E93', valor: espacio ? tamano(espacio.usado) : undefined },
     aspecto: { titulo: 'Aspecto', icono: SunMoon, color: '#007AFF', valor: NOMBRE_TEMA[a.tema] },
     recomendar: { titulo: 'Tu biblioteca y Claude', icono: Lightbulb, color: '#FF9500' },
@@ -905,11 +920,11 @@ export function Ajustes({ alVolver }: { alVolver: () => void }) {
               </div>
               <div className="separador" />
               <button className="fila text-acento disabled:opacity-40 dark:text-acento-oscuro" disabled={!!progresoCopia} onClick={() => void exportar()}>
-                Guardar las partidas en Archivos
+                Guardar una copia en iCloud
               </button>
               <div className="separador" />
               <button className="fila text-acento disabled:opacity-40 dark:text-acento-oscuro" disabled={!!progresoCopia} onClick={() => selector.current?.click()}>
-                Recuperar partidas desde Archivos
+                Recuperar una copia
               </button>
               {progresoCopia && (
                 <>
@@ -920,7 +935,8 @@ export function Ajustes({ alVolver }: { alVolver: () => void }) {
                 </>
               )}
             </div>
-            <p className="pie-grupo">Sirve para no perder las partidas si borras la app o para pasarlas a otro iPhone. No lleva los juegos. Recuperar sustituye la partida de los juegos que vienen en el archivo; el resto no cambia.</p>
+            <p className="pie-grupo">Un fichero con todo lo tuyo: partidas y estados guardados, tiempo jugado, diario y notas, juegos de fuera de la app, carátulas, trucos, ajustes y la lista de tus juegos. En la hoja que sale, elige «Guardar en Archivos» y una carpeta de iCloud Drive. No lleva los juegos ni las BIOS, que se vuelven a elegir. {a.ultimaCopia ? `La última es de ${cuando(a.ultimaCopia).toLowerCase()}.` : 'Aún no has guardado ninguna.'}</p>
+            <p className="pie-grupo">Actualizar la app no borra nada de esto; la copia es por si se borra la app o cambias de iPhone. Al recuperarla, sustituye las partidas de los juegos que lleva y no quita nada más.</p>
           </>
         )
       case 'windows':

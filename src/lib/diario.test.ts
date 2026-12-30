@@ -100,7 +100,7 @@ describe('el estado de un juego y el diario van juntos', () => {
     const j = await anadir()
     const r = await cambiarEstado(j.id, 'terminado', 1000)
     expect(r.juego).toMatchObject({ estado: 'terminado', terminado: 1000 })
-    expect(r.entrada).toEqual({ id: j.id, nombre: j.nombre, sistema: 'gba', estado: 'terminado', fecha: 1000 })
+    expect(r.entrada).toEqual({ id: j.id, nombre: j.nombre, sistema: 'gba', estado: 'terminado', fecha: 1000, cambiado: expect.any(Number) as number })
     expect((await ponerNota(j.id, 8.3))?.nota).toBe(8.25)
 
     const a = await cambiarEstado(j.id, 'abandonado', 2000)
@@ -305,16 +305,58 @@ describe('el diario en la copia de partidas (formato 6)', () => {
     // En la copia, el juego está sin terminar
     await marcarJugando(a.id, true)
     const copia = await prepararCopia(false, '0.153.0')
-    // Después se termina y se le pone nota
-    await cambiarEstado(a.id, 'terminado', 1000)
-    await ponerNota(a.id, 7)
-    // El reloj de esta prueba va por detrás del de la copia: se terminó antes, aunque se apuntara después
+    // Lo de aquí es de antes de la v0.192.0, sin su fecha de cambio: manda la copia, que sí la lleva
+    const { actualizarJuego, importarDiario } = await import('./almacen')
+    const { fichaCambiada: _f, ...j } = (await leerJuego(a.id))!
+    await actualizarJuego({ ...j, estado: 'terminado', terminado: 1000 })
+    await importarDiario([{ id: a.id, nombre: a.nombre, sistema: 'gba', estado: 'terminado', fecha: 1000, nota: 7 }])
     const r = await importarCopia(copia!.fichero)
     expect((await leerJuego(a.id))?.estado).toBe('jugando')
     expect(await leerDiario(a.id)).toBeUndefined()
     await r.deshacerEstadosYNotas()
     expect(await leerJuego(a.id)).toMatchObject({ estado: 'terminado', terminado: 1000 })
     expect(await leerDiario(a.id)).toMatchObject({ estado: 'terminado', fecha: 1000, nota: 7 })
+  })
+
+  it('lo cambiado aquí después de hacer la copia no se pierde, aunque la fecha sea de antes (v0.192.0)', async () => {
+    const { modificarJuego } = await import('./almacen')
+    const espera = () => new Promise((r) => setTimeout(r, 3))
+    const a = await anadir('prueba.gba')
+    const b = await anadir('prueba.gb')
+    await marcarJugando(a.id, true)
+    await cambiarEstado(b.id, 'terminado', 500)
+    await ponerNota(b.id, 7)
+    const copia = await prepararCopia(false, 'x')
+    await espera()
+    // Uno se termina con fecha del mes pasado, y al otro se le cambia la nota y se marca como favorito
+    await cambiarEstado(a.id, 'terminado', 1000)
+    await ponerNota(a.id, 9)
+    await ponerNota(b.id, 8)
+    await modificarJuego(b.id, (j) => ({ ...j, favorito: true }))
+    await importarCopia(copia!.fichero)
+    expect(await leerDiario(a.id)).toMatchObject({ estado: 'terminado', fecha: 1000, nota: 9 })
+    expect((await leerJuego(a.id))?.estado).toBe('terminado')
+    expect(await leerDiario(b.id)).toMatchObject({ nota: 8 })
+    expect((await leerJuego(b.id))?.favorito).toBe(true)
+    // Una copia de antes, sin fechas de cambio, tampoco lo pisa
+    const vieja = await crearArchivo(false, 'x')
+    vieja.fichas = [{ id: a.id, estado: 'jugando' }]
+    await importarArchivo(JSON.stringify(vieja))
+    expect(await leerDiario(a.id)).toMatchObject({ nota: 9 })
+  })
+
+  it('abrir un juego antes de recuperar la copia no impide que vuelva su estado (v0.192.0)', async () => {
+    const { modificarJuego } = await import('./almacen')
+    const { alAbrir } = await import('./biblioteca')
+    const a = await anadir('prueba.gba')
+    await cambiarEstado(a.id, 'terminado', 1000)
+    const copia = await prepararCopia(false, 'x')
+    await borrarBase()
+    await anadir('prueba.gba')
+    await modificarJuego(a.id, (j) => alAbrir({ ...j, estado: 'pendiente' }))
+    await importarCopia(copia!.fichero)
+    expect((await leerJuego(a.id))?.estado).toBe('terminado')
+    expect(await leerDiario(a.id)).toMatchObject({ fecha: 1000 })
   })
 
   it('lo terminado después de hacer la copia se queda con su nota (v0.181.0)', async () => {

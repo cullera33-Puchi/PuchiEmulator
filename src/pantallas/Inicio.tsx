@@ -230,11 +230,9 @@ export function Inicio({ activa = true, alEstadisticas, alAbrirConsola, alAbrirT
         <h1 className="texto-22 font-bold">Consolas</h1>
         <div className="-mr-2 flex items-center">
           {vistaMando && <Reloj />}
-          {sesiones.length > 0 && (
-            <button className="boton-icono" aria-label="Estadísticas" onClick={alEstadisticas}>
-              <BarChart3 size={22} />
-            </button>
-          )}
+          <button className="boton-icono" aria-label="Estadísticas" onClick={alEstadisticas}>
+            <BarChart3 size={22} />
+          </button>
           {!!juegos?.length && (
             <button className="boton-icono" aria-label="Buscar juegos" onClick={empezarBusqueda}>
               <Search size={22} />

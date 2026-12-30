@@ -12,7 +12,7 @@ import { Cifra, FilaBarra, GraficoColumnas, Miniatura, Tarjeta } from '../compon
 import { useVolverDeslizando } from '../componentes/gestos'
 import { Segmentado } from '../componentes/Interfaz'
 import { Resumen } from '../componentes/Resumen'
-import { listarCaratulas, listarDiario, listarJuegos, listarSesiones, type EntradaDiario, type Juego } from '../lib/almacen'
+import { listarCaratulas, listarDiario, listarFuera, listarJuegos, listarSesiones, type EntradaDiario, type Juego, type JuegoFuera } from '../lib/almacen'
 import {
   columnas,
   delPeriodo,
@@ -61,16 +61,18 @@ export function Estadisticas({ alVolver }: { alVolver: () => void }) {
   const [caratulas, setCaratulas] = useState<Map<string, string>>(new Map())
   const [juegos, setJuegos] = useState<Juego[]>([])
   const [diario, setDiario] = useState<EntradaDiario[]>([])
+  const [fuera, setFuera] = useState<JuegoFuera[]>([])
   const [vista, setVista] = useState<Vista>('tiempo')
   const [periodo, setPeriodo] = useState<Periodo>('semana')
   const [todos, setTodos] = useState(false)
   const ahora = useMemo(() => Date.now(), [])
 
   const cargar = useCallback(async () => {
-    const [s, c, j, dia] = await Promise.all([listarSesiones(), listarCaratulas(), listarJuegos(), listarDiario()])
+    const [s, c, j, dia, f] = await Promise.all([listarSesiones(), listarCaratulas(), listarJuegos(), listarDiario(), listarFuera()])
     setSesiones(s)
     setJuegos(j)
     setDiario(dia)
+    setFuera(f)
     setCaratulas((antes) => {
       antes.forEach((u) => URL.revokeObjectURL(u))
       return new Map(c.map((x) => [x.id, URL.createObjectURL(new Blob([x.datos], { type: 'image/jpeg' }))]))
@@ -83,9 +85,10 @@ export function Estadisticas({ alVolver }: { alVolver: () => void }) {
 
   // Al marcar un juego o ponerle nota solo cambian los juegos y el diario: las carátulas se quedan como están
   const recargarJuegos = useCallback(async () => {
-    const [j, dia] = await Promise.all([listarJuegos(), listarDiario()])
+    const [j, dia, f] = await Promise.all([listarJuegos(), listarDiario(), listarFuera()])
     setJuegos(j)
     setDiario(dia)
+    setFuera(f)
   }, [])
   const tiempos = useMemo(() => new Map(porJuego(sesiones ?? []).map((f) => [f.juegoId, f.ms])), [sesiones])
 
@@ -134,9 +137,9 @@ export function Estadisticas({ alVolver }: { alVolver: () => void }) {
           <Segmentado etiqueta="Qué se ve" valor={vista} opciones={VISTAS} alCambiar={setVista} />
         </div>
 
-        {vista === 'resumen' && sesiones && <Resumen sesiones={sesiones} juegos={juegos} diario={diario} caratulas={caratulas} ahora={ahora} alCambiar={recargarJuegos} />}
+        {vista === 'resumen' && sesiones && <Resumen sesiones={sesiones} juegos={juegos} diario={diario} fuera={fuera} caratulas={caratulas} ahora={ahora} alCambiar={recargarJuegos} alCambiarCaratulas={cargar} />}
 
-        {vista === 'juegos' && <MisJuegos juegos={juegos} diario={diario} caratulas={caratulas} tiempos={tiempos} ahora={ahora} alCambiar={recargarJuegos} />}
+        {vista === 'juegos' && <MisJuegos juegos={juegos} diario={diario} fuera={fuera} caratulas={caratulas} tiempos={tiempos} ahora={ahora} alCambiar={recargarJuegos} alCambiarCaratulas={cargar} />}
 
         {vista === 'tiempo' && (
           <div className="mb-5">

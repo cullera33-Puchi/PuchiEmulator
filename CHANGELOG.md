@@ -1,5 +1,18 @@
 # Cambios
 
+## 0.192.0 (30/12/2026)
+
+Juegos de fuera de la app y copia de toda la app, pedidos por el usuario el 30/12: tener en el registro lo que juega en Nintendo Switch 2, PlayStation 5 o PC, también lo de otros años y aunque no se sepa la plataforma, y una copia de todos sus datos en iCloud para no perder nada.
+
+- «Mis juegos», «Fuera de la app» (`src/componentes/Fuera.tsx`, `src/lib/fuera.ts`): cada juego con su plataforma, su estado, su nota, su fecha, sus horas puestas a mano, un comentario y su carátula. Los que está jugando salen en «Jugando ahora», y los terminados y abandonados, en el diario y en los resúmenes, con los de la app.
+- «Pegar una lista de juegos»: una línea por juego (nombre, plataforma, estado, nota, fecha, horas y comentario), pegada o de un fichero. Antes de guardar dice cuántos son nuevos. Lo que ya está puesto nunca cambia: solo se completa lo que falta. La fecha puede ser solo el año o el mes, y entonces sale en el resumen del año y no en un mes cualquiera. «Poner las plataformas» junta los que vienen sin ella.
+- Carátulas de esos juegos, de la Wikipedia en inglés (`src/lib/portadas.ts`): solo sale del iPhone el nombre que se busca, y solo cuando lo pide el usuario o al añadir un juego. «Buscar las carátulas» pone solo las seguras.
+- Los textos para el chat llevan también los de fuera, y su nota de Metacritic, sus horas y su impacto se pegan igual.
+- «Copia de toda la app», en Ajustes (antes, «Guardar y recuperar partidas»): además de partidas, estados, tiempo jugado, diario y notas, lleva los juegos de fuera, las carátulas, los trucos, los ajustes y la lista de la biblioteca. En un iPhone nuevo, al recuperarla vuelve todo, y cada juego queda pendiente de elegir su fichero. Con la app en uso, pregunta si se recuperan los ajustes y la lista de juegos. Del diario, el estado y el favorito de cada juego, los apuntes, los juegos de fuera y los trucos se queda lo más nuevo, y una carátula no se cambia. Todo se puede deshacer, y si falla a medias queda como estaba.
+- Al recuperar cualquier copia, un juego terminado o puntuado después de hacerla ya no vuelve atrás ni pierde su nota: cada cambio lleva su fecha (`fichaCambiada` en el juego y `cambiado` en el diario). Antes solo se miraba el día en que se terminó.
+- Antes de actualizar, la hoja de novedades ofrece guardar una copia. La copia del día y la de «Juegos en iCloud» son también la completa.
+- Base de datos en la versión 8 (almacén `fuera`; lo demás no se toca) y copia en el formato 8. Estadísticas está siempre en el inicio, también sin partidas.
+
 ## 0.191.0 (30/12/2026)
 
 La biblioteca y Claude, pedido por el usuario el 30/12: sacar sus juegos en un texto, rellenar en el chat la nota de Metacritic, las horas de HowLongToBeat y el impacto histórico, y pegarlo de vuelta; y sus estadísticas y notas en otro texto para que le recomiende a qué jugar.

@@ -15,8 +15,10 @@ import { cambiarAjustes, useAjustes } from './lib/ajustes'
 import { anotarModelo } from './lib/mandoFisico'
 import { useMandoEnLaApp } from './lib/navegarMando'
 import { registrar } from './lib/registro'
+import { copiaDeTodas, guardarCopia, type CopiaPreparada } from './lib/copias'
+import { plural } from './lib/formato'
 import { ponerActualizacion, ponerRegistroSW } from './lib/actualizacion'
-import { cargarNovedades, novedadesPosteriores, type Novedad } from './lib/version'
+import { APP_VERSION, cargarNovedades, novedadesPosteriores, type Novedad } from './lib/version'
 import { Ajustes } from './pantallas/Ajustes'
 import { Biblioteca, type QueBiblioteca } from './pantallas/Biblioteca'
 import { Estadisticas } from './pantallas/Estadisticas'
@@ -88,6 +90,7 @@ function AvisoVersion({ visible }: { visible: boolean }) {
           </ul>
         </div>
       ))}
+      {novedades && <CopiaAntes />}
       <div className="grid grid-cols-2 gap-2">
         <button className="h-12 rounded-xl bg-zinc-200 texto-17 font-semibold dark:bg-zinc-800" onClick={() => setNovedades(null)}>
           Más tarde
@@ -97,6 +100,40 @@ function AvisoVersion({ visible }: { visible: boolean }) {
         </button>
       </div>
     </Hoja>
+  )
+}
+
+/** Antes de actualizar, la copia de toda la app si la de hoy no está hecha (v0.192.0, petición del usuario). No es obligatoria */
+function CopiaAntes() {
+  const { avisar } = useInterfaz()
+  const { ultimaCopia, copiaSinEstados } = useAjustes()
+  const [copia, setCopia] = useState<CopiaPreparada | 'preparando' | null>(null)
+  if (ultimaCopia && !copiaSinEstados && Date.now() - ultimaCopia < 86_400_000) return <p className="mb-4 px-1 texto-13 text-zinc-500">Tu copia de toda la app es de hoy o de ayer. Actualizar no borra nada.</p>
+  const guardar = async () => {
+    if (copia === 'preparando') return
+    try {
+      let c = copia
+      if (!c) {
+        setCopia('preparando')
+        c = await copiaDeTodas(APP_VERSION, { siempre: true })
+        setCopia(c)
+      }
+      if (!c) return avisar('Aún no hay nada que copiar')
+      const r = await guardarCopia(c)
+      if (r === 'compartido' || r === 'descargado') setCopia(null)
+    } catch (e) {
+      setCopia(null)
+      registrar('error', 'No se pudo exportar la copia', (e as Error)?.message)
+      avisar('No se ha podido crear la copia')
+    }
+  }
+  return (
+    <div className="mb-4">
+      <button className="lista fila text-acento dark:text-acento-oscuro" onClick={() => void guardar()}>
+        {copia === 'preparando' ? 'Preparando la copia…' : copia ? 'Copia preparada: guardarla' : 'Guardar antes una copia en iCloud'}
+      </button>
+      <p className="pie-grupo">Actualizar no borra nada. {ultimaCopia ? `Tu última copia es de hace ${plural(Math.max(1, Math.floor((Date.now() - ultimaCopia) / 86_400_000)), 'día', 'días')}.` : 'Aún no tienes ninguna copia fuera del iPhone.'}</p>
+    </div>
   )
 }
 
