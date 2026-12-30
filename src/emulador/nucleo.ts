@@ -7,12 +7,14 @@ import { leerConLector, type LectorDisco } from './lectorDisco'
 import { comprimirEstado, descomprimirEstado } from './estadoComprimido'
 import { desempaquetarTarjeta, empaquetarTarjeta, entradasDeCarpeta, firmaDeCarpeta, TarjetaVacia } from './tarjetaCarpeta'
 import { DibujoPsx, MUESTRA } from './dibujoPsx'
+import { candadoPuesto } from './candado'
+import { HiloDibujo } from './glAparte'
 import { enviarCaptura, enviarRegistro } from './registroHilo'
 import { diferencia, enLetras, esNegra, luz, reducir, VigiaDibujo, type RemedioDibujo } from './vigiaDibujo'
 import { comprimirCaptura } from './capturaDibujo'
 import { PackPsx } from './packPsx'
 import type { SumasPsx } from './texturasPsx'
-import { OPCION_ESCALA_PSX, OPCION_TRADUCTOR_N64, OPCION_TRADUCTOR_NDS } from '../lib/resolucion'
+import { OPCION_ESCALA_PSX, OPCION_HILO_DIBUJO, OPCION_TRADUCTOR_N64, OPCION_TRADUCTOR_NDS } from '../lib/resolucion'
 import { leerMejora, OPCION_MEJORA } from '../lib/mejora'
 import { romsetNeoGeo, type NombreNucleo } from '../lib/sistemas'
 import { TexturasHd, type ModuloConTexturas, type TexturasDelJuego } from './texturasHd'
@@ -68,6 +70,9 @@ interface Modulo extends ModuloConTexturas {
   _puchi_ahorrar?(si: number): void
   _puchi_avisos?(): number
   _puchi_lecturas?(): number
+  /** El código ya traducido (v0.202.0): 0, lo prepara y dice cuánto ocupa (0, nada nuevo); 1, dónde está; 2, lo suelta */
+  _puchi_codigo?(que: number): number
+  _puchi_codigo_poner?(datos: number, n: number): number
   getExceptionMessage?(e: unknown): string[]
   _pf_imagen_gl?(): number
   _pf_resultado?(): number
@@ -541,8 +546,11 @@ const MEDIDAS_NDS = [
 ] as const
 /** Ciclos del ARM9 en un fotograma: 263 líneas de 355 puntos, a 12 ciclos por punto */
 const CICLOS_NDS = 263 * 355 * 12
+declare const __VERSION_NUCLEO_3DS__: string
+/** Dieciséis letras: el núcleo que hizo el código guardado (v0.202.0) */
+const VERSION_3DS = typeof __VERSION_NUCLEO_3DS__ === 'string' ? __VERSION_NUCLEO_3DS__ : 'sin-version-3ds.'
 /** Nintendo 3DS (v0.89.0): las del traductor (nucleos/n3ds/puchi_wasm.cpp) y las del dibujo (`puchi_gl`, puchi_webgl.inc) */
-const MEDIDAS_3DS = ['regiones', 'vivas', 'bloques', 'instrucciones', 'invalidadas', 'modulos', 'kb', 'msTraducir', 'entradas', 'interpretados', 'vaciados', 'pasos', 'vectores', 'rechazados', 'mTraducido', 'mInterprete', 'salidas', 'rehechas', 'vueltas'] as const
+const MEDIDAS_3DS = ['regiones', 'vivas', 'bloques', 'instrucciones', 'invalidadas', 'modulos', 'kb', 'msTraducir', 'entradas', 'interpretados', 'vaciados', 'pasos', 'vectores', 'rechazados', 'mTraducido', 'mInterprete', 'salidas', 'rehechas', 'vueltas', 'deAntes', 'deAntesUsadas'] as const
 const CAUSAS_3DS = ['msTraducir', 'regiones', 'vueltas', 'invalidadas', 'vaciados', 'mTraducido', 'mInterprete'] as const
 const CAUSAS_GL_3DS = ['programas', 'msSombreadores', 'lecturas', 'msLecturas', 'dibujos', 'kbVertices', 'copias', 'borrados'] as const
 const MEDIDAS_GL_3DS = ['dibujos', 'triangulos', 'kbVertices', 'programas', 'lecturas', 'tablas', 'copias', 'sinAcelerar', 'mallas', 'repetidas', 'msDibujo', 'msSombreadores', 'msLecturas', 'saltados', 'fallidos', 'sinEsperar', 'lista', 'msLista', 'pendientes', 'campo', 'sinPintar', 'compartidas', 'msSombMax', 'medidos', 'msResto', 'msProcesador', 'msTraduciendo', 'msSistema', 'msGrafica', 'msPantalla', 'msSonido', 'borrados', 'borradosJuntos', 'saltadas', 'dibujosSaltados', 'rehechas', 'ojos', 'vecesReloj'] as const
@@ -734,6 +742,7 @@ export class Nucleo {
     // El núcleo de Nintendo 64 dibuja con WebGL 2 en este lienzo (el puente lo busca como «!lienzo»)
     const gl = CON_WEBGL[nombre]
     let lienzoGL: OffscreenCanvas | null = null
+    let hilo: HiloDibujo | null = null
     if (gl) {
       if (typeof OffscreenCanvas === 'undefined' || !m.specialHTMLTargets) throw new Error(`Este aparato no puede dibujar ${CONSOLA_WEBGL[nombre]} (sin OffscreenCanvas).`)
       // Antes de cargar (v0.36.0): sin WebGL 2 en el lienzo, el núcleo fallaba al descargar con un error sin explicación
@@ -742,7 +751,10 @@ export class Nucleo {
       // misma según la disposición de las pantallas (v0.89.0)
       const opciones: Record<string, string> = { ...OPCIONES[nombre], ...extra }
       const medida = /^(\d+)x(\d+)$/.exec(opciones['mupen64plus-169screensize'] ?? opciones['mupen64plus-43screensize'] ?? opciones.reicast_internal_resolution ?? opciones.ppsspp_internal_resolution ?? '')
-      lienzoGL = new OffscreenCanvas(medida ? Number(medida[1]) : gl.ancho, medida ? Number(medida[2]) : gl.alto)
+      const [ancho, alto] = [medida ? Number(medida[1]) : gl.ancho, medida ? Number(medida[2]) : gl.alto]
+      // El dibujo en otro hilo (v0.202.0): el núcleo toma por suyo un lienzo que solo apunta. Si no arranca, en este como siempre
+      if (extra[OPCION_HILO_DIBUJO] === 'si') hilo = await HiloDibujo.crear(ancho, alto, candadoPuesto())
+      lienzoGL = hilo ? (hilo.lienzo as unknown as OffscreenCanvas) : new OffscreenCanvas(ancho, alto)
       m.specialHTMLTargets['!lienzo'] = lienzoGL
     }
     // PlayStation con la tarjeta gráfica (v0.103.0). Sin WebGL 2, se queda el dibujo de siempre
@@ -755,10 +767,11 @@ export class Nucleo {
       }
     }
     const n = new Nucleo(m, nombre, lienzoGL, dibujo)
+    n.ponerHilo(hilo)
     // Las opciones de la app, antes de iniciar el núcleo (v0.40.0): el puente guarda 64 y al iniciar el
     // núcleo apunta las suyas por defecto. La N64 declara 85 y la PlayStation 76: con las de la app
     // después, las que no estaban ya en la lista se perdían sin aviso (la de los sombreadores de la N64)
-    for (const [k, v] of Object.entries({ ...OPCIONES[nombre], ...extra })) if (k !== OPCION_ESCALA_PSX) n.opcion(k, v)
+    for (const [k, v] of Object.entries({ ...OPCIONES[nombre], ...extra })) if (k !== OPCION_ESCALA_PSX && k !== OPCION_HILO_DIBUJO) n.opcion(k, v)
     m._pf_iniciar()
     // Si el iPhone se lleva la tarjeta gráfica (memoria, segundo plano), el núcleo seguiría dibujando en
     // un contexto muerto y la pantalla se quedaría en negro sin aviso: el siguiente fotograma falla con
@@ -794,6 +807,46 @@ export class Nucleo {
     this.m._pf_opcion(k, v)
     this.m._free(k)
     this.m._free(v)
+  }
+
+  /**
+   * El dibujo va en otro hilo (v0.202.0, Nintendo 3DS; `glAparte.ts`): cada imagen llega aparte en cuanto está, como la de la
+   * GameCube con dos hilos
+   */
+  private hilo: HiloDibujo | null = null
+  private ponerHilo(h: HiloDibujo | null): void {
+    this.hilo = h
+    if (h) h.alImagen = (imagen, ancho, alto) => (this.alImagenAparte ? this.alImagenAparte(imagen, ancho, alto) : imagen.close())
+  }
+  get imagenAparte(): boolean {
+    return !!this.hilo
+  }
+  alImagenAparte: ((imagen: ImageBitmap, ancho: number, alto: number) => void) | null = null
+  private hiloAntes = { msOrdenes: 0, msEnvio: 0, ordenes: 0, imagenes: 0, respuestas: 0, msRespuestas: 0, msImagenes: 0 }
+
+  /** Lo del otro hilo, para el registro: por imagen, lo que tarda en dibujarla y en mandarla; y lo que el juego le ha esperado */
+  private medidaHilo(campos: number): Record<string, number | string> {
+    const h = this.hilo
+    if (!h) return {}
+    const { msMayor, ...m } = h.medidas()
+    const ahora = { ...m, respuestas: h.esperas.respuestas, msRespuestas: h.esperas.msRespuestas, msImagenes: h.esperas.msImagenes }
+    const antes = this.hiloAntes
+    this.hiloAntes = ahora
+    const n = Math.max(1, ahora.imagenes - antes.imagenes)
+    const r = (v: number) => Math.round(v * 100) / 100
+    const quien = [...h.esperas.quien].sort((a, b) => b[1] - a[1]).slice(0, 3).map(([k, v]) => `${k} ${v}`).join(', ')
+    h.esperas.quien.clear()
+    return {
+      hilos: 2,
+      msHilo: r((ahora.msOrdenes - antes.msOrdenes) / n),
+      msEnvioHilo: r((ahora.msEnvio - antes.msEnvio) / n),
+      msHiloMax: Math.round(msMayor),
+      glOrdenes: Math.round((ahora.ordenes - antes.ordenes) / n),
+      msEsperaHilo: r((ahora.msImagenes - antes.msImagenes) / campos),
+      preguntas: ahora.respuestas - antes.respuestas,
+      msPreguntas: Math.round(ahora.msRespuestas - antes.msRespuestas),
+      ...(quien ? { preguntan: quien } : {}),
+    }
   }
 
   /** Con «Mejorar imagen», el lienzo mide lo que la pantalla y la imagen del juego, lo que dice el puente (v0.154.0) */
@@ -992,6 +1045,35 @@ export class Nucleo {
     return lista
   }
 
+  /**
+   * Nintendo 3DS (v0.202.0): lo que se tradujo la vez anterior. Se compila mientras el juego sigue, y cada trozo solo se usa si la
+   * memoria tiene el mismo código. Después de cargar el juego
+   */
+  ponerCodigo(datos: Uint8Array): number {
+    const f = this.m._puchi_codigo_poner
+    if (!f || new TextDecoder().decode(datos.subarray(0, VERSION_3DS.length)) !== VERSION_3DS) return 0
+    const suyos = datos.subarray(VERSION_3DS.length)
+    const p = this.m._malloc(suyos.length)
+    if (!p) return 0
+    this.m.HEAPU8.set(suyos, p)
+    const n = f(p, suyos.length)
+    this.m._free(p)
+    return n
+  }
+
+  /** Lo traducido, para la próxima vez. Null si no hay bastante nuevo */
+  leerCodigo(): Uint8Array | null {
+    const f = this.m._puchi_codigo
+    const n = f?.(0) ?? 0
+    if (!f || !n) return null
+    const p = f(1) >>> 0
+    const datos = new Uint8Array(VERSION_3DS.length + n)
+    datos.set(new TextEncoder().encode(VERSION_3DS))
+    datos.set(this.m.HEAPU8.subarray(p, p + n), VERSION_3DS.length)
+    f(2)
+    return datos
+  }
+
   escribirSombreadores(lista: FicheroSombreadores[]): void {
     const fs = this.m.FS
     if (!fs || !lista.length) return
@@ -1038,6 +1120,7 @@ export class Nucleo {
     // Lo que el juego tiene en la tarjeta gráfica se suelta ya (v0.94.1; antes, solo si el cierre fallaba): si se
     // deja al recolector de Safari, dos juegos grandes seguidos pueden coincidir en memoria
     this.lienzoGL?.getContext('webgl2')?.getExtension('WEBGL_lose_context')?.loseContext()
+    this.hilo?.cerrar()
   }
 
   reiniciar(): void {
@@ -1331,6 +1414,7 @@ export class Nucleo {
     const avisos = this.textoDe(this.m._puchi_avisos?.(), 1500)
     const leidas = this.textoDe(this.m._puchi_lecturas?.(), 300)
     return {
+      ...this.medidaHilo(n),
       // En qué se va cada fotograma (v0.190.0, nucleos/n3ds/src/common/puchi_reloj.h): se mide uno de cada 17. El código del juego,
       // las llamadas al sistema de la consola, las órdenes de dibujo, juntar las pantallas, el sonido y lo demás
       ...Object.fromEntries((['msProcesador', 'msSistema', 'msGrafica', 'msPantalla', 'msSonido', 'msResto', 'msTraduciendo'] as const).map((k) => [k, r(d(`gl_${k}`) / Math.max(1, d('gl_medidos')))])),
@@ -1373,6 +1457,8 @@ export class Nucleo {
       invalidadas: d('invalidadas'),
       // Las que han vuelto de la reserva sin traducirse (v0.199.0)
       recuperadas: d('vueltas'),
+      // Lo traducido la vez anterior (v0.202.0): lo que se ha puesto al abrir y lo que ha servido
+      ...(total('deAntes') ? { deAntes: total('deAntes'), deAntesUsadas: total('deAntesUsadas') } : {}),
       // Veces que se pregunta la hora en cada fotograma medido: lo que cuesta medir
       vecesReloj: Math.round(d('gl_vecesReloj') / Math.max(1, d('gl_medidos'))),
       msTraducir: Math.round(d('msTraducir')),
@@ -1435,6 +1521,10 @@ export class Nucleo {
     }
     const hay = this.llamar(() => this.resultado(this.m._pf_fotograma())) === 1
     if (this.dibujo) this.dibujarSinParar(this.dibujo)
+    if (this.hilo && hay && this.m._pf_imagen_gl?.() === 1) {
+      const { width, height } = this.hilo.lienzo
+      this.hilo.presenta(width, height, this.medidaBase() ?? { ancho: width, alto: height })
+    }
     return hay
   }
 

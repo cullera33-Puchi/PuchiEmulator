@@ -17,6 +17,7 @@ struct PageTable;
 struct PuchiMedidas3ds {
     u32 regiones = 0, vivas = 0, bloques = 0, instrucciones = 0, invalidadas = 0, modulos = 0, kb = 0;
     u32 entradas = 0, interpretados = 0, vaciados = 0, pasos = 0, vectores = 0, rechazados = 0, salidas = 0, rehechas = 0, vueltas = 0;
+    u32 deAntes = 0, deAntesUsadas = 0; // de la vez anterior (v0.202.0): las que se han puesto y las que han servido
     double ms = 0, mTicksTraducido = 0, mTicksInterprete = 0;
 };
 extern PuchiMedidas3ds puchiMedidas;
@@ -69,10 +70,22 @@ struct PuchiEspacio {
         std::vector<u32> paginas; // las que toca, sin repetir
         u32 sitio = 0;            // en `regiones`
         double nacida = 0;        // cuándo se tradujo (ms)
+        // Para guardarla entre sesiones (v0.202.0): su función y dónde lleva direcciones que cambian de una vez a otra (0, la
+        // tabla; n, el paso n - 1)
+        std::vector<u8> cuerpo;
+        std::vector<std::pair<u32, u32>> arreglos;
+        u32 tamTabla = 0; // en palabras
+        bool deAntes = false;
     };
-    static constexpr u32 TAM = 1 << 16; // con `hueco`
+    // La tabla de los saltos entre regiones (v0.202.0): se mira unas 15.000 veces por fotograma, así que lo que cuenta es que quepa
+    // en la caché. Ocho bytes por entrada, dos sitios seguidos para cada clave y las claves cercanas, juntas
+    static constexpr u32 TAM = 1 << 14;
+    struct Rapida {
+        u32 clave;
+        u32 junto; // la casilla y, en los doce bits de abajo, el número de la entrada; 0, no está traducida
+    };
     std::shared_ptr<Memory::PageTable> tablaPaginas;
-    std::vector<Entrada> rapida;
+    std::vector<Rapida> rapida;
     std::unordered_map<u32, Entrada> todas;
     // Por página, para que invalidar unos pocos bytes no recorra todo (v0.94.1): los módulos .cro invalidan de 4 en 4
     // bytes al colocarse, y con miles de bloques cada uno costaba más de un milisegundo
@@ -93,10 +106,10 @@ struct PuchiEspacio {
     // De todos los procesos (v0.200.0), porque al cargar un estado se hacen de nuevo: así su código tampoco se traduce otra vez
     static std::vector<std::unique_ptr<Region>> guardadas;
     static std::unordered_map<u32, std::vector<Region*>> reserva;
-    void guardar(std::unique_ptr<Region> r);
+    static void guardar(std::unique_ptr<Region> r);
     bool recuperar(u32 k);
-    std::unique_ptr<Region> sacar(Region& r);
-    void olvidar(std::size_t cuantas);
+    static std::unique_ptr<Region> sacar(Region& r);
+    static void olvidar(std::size_t cuantas);
     std::unordered_map<u32, u32> tiradas;
     std::unordered_map<u32, u32> veces;
     std::vector<std::unique_ptr<Region>> regiones;
@@ -110,15 +123,23 @@ struct PuchiEspacio {
     PuchiEspacio();
     ~PuchiEspacio();
     static u32 hueco(u32 clave) {
-        return (clave * 0x9E3779B1u) >> 16;
+        return ((clave >> 2) ^ (clave >> 15)) & (TAM - 1);
     }
+    // La casilla y el número de esa clave, juntos; 0, si no está traducida
+    u32 rapido(u32 clave) {
+        const u32 h = hueco(clave);
+        if (rapida[h].clave == clave)
+            return rapida[h].junto;
+        return rapida[h ^ 1].clave == clave ? rapida[h ^ 1].junto : buscarLento(clave, h);
+    }
+    u32 buscarLento(u32 clave, u32 h);
+    void olvidaRapida(u32 clave);
     const Entrada* buscar(u32 clave) {
-        Entrada& e = rapida[hueco(clave)];
-        if (e.clave == clave)
-            return e.casilla ? &e : nullptr;
-        return buscarLento(clave, e);
+        const u32 j = rapido(clave);
+        encontrada = Entrada{clave, j >> 12, j & 0xFFF};
+        return j ? &encontrada : nullptr;
     }
-    const Entrada* buscarLento(u32 clave, Entrada& hueco);
+    Entrada encontrada{};
     // Adónde van los saltos por registro que no son vueltas de función
     void anotarSalto(const BasicBlock& b, u32 clave);
     std::unordered_map<u32, std::array<u32, 4>> destinos; // por la dirección siguiente a la del salto
@@ -131,7 +152,7 @@ struct PuchiEspacio {
     void traducir(ARM_FastInterp& cpu);
     bool pequena(ARM_FastInterp& cpu, u32 k);
     void enterrar();
-    std::vector<u32> muertas;
+    static std::vector<u32> muertas;
     std::unordered_set<u32> movil; // páginas en las que alguna vez se ha cargado o descargado código
     void salida(u32 k);
     std::unordered_map<u32, u32> salidas;
@@ -141,5 +162,7 @@ struct PuchiEspacio {
 };
 
 std::shared_ptr<PuchiEspacio> PuchiEspacioDe(const std::shared_ptr<Memory::PageTable>& tabla);
+// Lo traducido de la vez anterior que ya está compilado, a la reserva (v0.202.0). Una vez por fotograma
+void PuchiRecogerCodigo();
 void PuchiMemoria(Memory::MemorySystem* memoria);
 } // namespace Core::FastInterp

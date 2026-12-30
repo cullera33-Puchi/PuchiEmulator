@@ -278,8 +278,12 @@ export const valorSegunda3ds = (v: Segunda3ds | string | undefined): string => (
 export const OPCION_OJO_3DS = 'citra_puchi_ojo_derecho'
 export const valorOjo3ds = (dos: boolean | undefined): string => (dos ? 'enabled' : 'disabled')
 
-export const opciones3ds = (c: { resolucion3ds?: Resolucion3ds | string; segunda3ds?: Segunda3ds | string; dosOjos3ds?: boolean }): Record<string, string> => ({
+/** El dibujo en otro hilo (v0.202.0, `glAparte.ts`): no llega al núcleo, lo lee la app al abrirlo */
+export const OPCION_HILO_DIBUJO = 'puchi-hilo-dibujo'
+
+export const opciones3ds = (c: { resolucion3ds?: Resolucion3ds | string; segunda3ds?: Segunda3ds | string; dosOjos3ds?: boolean; hiloDibujo3ds?: boolean }): Record<string, string> => ({
   [OPCION_RESOLUCION_3DS]: factor3ds(c.resolucion3ds),
   [OPCION_SEGUNDA_3DS]: valorSegunda3ds(c.segunda3ds),
   [OPCION_OJO_3DS]: valorOjo3ds(c.dosOjos3ds),
+  ...(c.hiloDibujo3ds ? { [OPCION_HILO_DIBUJO]: 'si' } : {}),
 })

@@ -248,6 +248,15 @@ void main() { color = vec4(textureLod(t, desde.xy + gl_FragCoord.xy * desde.zw, 
       return null;
     },
 
+    // Un muestreador con filtro lineal, para leer una textura del núcleo sin tocar los suyos
+    lisa: function (gl, m) {
+      if (m.liso) return;
+      m.liso = gl.createSampler();
+      gl.samplerParameteri(m.liso, 0x2800, 0x2601);
+      gl.samplerParameteri(m.liso, 0x2801, 0x2601);
+      gl.samplerParameteri(m.liso, 0x2802, 0x812F);
+      gl.samplerParameteri(m.liso, 0x2803, 0x812F);
+    },
     // El brillo de lo suavizado en el alfa, para lo que viene después
     brillo: function (codigo) {
       return codigo.replace('vec4(c, 1.0)', 'vec4(c, dot(c, vec3(0.25, 0.5, 0.25)))');
@@ -255,6 +264,13 @@ void main() { color = vec4(textureLod(t, desde.xy + gl_FragCoord.xy * desde.zw, 
     // La misma pasada con una textura de capas, como son todas las de Dolphin
     capas: function (codigo) {
       return codigo.replace('sampler2D t', 'sampler2DArray t').replace('clamp(p, limite.xy, limite.zw)', 'vec3(clamp(p, limite.xy, limite.zw), 0.0)');
+    },
+
+    // La misma pasada leyendo una imagen girada un cuarto de vuelta, como las pantallas de la 3DS (v0.202.0): `giro` dice dónde
+    // empieza y cuánto mide en su textura, con los ejes cambiados
+    girada: function (codigo) {
+      return codigo.replace('uniform highp vec4 desde;', 'uniform highp vec4 giro;\nuniform highp vec4 desde;')
+        .replace('textureLod(t, clamp(p, limite.xy, limite.zw), 0.0)', 'textureLod(t, giro.xy + clamp(p, limite.xy, limite.zw).yx * giro.zw, 0.0)');
     },
 
     // Una pasada: de la textura a ese framebuffer (null, el lienzo). Lo que hubiera antes no hace falta: al borrarlo, el
@@ -355,14 +371,28 @@ void main() { color = vec4(textureLod(t, desde.xy + gl_FragCoord.xy * desde.zw, 
       m[cual] = PuchiMejora.programa(gl, m.modo == 1 ? codigo : PuchiMejora.brillo(codigo), ['t', 'desde', 'limite']);
       if (!m[cual]) return 0;
     }
-    if (!m.liso) {
-      m.liso = gl.createSampler();
-      gl.samplerParameteri(m.liso, 0x2800, 0x2601);
-      gl.samplerParameteri(m.liso, 0x2801, 0x2601);
-      gl.samplerParameteri(m.liso, 0x2802, 0x812F);
-      gl.samplerParameteri(m.liso, 0x2803, 0x812F);
-    }
+    PuchiMejora.lisa(gl, m);
     m.directa = { p: m[cual], t: GL.textures[textura], capas: capas, x: x, y: y, w: ancho, h: alto };
+    return 1;
+  },
+
+  /**
+   * Lo mismo con una imagen girada (v0.202.0, Nintendo 3DS): sus pantallas van de lado en la memoria, y girarlas antes era una
+   * pasada solo para eso. Mide lo que se dijo en `puchi_mejora_antes`, punto por punto; con los ejes cambiados, empieza en gx, gy
+   * de la textura y ocupa gw, gh (de 0 a 1, y en negativo si va al revés)
+   */
+  puchi_mejora_girada__deps: ['$PuchiMejora', '$GL'],
+  puchi_mejora_girada: function (textura, gx, gy, gw, gh) {
+    var gl = GLctx, m = gl.puchiMejora;
+    if (!m || !m.entrada || m.mal || !GL.textures[textura]) return 0;
+    var cual = m.modo == 1 || m.modo == 4 ? 'pBordesGiro' : 'pBrilloGiro';
+    if (!m[cual]) {
+      var codigo = PuchiMejora.girada(PuchiMejora.BORDES);
+      m[cual] = PuchiMejora.programa(gl, cual == 'pBordesGiro' ? codigo : PuchiMejora.brillo(codigo), ['t', 'giro', 'desde', 'limite']);
+      if (!m[cual]) return 0;
+    }
+    PuchiMejora.lisa(gl, m);
+    m.directa = { p: m[cual], t: GL.textures[textura], giro: [gx, gy, gw, gh] };
     return 1;
   },
 
@@ -435,7 +465,14 @@ void main() { color = vec4(textureLod(t, desde.xy + gl_FragCoord.xy * desde.zw, 
     }
     var d = m.directa;
     m.directa = null;
-    if (d) {
+    if (d && d.giro) {
+      p = d.p;
+      PuchiMejora.pasada(gl, p, d.t, bordes && bordes.fb, e.w, e.h, bordes ? 0 : zx, bordes ? 0 : zy);
+      gl.bindSampler(0, m.liso);
+      gl.uniform4f(p.giro, d.giro[0], d.giro[1], d.giro[2], d.giro[3]);
+      gl.uniform4f(p.desde, bordes ? 0 : -zx / e.w, bordes ? 0 : -zy / e.h, 1 / e.w, 1 / e.h);
+      gl.uniform4f(p.limite, 0.5 / e.w, 0.5 / e.h, 1 - 0.5 / e.w, 1 - 0.5 / e.h);
+    } else if (d) {
       p = d.p;
       PuchiMejora.pasada(gl, p, d.capas ? null : d.t, bordes && bordes.fb, e.w, e.h);
       if (d.capas) gl.bindTexture(0x8C1A, d.t);

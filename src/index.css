@@ -2573,6 +2573,14 @@ body.en-juego .aviso {
 .hoja[role='dialog'] {
   --relleno: calc(env(safe-area-inset-bottom) + 16px);
 }
+/* Con el teclado fuera (v0.202.0, `teclado.ts`), la hoja queda entera por encima de él */
+.hoja-capa.con-teclado {
+  padding-bottom: var(--teclado, 0px);
+}
+.hoja-capa.con-teclado .hoja {
+  --relleno: 16px;
+  max-height: calc(100% - env(safe-area-inset-top) - 8px);
+}
 /* El resumen y el botón de una hoja larga, fijos abajo hasta el borde (v0.137.0): lo pegado se queda por encima del relleno
    de la hoja, y por debajo asomaba la lista */
 .pie-hoja {

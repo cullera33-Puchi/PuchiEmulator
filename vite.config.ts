@@ -23,6 +23,9 @@ const versionTraduccionGc = LO_QUE_TRADUCE_GC.reduce((h, f) => h.update(readFile
   .digest('hex')
   .slice(0, 16)
 
+// Nintendo 3DS (v0.202.0): lo traducido lleva direcciones de su núcleo, así que solo vale con el mismo
+const versionNucleo3ds = createHash('sha256').update(readFileSync(new URL('public/nucleos/azahar.wasm', import.meta.url))).digest('hex').slice(0, 16)
+
 // Ruta de publicación: en GitHub Pages, /<repositorio>/ (la pone el flujo de publicación); en local, /
 const base = process.env.BASE_PATH ?? '/'
 
@@ -31,6 +34,7 @@ export default defineConfig({
   define: {
     __APP_VERSION__: JSON.stringify(version),
     __VERSION_TRADUCCION_GC__: JSON.stringify(versionTraduccionGc),
+    __VERSION_NUCLEO_3DS__: JSON.stringify(versionNucleo3ds),
   },
   plugins: [
     react(),

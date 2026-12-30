@@ -1,5 +1,22 @@
 # Cambios
 
+## 0.202.0 (30/12/2026)
+
+Nintendo 3DS: cuatro mejoras aprobadas por el usuario el 30/12 («aplica los 4 puntos!»). Medidas aquí con sus estados de Super Smash Bros.; sin medir en el iPhone.
+
+- Lo traducido se guarda en el iPhone (`codigo-3ds.bin`, en la carpeta del juego, 16 MB como mucho) y se prepara al volver a abrir el juego, sin pararlo. Solo se usa si la memoria de la consola tiene el mismo código. En la segunda apertura se traduce entre 3,5 y 7 veces menos, y el primer segundo pasa de 4,0 a 1,5 s de trabajo en un combate y de 1,5 a 0,8 s en un menú.
+- La pantalla principal ya no se gira en una pasada aparte antes de los filtros: el primero la lee girada. Una pasada menos por imagen con «Bordes» y con FSR.
+- «Dibujar en otro hilo (en pruebas)», por juego y apagado: el núcleo solo apunta las órdenes de WebGL y otro hilo las hace y manda la imagen, para que el juego no espere a la tarjeta gráfica. Las imágenes salen idénticas en tres estados. Necesita la app aislada; si no lo está o el hilo no arranca, se dibuja como siempre.
+- La tabla con la que el código traducido encuentra el siguiente trozo ocupa seis veces menos. Es lo único que queda del cuarto punto, el trabajo del procesador: las otras dos ideas se midieron y no ganaban (nucleos/README.md).
+
+Hojas y teclado, informado por el usuario con una captura (al escribir el comentario de un juego, la pantalla se iba hacia arriba y no se podía escribir).
+
+- Al tocar un campo de una hoja, la hoja se encoge por encima del teclado antes de que salga y el campo queda a la vista; antes, el iPhone empujaba toda la pantalla y con las hojas se pasaba. Vale para todas las hojas de la app (`src/lib/teclado.ts`). Sin poder reproducirlo aquí: Chromium no saca teclado y la prueba usa uno de mentira.
+
+Registro:
+
+- El registro lleva `hiloDibujo`, `deAntes`, `deAntesUsadas` y, con el hilo de dibujo, `msHilo`, `msEnvioHilo`, `msEsperaHilo` y `preguntas`.
+
 ## 0.201.0 (30/12/2026)
 
 Los pendientes de fuera de la app salen solos de su lista al añadir ese juego a la app, pedido por el usuario el 30/12.

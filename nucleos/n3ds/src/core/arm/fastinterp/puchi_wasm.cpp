@@ -20,6 +20,7 @@
 #include <string>
 #include <emscripten.h>
 
+#include "common/hash.h"
 #include "common/logging/log.h"
 #include "core/arm/dynarmic/arm_tick_counts.h"
 #include "core/arm/fastinterp/fastinterp.h"
@@ -30,8 +31,9 @@ double puchiPresupuesto = 0;
 // 0: traducir, 1: veces, 2: bloques por región, 3: instrucciones por región, 4: tope de código (MB), 5: salir en los accesos raros,
 // 6: una comprobación por base, 7: reserva; 8 (v0.200.0): 1, no repetir en una región lo que ya tiene otra al llamar a una función, 2,
 // salvo las pequeñas (9: bloques y 10: instrucciones como mucho), 4, no mezclar módulos con el código fijo, y 8, tampoco dentro de la
-// misma función; 11 (v0.200.0): ms por fotograma para traducir (0, sin tope)
-int puchiAjustes[16] = {1, 60, 96, 3000, 72, 1, 1, 1, 15, 6, 60, 6};
+// misma función; 11 (v0.200.0): ms por fotograma para traducir (0, sin tope); 12 (v0.202.0): MB de código que se guardan entre sesiones; 13: los filtros
+// leen la pantalla girada, sin pintarla antes
+int puchiAjustes[16] = {1, 60, 96, 3000, 72, 1, 1, 1, 15, 6, 60, 6, 16, 1};
 std::vector<u32> puchiUsos;
 u32 puchiAhora = 0;
 u32 puchiSalida = 0;
@@ -39,6 +41,22 @@ u32 puchiSalida = 0;
 EM_JS_DEPS(puchi_traductor, "$wasmTable");
 EM_JS(void, puchiQuitarFunciones, (const u32* p, int n), {
     for (let i = 0; i < n; i++) wasmTable.set(HEAPU32[(p >> 2) + i], null);
+});
+// Lo de la vez anterior (v0.202.0): se compila aparte, sin parar el juego, y `estado` pasa a 1 cuando está o a 2 si no vale
+EM_JS(void, puchiInstanciarLuego, (const u8* p, int n, const u32* ayudas, int nAyudas, int tabla, int* estado), {
+    if (!Module.puchiImporta) {
+        const e = { m: wasmMemory, t: wasmTable };
+        for (let i = 0; i < nAyudas; i++) e['f' + i] = wasmTable.get(HEAPU32[(ayudas >> 2) + i]);
+        Module.puchiImporta = { e };
+    }
+    WebAssembly.compile(HEAPU8.slice(p, p + n)).then((m) => {
+        if (wasmTable.length < tabla) wasmTable.grow(tabla - wasmTable.length + 8192);
+        new WebAssembly.Instance(m, Module.puchiImporta);
+        HEAP32[estado >> 2] = 1;
+    }).catch((x) => {
+        err('[traductor] código de la vez anterior: ' + x);
+        HEAP32[estado >> 2] = 2;
+    });
 });
 EM_JS(int, puchiInstanciar, (const u8* p, int n, const u32* ayudas, int nAyudas, int tabla), {
     try {
@@ -128,6 +146,18 @@ struct Codigo {
     void i32(u32 v) {
         op(0x41);
         s(static_cast<s32>(v));
+    }
+    // Siempre de cinco bytes, para poder cambiarla después sin mover nada
+    void i32Fijo(u32 v) {
+        op(0x41);
+        for (int i = 0; i < 5; i++)
+            b.push_back(0);
+        poner(b.data() + b.size() - 5, v);
+    }
+    static void poner(u8* p, u32 v) {
+        for (int i = 0; i < 4; i++)
+            p[i] = static_cast<u8>((v >> (7 * i)) | 0x80);
+        p[4] = static_cast<u8>((static_cast<s32>(v) >> 28) & 0x7F);
     }
     void i64(s64 v) {
         op(0x42);
@@ -1408,7 +1438,8 @@ struct Traductor {
             c.op(SHR_U);
             c.i32(3);
             c.op(SHL);
-            c.i32(dirTabla);
+            region->arreglos.push_back({static_cast<u32>(c.b.size()) + 1, 0});
+            c.i32Fijo(dirTabla);
             c.op(ADD);
             tee(lA);
             c.mem(L32, 2, 0);
@@ -1600,7 +1631,8 @@ void Traductor::paso(const PuchiInstr& i) {
             c.mem(E32, 2, E_REGS + 4 * r);
         }
     get(lEstado);
-    c.i32(static_cast<u32>(reinterpret_cast<uintptr_t>(b.get())));
+    region->arreglos.push_back({static_cast<u32>(c.b.size()) + 1, static_cast<u32>(region->pasos.size()) + 1});
+    c.i32Fijo(static_cast<u32>(reinterpret_cast<uintptr_t>(b.get())));
     c.op(CALL, H_PASO);
     for (int r : {static_cast<int>(d.rd), d.opcode == O::Ldrexd ? d.rd + 1 : 15})
         if (r < 15) {
@@ -2698,6 +2730,7 @@ void Traductor::hacerTabla() {
             if (!bien)
                 continue;
             region->tabla = std::make_unique<u32[]>(tam * 2);
+            region->tamTabla = tam * 2;
             for (u32 i = 0; i < tam; i++)
                 region->tabla[i * 2] = 0xFFFFFFFF;
             for (const auto& p : pares) {
@@ -2810,6 +2843,8 @@ Codigo Traductor::funcion() {
             f.op(LSET, loc);
         }
     }
+    for (auto& a : region->arreglos)
+        a.first += static_cast<u32>(f.b.size());
     f.b.insert(f.b.end(), c.b.begin(), c.b.end());
     for (int r = 0; r < 15; r++)
         if ((ponR >> r) & 1)
@@ -2859,7 +2894,7 @@ u32 nuevaCasilla() {
     return c;
 }
 
-bool instanciar(const std::vector<Codigo>& cuerpos, const std::vector<u32>& casillas, u32& kb) {
+Codigo hacerModulo(const std::vector<Codigo>& cuerpos, const std::vector<u32>& casillas, u32& mayor) {
     Codigo m;
     static const u8 cabecera[8] = {0, 'a', 's', 'm', 1, 0, 0, 0};
     m.b.assign(cabecera, cabecera + 8);
@@ -2909,7 +2944,7 @@ bool instanciar(const std::vector<Codigo>& cuerpos, const std::vector<u32>& casi
     seccion(m, 3, s);
     s = {};
     s.u(cuerpos.size());
-    u32 mayor = 0;
+    mayor = 0;
     for (std::size_t i = 0; i < cuerpos.size(); i++) {
         s.u(0);
         s.i32(casillas[i]);
@@ -2924,11 +2959,17 @@ bool instanciar(const std::vector<Codigo>& cuerpos, const std::vector<u32>& casi
     for (const Codigo& f : cuerpos)
         s.bloque(f);
     seccion(m, 10, s);
+    return m;
+}
 
-    static const u32 ayudas[H_TOTAL] = {
-        (u32)(uintptr_t)&hL8, (u32)(uintptr_t)&hL16, (u32)(uintptr_t)&hL32,  (u32)(uintptr_t)&hE8,
-        (u32)(uintptr_t)&hE16, (u32)(uintptr_t)&hE32, (u32)(uintptr_t)&hPaso,
-    };
+const u32 ayudas[H_TOTAL] = {
+    (u32)(uintptr_t)&hL8, (u32)(uintptr_t)&hL16, (u32)(uintptr_t)&hL32,  (u32)(uintptr_t)&hE8,
+    (u32)(uintptr_t)&hE16, (u32)(uintptr_t)&hE32, (u32)(uintptr_t)&hPaso,
+};
+
+bool instanciar(const std::vector<Codigo>& cuerpos, const std::vector<u32>& casillas, u32& kb) {
+    u32 mayor = 0;
+    const Codigo m = hacerModulo(cuerpos, casillas, mayor);
     const bool bien = puchiInstanciar(m.b.data(), static_cast<int>(m.b.size()), ayudas, H_TOTAL, mayor + 1);
     puchiMedidas.modulos++;
     kb = static_cast<u32>(m.b.size() / 1024);
@@ -2944,8 +2985,17 @@ void PuchiMemoria(Memory::MemorySystem* m) {
 
 static std::vector<std::shared_ptr<PuchiEspacio>> espacios; // los dos últimos
 
+// Un módulo de la vez anterior que se está compilando (v0.202.0)
+struct Llegada {
+    std::vector<std::unique_ptr<PuchiEspacio::Region>> regiones;
+    u32 kb = 0;
+    int estado = 0;
+};
+static std::vector<std::unique_ptr<Llegada>> llegadas;
+
 std::shared_ptr<PuchiEspacio> PuchiEspacioDe(const std::shared_ptr<Memory::PageTable>& tabla) {
     if (!tabla) { // se cierra la consola
+        // Lo que está llegando de la vez anterior sigue: también se pasa por aquí al cargar un estado
         espacios.clear();
         return nullptr;
     }
@@ -2959,21 +3009,29 @@ std::shared_ptr<PuchiEspacio> PuchiEspacioDe(const std::shared_ptr<Memory::PageT
     return espacios.back();
 }
 
-PuchiEspacio::PuchiEspacio() : rapida(TAM, Entrada{0xFFFFFFFF, 0, 0}) {}
+PuchiEspacio::PuchiEspacio() : rapida(TAM, Rapida{0xFFFFFFFF, 0}) {}
 
 std::vector<std::unique_ptr<PuchiEspacio::Region>> PuchiEspacio::guardadas;
 std::unordered_map<u32, std::vector<PuchiEspacio::Region*>> PuchiEspacio::reserva;
+std::vector<u32> PuchiEspacio::muertas;
 
 PuchiEspacio::~PuchiEspacio() {
     vaciar(true);
     enterrar();
 }
 
-const PuchiEspacio::Entrada* PuchiEspacio::buscarLento(u32 clave, Entrada& hueco) {
+u32 PuchiEspacio::buscarLento(u32 clave, u32 h) {
     const auto it = todas.find(clave);
-    // También se apunta que no está, para no volver a buscarlo
-    hueco = it == todas.end() ? Entrada{clave, 0, 0} : it->second;
-    return it == todas.end() ? nullptr : &hueco;
+    // También se apunta que no está, para no volver a buscarlo. Lo que había pasa al otro sitio
+    rapida[h ^ 1] = rapida[h];
+    rapida[h] = Rapida{clave, it == todas.end() ? 0 : it->second.casilla << 12 | it->second.numero};
+    return rapida[h].junto;
+}
+
+void PuchiEspacio::olvidaRapida(u32 clave) {
+    for (const u32 h : {hueco(clave), hueco(clave) ^ 1})
+        if (rapida[h].clave == clave)
+            rapida[h] = Rapida{0xFFFFFFFF, 0};
 }
 
 void PuchiEspacio::anotarSalto(const BasicBlock& b, u32 clave) {
@@ -3028,7 +3086,7 @@ void PuchiEspacio::vaciar(bool conReserva) {
     veces.clear();
     tiradas.clear();
     destinos.clear();
-    std::fill(rapida.begin(), rapida.end(), Entrada{0xFFFFFFFF, 0, 0});
+    std::fill(rapida.begin(), rapida.end(), Rapida{0xFFFFFFFF, 0});
 }
 
 // El código traducido no puede crecer sin fin (v0.94.1): en una partida larga, iOS podía cerrar la app. Hasta la v0.187.0, al
@@ -3093,7 +3151,7 @@ bool PuchiEspacio::aligerar() {
     }
     puchiMedidas.invalidadas = invalidadas;
     puchiMedidas.vaciados++;
-    std::fill(rapida.begin(), rapida.end(), Entrada{0xFFFFFFFF, 0, 0});
+    std::fill(rapida.begin(), rapida.end(), Rapida{0xFFFFFFFF, 0});
     return true;
 }
 
@@ -3202,11 +3260,12 @@ bool PuchiEspacio::recuperar(u32 k) {
         const u32 e = r->entradas[i];
         todas.try_emplace(e, Entrada{e, r->casilla, r->numeros[i]});
         // Podía estar apuntado que no estaba
-        if (rapida[hueco(e)].clave == e)
-            rapida[hueco(e)] = Entrada{0xFFFFFFFF, 0, 0};
+        olvidaRapida(e);
         vistos[e >> 12].insert(e);
     }
     r->nacida = emscripten_get_now();
+    puchiMedidas.deAntesUsadas += r->deAntes;
+    r->deAntes = false;
     r->sitio = static_cast<u32>(regiones.size());
     for (u32 p : r->paginas)
         porPagina[p].push_back(r.get());
@@ -3227,9 +3286,7 @@ void PuchiEspacio::quitar(Region& r, bool conReserva) {
         const auto it = todas.find(k);
         if (it != todas.end() && it->second.casilla == r.casilla)
             todas.erase(it);
-        Entrada& e = rapida[hueco(k)];
-        if (e.clave == k)
-            e = Entrada{0xFFFFFFFF, 0, 0};
+        olvidaRapida(k);
     }
     for (u32 p : r.paginas) {
         const auto it = porPagina.find(p);
@@ -3475,6 +3532,8 @@ void PuchiEspacio::traducir(ARM_FastInterp& cpu) {
         r->casilla = nuevaCasilla();
         cuerpos.push_back(t.funcion());
         casillas.push_back(r->casilla);
+        if (puchiAjustes[12])
+            r->cuerpo = cuerpos.back().b;
         for (std::size_t i = 0; i < t.bloques.size(); i++) {
             const PuchiBloque& b = t.bloques[i];
             const u32 pc = b.clave & ~1u;
@@ -3528,12 +3587,257 @@ void PuchiEspacio::traducir(ARM_FastInterp& cpu) {
         }
         // De la tabla rápida, solo lo que ha cambiado (v0.200.0): vaciarla entera costaba miles de búsquedas lentas después
         for (u32 k : tocadas)
-            if (rapida[hueco(k)].clave == k)
-                rapida[hueco(k)] = Entrada{0xFFFFFFFF, 0, 0};
+            olvidaRapida(k);
     }
     const double tarda = emscripten_get_now() - t0;
     puchiMedidas.ms += tarda;
     puchiPresupuesto -= tarda;
+}
+
+// ---- Lo traducido, guardado entre sesiones (v0.202.0) ----
+//
+// Cada región lleva el código del juego con el que se hizo, así que da igual de cuándo sea: va a la reserva y solo se usa si la
+// memoria tiene lo mismo. Lo único que cambia de una vez a otra son las direcciones de su tabla y de sus pasos (`arreglos`).
+// Lo escribe y lo lee el mismo núcleo: la app no da lo de otra versión, y aquí se comprueba además la suma de todo
+
+namespace {
+constexpr u32 MAGIA = 0x54433350; // «P3CT»
+std::vector<u8> bodega;
+u32 bodegaHasta = 0; // regiones traducidas cuando se guardó por última vez
+
+u32 claveBodega() {
+    u32 h = 0x811C9DC5;
+    for (u32 x : {(u32)puchiAjustes[2], (u32)puchiAjustes[3], (u32)puchiAjustes[5], (u32)puchiAjustes[6], (u32)puchiAjustes[8],
+                  (u32)sizeof(DecodedInst), (u32)(uintptr_t)&puchiSalida, E_VFP, E_PAGINAS, E_FNZCV})
+        h = (h ^ x) * 0x01000193;
+    return h;
+}
+
+struct Escritor {
+    std::vector<u8>& b;
+    void dato(const void* p, std::size_t n) {
+        const std::size_t i = b.size();
+        b.resize(i + n);
+        if (n)
+            std::memcpy(b.data() + i, p, n);
+    }
+    void u(u32 v) {
+        dato(&v, 4);
+    }
+    template <typename T>
+    void lista(const std::vector<T>& v) {
+        u(static_cast<u32>(v.size()));
+        dato(v.data(), v.size() * sizeof(T));
+    }
+};
+
+struct Lector {
+    const u8* p;
+    const u8* fin;
+    bool bien = true;
+    void dato(void* d, std::size_t n) {
+        if (static_cast<std::size_t>(fin - p) < n) {
+            bien = false;
+            p = fin;
+            return;
+        }
+        if (n)
+            std::memcpy(d, p, n);
+        p += n;
+    }
+    u32 u() {
+        u32 v = 0;
+        dato(&v, 4);
+        return v;
+    }
+    template <typename T>
+    void lista(std::vector<T>& v) {
+        const u32 n = u();
+        if (n > static_cast<std::size_t>(fin - p) / sizeof(T)) {
+            bien = false;
+            return;
+        }
+        v.resize(n);
+        dato(v.data(), n * sizeof(T));
+    }
+};
+
+void escribirRegion(Escritor& e, const PuchiEspacio::Region& r) {
+    e.u(r.primera);
+    e.lista(r.entradas);
+    e.lista(r.numeros);
+    e.lista(r.rangos);
+    e.lista(r.codigo);
+    e.lista(r.cuerpo);
+    e.lista(r.arreglos);
+    e.u(r.tamTabla);
+    e.dato(r.tabla.get(), r.tamTabla * 4);
+    e.u(static_cast<u32>(r.pasos.size()));
+    for (const auto& b : r.pasos) {
+        e.u(b->inst_count);
+        e.dato(b->instructions.data(), b->inst_count * sizeof(DecodedInst));
+    }
+}
+
+std::unique_ptr<PuchiEspacio::Region> leerRegion(Lector& l) {
+    auto r = std::make_unique<PuchiEspacio::Region>();
+    r->primera = l.u();
+    l.lista(r->entradas);
+    l.lista(r->numeros);
+    l.lista(r->rangos);
+    l.lista(r->codigo);
+    l.lista(r->cuerpo);
+    l.lista(r->arreglos);
+    r->tamTabla = l.u();
+    if (!l.bien || r->entradas.empty() || r->entradas.size() != r->numeros.size() || r->cuerpo.empty() || r->tamTabla > 1u << 16)
+        return nullptr;
+    if (r->tamTabla) {
+        r->tabla = std::make_unique<u32[]>(r->tamTabla);
+        l.dato(r->tabla.get(), r->tamTabla * 4);
+    }
+    const u32 pasos = l.u();
+    if (!l.bien || pasos > 4096)
+        return nullptr;
+    for (u32 i = 0; i < pasos; i++) {
+        auto b = std::make_unique<BasicBlock>();
+        std::memset(static_cast<void*>(b.get()), 0, sizeof(BasicBlock));
+        const u32 n = l.u();
+        if (!l.bien || !n || n > 8)
+            return nullptr;
+        l.dato(b->instructions.data(), n * sizeof(DecodedInst));
+        b->inst_count = static_cast<u16>(n);
+        b->start_pc = b->end_pc = 1;
+        b->SetHot();
+        r->pasos.push_back(std::move(b));
+    }
+    for (const auto& [donde, cual] : r->arreglos) {
+        if (donde + 5 > r->cuerpo.size() || cual > pasos || (cual == 0 && !r->tabla))
+            return nullptr;
+        const void* d = cual ? static_cast<const void*>(r->pasos[cual - 1].get()) : r->tabla.get();
+        Codigo::poner(r->cuerpo.data() + donde, static_cast<u32>(reinterpret_cast<uintptr_t>(d)));
+    }
+    for (const auto& [a, b] : r->rangos) {
+        if (b <= a)
+            return nullptr;
+        for (u32 p = a >> 12; p <= (b - 1) >> 12; p++)
+            if (std::find(r->paginas.begin(), r->paginas.end(), p) == r->paginas.end())
+                r->paginas.push_back(p);
+    }
+    return l.bien ? std::move(r) : nullptr;
+}
+
+// Todo lo traducido, de lo último que se ha usado a lo más viejo, hasta el tope
+void hacerBodega() {
+    std::vector<const PuchiEspacio::Region*> todas;
+    for (const auto& e : espacios)
+        for (const auto& r : e->regiones)
+            todas.push_back(r.get());
+    for (const auto& r : PuchiEspacio::guardadas)
+        todas.push_back(r.get());
+    for (const auto& l : llegadas)
+        for (const auto& r : l->regiones)
+            todas.push_back(r.get());
+    std::erase_if(todas, [](const auto* r) { return r->cuerpo.empty() || r->codigo.empty(); });
+    std::stable_sort(todas.begin(), todas.end(), [](const auto* a, const auto* b) { return puchiUsos[a->casilla] > puchiUsos[b->casilla]; });
+    bodega.clear();
+    Escritor e{bodega};
+    e.u(MAGIA);
+    e.u(claveBodega());
+    e.u(0);
+    e.u(0);
+    e.u(0);
+    std::unordered_map<u64, bool> ya; // la misma región en dos procesos
+    std::vector<const PuchiEspacio::Region*> van;
+    std::size_t bytes = 0;
+    for (const auto* r : todas) {
+        if (bytes + r->cuerpo.size() > static_cast<std::size_t>(puchiAjustes[12]) << 20)
+            break;
+        const u64 k = Common::ComputeHash64(r->codigo.data(), r->codigo.size()) ^ (static_cast<u64>(r->primera) << 32 | r->rangos.size());
+        if (!ya.try_emplace(k, true).second)
+            continue;
+        bytes += r->cuerpo.size();
+        van.push_back(r);
+    }
+    // Juntas en el módulo las que están juntas en la memoria: las de un mismo trozo del juego se usan y se dejan de usar a la vez
+    std::sort(van.begin(), van.end(), [](const auto* a, const auto* b) { return a->primera < b->primera; });
+    for (const auto* r : van)
+        escribirRegion(e, *r);
+    const u32 n = static_cast<u32>(van.size());
+    const u64 suma = Common::ComputeHash64(bodega.data() + 20, bodega.size() - 20);
+    std::memcpy(bodega.data() + 8, &n, 4);
+    std::memcpy(bodega.data() + 12, &suma, 8);
+}
+} // namespace
+
+#ifdef PUCHI_PRUEBAS
+static bool bodegaEnSeguida = false; // en las pruebas, sin esperar a que se compile
+#endif
+
+static u32 ponerBodega(const u8* p, u32 n) {
+    u64 suma = 0;
+    Lector l{p, p + n};
+    if (n < 20 || l.u() != MAGIA || l.u() != claveBodega())
+        return 0;
+    const u32 cuantas = l.u();
+    l.dato(&suma, 8);
+    if (suma != Common::ComputeHash64(p + 20, n - 20))
+        return 0;
+    u32 puestas = 0;
+    for (u32 i = 0; i < cuantas && l.bien;) {
+        auto ll = std::make_unique<Llegada>();
+        std::vector<Codigo> cuerpos;
+        std::vector<u32> casillas;
+        for (; i < cuantas && ll->regiones.size() < 48; i++) {
+            auto r = leerRegion(l);
+            if (!r) {
+                l.bien = false;
+                break;
+            }
+            r->casilla = nuevaCasilla();
+            r->deAntes = true;
+            casillas.push_back(r->casilla);
+            cuerpos.emplace_back().b = r->cuerpo;
+            ll->regiones.push_back(std::move(r));
+        }
+        if (cuerpos.empty())
+            break;
+        u32 mayor = 0;
+        const Codigo m = hacerModulo(cuerpos, casillas, mayor);
+        ll->kb = static_cast<u32>(m.b.size() / 1024);
+        puestas += static_cast<u32>(cuerpos.size());
+#ifdef PUCHI_PRUEBAS
+        if (bodegaEnSeguida)
+            ll->estado = puchiInstanciar(m.b.data(), static_cast<int>(m.b.size()), ayudas, H_TOTAL, static_cast<int>(mayor + 1)) ? 1 : 2;
+        else
+#endif
+        puchiInstanciarLuego(m.b.data(), static_cast<int>(m.b.size()), ayudas, H_TOTAL, static_cast<int>(mayor + 1), &ll->estado);
+        llegadas.push_back(std::move(ll));
+    }
+    return puestas;
+}
+
+void PuchiRecogerCodigo() {
+    if (llegadas.empty())
+        return;
+    std::erase_if(llegadas, [](std::unique_ptr<Llegada>& l) {
+        if (!l->estado)
+            return false;
+        if (l->estado == 1) {
+            const auto modulo = std::make_shared<PuchiEspacio::Modulo>();
+            modulo->kb = l->kb;
+            modulo->vivas = static_cast<u32>(l->regiones.size());
+            puchiMedidas.kb += modulo->kb;
+            puchiMedidas.deAntes += modulo->vivas;
+            for (auto& r : l->regiones) {
+                r->modulo = modulo;
+                PuchiEspacio::guardar(std::move(r));
+            }
+        } else {
+            for (auto& r : l->regiones)
+                casillasLibres.push_back(r->casilla);
+        }
+        return true;
+    });
 }
 
 // ---- Lo que se añade a FastInterp ----
@@ -3595,8 +3899,26 @@ extern "C" __attribute__((used, export_name("puchi_medida"))) double puchi_medid
     const double v[] = {(double)m.regiones, (double)m.vivas, (double)m.bloques, (double)m.instrucciones, (double)m.invalidadas,
                         (double)m.modulos, (double)m.kb, m.ms, (double)m.entradas, (double)m.interpretados, (double)m.vaciados,
                         (double)m.pasos, (double)m.vectores, (double)m.rechazados, m.mTicksTraducido, m.mTicksInterprete,
-                        (double)m.salidas, (double)m.rehechas, (double)m.vueltas};
+                        (double)m.salidas, (double)m.rehechas, (double)m.vueltas, (double)m.deAntes, (double)m.deAntesUsadas};
     return i >= 0 && i < (int)std::size(v) ? v[i] : 0;
+}
+// Lo traducido para la próxima vez (v0.202.0). 0: lo prepara, si hay bastante nuevo, y dice cuánto ocupa; 1: dónde está; 2: lo suelta
+extern "C" __attribute__((used, export_name("puchi_codigo"))) double puchi_codigo(int que) {
+    using namespace Core::FastInterp;
+    if (que == 1)
+        return static_cast<double>(reinterpret_cast<uintptr_t>(bodega.data()));
+    if (que == 2) {
+        std::vector<u8>().swap(bodega);
+        return 0;
+    }
+    if (!puchiAjustes[12] || puchiMedidas.regiones < bodegaHasta + 40)
+        return 0;
+    bodegaHasta = puchiMedidas.regiones;
+    hacerBodega();
+    return static_cast<double>(bodega.size());
+}
+extern "C" __attribute__((used, export_name("puchi_codigo_poner"))) int puchi_codigo_poner(const u8* p, int n) {
+    return static_cast<int>(Core::FastInterp::ponerBodega(p, static_cast<u32>(n)));
 }
 extern "C" __attribute__((used, export_name("puchi_ajuste"))) void puchi_ajuste(int i, int v) {
     if (i >= 0 && i < (int)std::size(puchiAjustes))

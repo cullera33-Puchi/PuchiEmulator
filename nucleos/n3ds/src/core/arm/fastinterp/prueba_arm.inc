@@ -232,6 +232,31 @@ struct PuchiPrueba {
         return v.data() + d;
     }
 
+    // Lo traducido, guardado y vuelto a poner como al abrir el juego otro día (v0.202.0)
+    bool porLaBodega(u32 k) {
+        auto& t = *cpu.puchi_;
+        if (!t.buscar(k))
+            return true;
+        hacerBodega();
+        std::vector<u8> b;
+        b.swap(bodega);
+        t.vaciar();
+        t.olvidar(t.guardadas.size());
+        t.enterrar();
+        bodegaEnSeguida = true;
+        const u32 n = ponerBodega(b.data(), static_cast<u32>(b.size()));
+        // Un byte cambiado y no se pone nada
+        b[b.size() / 2] ^= 1;
+        const u32 rota = ponerBodega(b.data(), static_cast<u32>(b.size()));
+        bodegaEnSeguida = false;
+        PuchiRecogerCodigo();
+        if (!n || rota || !t.recuperar(k)) {
+            printf("bodega mal: %u %u\n", n, rota);
+            return false;
+        }
+        return true;
+    }
+
     int correr(std::shared_ptr<Memory::PageTable> tabla, u32 semilla, int veces, int esThumb) {
         const auto antesTabla = cpu.page_table_;
         const InterpreterState antes = cpu.state_;
@@ -335,6 +360,8 @@ struct PuchiPrueba {
                     for (int i = 0; i < 4; i++)
                         sombra[(DATOS >> 12) + i] = vigiladas && a(2) ? nullptr : deVerdad[(DATOS >> 12) + i];
                     cpu.puchi_->traducir(cpu);
+                    if (v & 1)
+                        malas += !porLaBodega(CODIGO | static_cast<u32>(esThumb));
                     const auto* x = cpu.puchi_->buscar(CODIGO | esThumb);
                     if (!x) {
                         printf("sin traducir %u\n", semilla + v);

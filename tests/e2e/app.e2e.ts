@@ -1472,6 +1472,37 @@ test('un juego que se añade a la app sale solo de los pendientes de fuera; en o
   await expect(pendientes).toContainText('Hades')
 })
 
+test('al escribir en una hoja, el campo queda por encima del teclado del iPhone (v0.202.0)', async ({ page }) => {
+  // Chromium no saca teclado: uno de mentira, que como el del iPhone encoge la vista y no la página
+  await page.addInitScript(() => {
+    const vista = Object.assign(new EventTarget(), { width: innerWidth, height: innerHeight, offsetTop: 0, offsetLeft: 0, scale: 1 })
+    Object.defineProperty(window, 'visualViewport', { value: vista })
+    const poner = (alto: number) => setTimeout(() => { vista.height = innerHeight - alto; vista.dispatchEvent(new Event('resize')) }, 150)
+    addEventListener('focusin', (e) => { if (/TEXTAREA|INPUT/.test((e.target as HTMLElement).tagName)) poner(359) })
+    addEventListener('focusout', () => poner(0))
+  })
+  await page.goto('/')
+  await page.getByRole('button', { name: /Estadísticas/ }).click()
+  await page.getByRole('radio', { name: 'Mis juegos' }).click()
+  await page.getByTestId('fuera-de-la-app').getByRole('button', { name: 'Añadir un juego' }).click()
+  const hoja = page.getByRole('dialog').last()
+  const comentario = hoja.getByRole('textbox', { name: 'Comentario' })
+  const antes = (await hoja.boundingBox())!
+  await comentario.scrollIntoViewIfNeeded()
+  await comentario.focus()
+  const alto = await page.evaluate(() => innerHeight)
+  const visible = async () => {
+    const [c, h] = [(await comentario.boundingBox())!, (await hoja.boundingBox())!]
+    return h.y >= 0 && c.y >= h.y && c.y + c.height <= alto - 359 && Math.abs(h.y + h.height - (alto - 359)) < 2
+  }
+  await expect.poll(visible).toBe(true)
+  await comentario.pressSequentially('Se ve lo que escribo')
+  await expect(comentario).toHaveValue('Se ve lo que escribo')
+  expect(await visible()).toBe(true)
+  await comentario.blur()
+  await expect.poll(async () => { const h = (await hoja.boundingBox())!; return Math.abs(h.y + h.height - (antes.y + antes.height)) < 2 }).toBe(true)
+})
+
 test('juegos de fuera de la app: se añaden, se pega una lista de otros años y nada de lo puesto cambia; van en la copia de toda la app (v0.192.0)', async ({ page }, info) => {
   const punto = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==', 'base64')
   const buscadas: string[] = []
@@ -12200,6 +12231,50 @@ test('Nintendo 3DS: ni la imagen del ojo derecho ni, con «Ahorrar batería», l
   await expect.poll(colores, { timeout: 20_000 }).toEqual([true, true])
   expect(await deRegistro(page, 'Juego abierto')).toHaveLength(1)
   expect(await page.evaluate(() => localStorage.getItem('puchiemulator-registro') ?? '')).not.toContain('El emulador ha fallado')
+})
+
+test('Nintendo 3DS: con el dibujo en otro hilo, la misma imagen, los mismos estados y las mismas opciones (v0.202.0)', async ({ page, browserName }) => {
+  test.skip(browserName === 'webkit', SIN_WEBGL_HILO)
+  test.setTimeout(180_000)
+  await page.goto('/')
+  await page.evaluate(() => navigator.serviceWorker.ready)
+  await page.evaluate(() => {
+    const a = JSON.parse(localStorage.getItem('puchiemulator-ajustes') ?? '{}')
+    localStorage.setItem('puchiemulator-ajustes', JSON.stringify({ ...a, hiloDibujo3ds: true, resolucion3ds: '1', mejoraImagen: 'bordes' }))
+  })
+  await page.reload()
+  await expect.poll(() => page.evaluate(() => crossOriginIsolated), { timeout: 15_000 }).toBe(true)
+  await selector(page).setInputFiles(rom('prueba-3ds.3ds'))
+  await expect(page.getByText('Juego añadido a Nintendo 3DS')).toBeVisible({ timeout: 20_000 })
+  await entrar(page, 'Nintendo 3DS')
+  const abrir = async () => {
+    await page.getByRole('button', { name: /^prueba-3ds, Nintendo 3DS/ }).first().click()
+    await expect(page.getByText('Cargando…')).toBeHidden({ timeout: 60_000 })
+    await expect.poll(() => comprobado3ds(page), { timeout: 60_000 }).toEqual([true, true, true])
+  }
+  await abrir()
+  const detalle = async () => (await deRegistro(page, 'Rendimiento')).map((r) => r.detalle).filter((d) => d?.hilos === 2).pop()
+  await expect.poll(detalle, { timeout: 40_000 }).toBeTruthy()
+  const d = await detalle()
+  expect(d.glOrdenes).toBeGreaterThan(20)
+  expect(d.preguntan ?? '').not.toContain('getError')
+  // La captura de los estados y cargarlos, que leen lo dibujado
+  await page.getByRole('button', { name: 'Guardar rápido' }).click()
+  await expect(page.getByText('Guardado rápido', { exact: true })).toBeVisible({ timeout: 20_000 })
+  await page.getByRole('button', { name: 'Cargar rápido' }).click()
+  await expect(page.getByText('Guardado rápido cargado')).toBeVisible({ timeout: 20_000 })
+  await expect.poll(() => comprobado3ds(page), { timeout: 30_000 }).toEqual([true, true, true])
+  // La resolución y los filtros, en marcha
+  for (const [grupo, opcion, medida] of [['Resolución de Nintendo 3DS', 'x2', '800x960'], ['Mejorar imagen', 'No', '800x960']] as const) {
+    await page.getByRole('button', { name: 'Menú' }).click()
+    await page.getByRole('button', { name: /^Pantalla/ }).click()
+    await page.getByRole('radiogroup', { name: grupo }).getByRole('radio', { name: opcion, exact: true }).click()
+    await page.getByRole('button', { name: 'Volver al menú' }).click()
+    await page.getByRole('button', { name: 'Seguir jugando' }).click()
+    await expect.poll(() => medida3ds(page), { timeout: 15_000 }).toBe(medida)
+    await expect.poll(() => comprobado3ds(page), { timeout: 30_000 }).toEqual([true, true, true])
+  }
+  expect((await deRegistro(page, 'Aviso')).filter((r) => /gl|dibujo/i.test(JSON.stringify(r)))).toEqual([])
 })
 
 test('Nintendo 3DS: la palanca derecha del mando es el lápiz, en cada disposición, o la palanca C si se quita (v0.111.0)', async ({ page, browserName }) => {

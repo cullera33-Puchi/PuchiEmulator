@@ -1,5 +1,15 @@
 [
   {
+    "version": "0.202.0",
+    "fecha": "30/12/2026",
+    "cambios": [
+      "Al escribir en una hoja, por ejemplo el comentario de un juego, el campo queda siempre a la vista por encima del teclado y la pantalla ya no se descoloca.",
+      "Nintendo 3DS: el código de cada juego se guarda ya traducido. La segunda vez que lo abras irá más suelto desde el principio, con menos tirones en los menús y las cargas.",
+      "Nintendo 3DS: con «Mejorar imagen», cada imagen da menos trabajo a la tarjeta gráfica.",
+      "Nintendo 3DS: opción nueva en Pantalla, «Dibujar en otro hilo (en pruebas)». Es para los juegos que no llegan a su velocidad; actívala y mira si van más finos."
+    ]
+  },
+  {
     "version": "0.201.0",
     "fecha": "30/12/2026",
     "cambios": [

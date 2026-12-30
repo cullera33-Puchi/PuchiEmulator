@@ -98,7 +98,7 @@ index 5a589f3..f28c182 100644
 +  target_compile_definitions(citra_libretro PRIVATE USING_GLES)
 +endif()
 diff --git a/src/citra_libretro/citra_libretro.cpp b/src/citra_libretro/citra_libretro.cpp
-index 3acf136..0c3d048 100644
+index 3acf136..a60c023 100644
 --- a/src/citra_libretro/citra_libretro.cpp
 +++ b/src/citra_libretro/citra_libretro.cpp
 @@ -12,6 +12,7 @@
@@ -138,15 +138,19 @@ index 3acf136..0c3d048 100644
  void retro_init() {
      emu_instance = new CitraLibRetro();
      Common::Log::LibRetroStart(LibRetro::GetLoggingBackend());
-@@ -292,7 +307,18 @@ static void UpdateVideoViews() {
+@@ -292,7 +307,22 @@ static void UpdateVideoViews() {
  /**
   * libretro callback; Called every game tick.
   */
 +extern int puchiAjustes[16];
 +extern double puchiPresupuesto;
++namespace Core::FastInterp {
++void PuchiRecogerCodigo();
++}
  void retro_run() {
 +#ifdef __EMSCRIPTEN__
 +    Common::puchi_reloj.Empieza();
++    Core::FastInterp::PuchiRecogerCodigo();
 +    puchiPresupuesto = puchiAjustes[11] ? puchiAjustes[11] : 1e9;
 +    struct AlAcabar {
 +        ~AlAcabar() {
@@ -157,7 +161,7 @@ index 3acf136..0c3d048 100644
      if (!emu_instance->game_loaded) {
          // Game failed to load (e.g. encrypted ROM, bad path).
          // Present an empty frame so RetroArch doesn't hang.
-@@ -497,7 +523,10 @@ static bool do_load_game() {
+@@ -497,7 +527,10 @@ static bool do_load_game() {
      Core::System::GetInstance().GetAppLoader().ReadProgramId(program_id);
      Core::System::GetInstance().GPU().ApplyPerProgramSettings(program_id);
  
@@ -728,7 +732,7 @@ index e67df42..ce8e5bb 100644
  extern char trans_cache_buf[TRANS_CACHE_SIZE];
  extern std::size_t trans_cache_buf_top;
 diff --git a/src/core/arm/fastinterp/fastinterp.cpp b/src/core/arm/fastinterp/fastinterp.cpp
-index cd24691..75ad0f6 100644
+index cd24691..c03a5f1 100644
 --- a/src/core/arm/fastinterp/fastinterp.cpp
 +++ b/src/core/arm/fastinterp/fastinterp.cpp
 @@ -6,6 +6,7 @@
@@ -795,18 +799,18 @@ index cd24691..75ad0f6 100644
 +                puchi_paginas_.assign(1 << 20, false);
 +            }
 +            const u32 clave = state_.PC() | (state_.thumb_mode ? 1 : 0);
-+            if (const auto* e = puchi_->buscar(clave)) {
++            if (u32 e = puchi_->rapido(clave)) {
 +                // De una región a otra sin volver al bucle de fuera hasta que se acaba el tramo
 +                const s32 hay = static_cast<s32>(std::min<s64>(timer->GetDowncount(), 1 << 28));
 +                s32 queda = hay;
 +                u32 entradas = 0;
 +                do {
 +                    state_.lazy_flags.Materialize();
-+                    puchiUsos[e->casilla] = puchiAhora;
++                    puchiUsos[e >> 12] = puchiAhora;
 +                    queda = reinterpret_cast<s32 (*)(InterpreterState*, u32, s32)>(
-+                        static_cast<uintptr_t>(e->casilla))(&state_, e->numero, queda);
++                        static_cast<uintptr_t>(e >> 12))(&state_, e & 0xFFF, queda);
 +                    entradas++;
-+                } while (queda > 0 && !puchiSalida && (e = puchi_->buscar(state_.regs[15] | (state_.thumb_mode ? 1 : 0))));
++                } while (queda > 0 && !puchiSalida && (e = puchi_->rapido(state_.regs[15] | (state_.thumb_mode ? 1 : 0))));
 +                timer->AddTicks(static_cast<u64>(hay - queda));
 +                puchiMedidas.entradas += entradas;
 +                puchiMedidas.mTicksTraducido += (hay - queda) * 1e-6;
@@ -2242,7 +2246,7 @@ index 0c02521..23849c7 100644
  
  void Driver::FindBugs() {
 diff --git a/src/video_core/renderer_opengl/gl_rasterizer.cpp b/src/video_core/renderer_opengl/gl_rasterizer.cpp
-index d6eb0bb..024af7d 100644
+index d6eb0bb..b935fde 100644
 --- a/src/video_core/renderer_opengl/gl_rasterizer.cpp
 +++ b/src/video_core/renderer_opengl/gl_rasterizer.cpp
 @@ -10,8 +10,12 @@
@@ -2465,7 +2469,16 @@ index d6eb0bb..024af7d 100644
      res_cache.FlushRegion(addr, size);
      res_cache.InvalidateRegion(addr, size);
  }
-@@ -964,6 +1054,10 @@ void RasterizerOpenGL::SyncAndUploadLUTsLF() {
+@@ -952,6 +1042,8 @@ bool RasterizerOpenGL::AccelerateDisplay(const Pica::FramebufferConfig& config,
+         (float)src_rect.top / (float)scaled_height, (float)src_rect.right / (float)scaled_width);
+ 
+     screen_info.display_texture = src_surface.Handle();
++    screen_info.puchi_ancho = src_rect.GetWidth();
++    screen_info.puchi_alto = src_rect.GetHeight();
+ 
+     return true;
+ }
+@@ -964,6 +1056,10 @@ void RasterizerOpenGL::SyncAndUploadLUTsLF() {
      if (!pica.lighting.lut_dirty && !pica.fog.lut_dirty) {
          return;
      }
@@ -2476,7 +2489,7 @@ index d6eb0bb..024af7d 100644
  
      std::size_t bytes_used = 0;
      glBindBuffer(GL_TEXTURE_BUFFER, texture_lf_buffer.GetHandle());
-@@ -1015,6 +1109,10 @@ void RasterizerOpenGL::SyncAndUploadLUTs() {
+@@ -1015,6 +1111,10 @@ void RasterizerOpenGL::SyncAndUploadLUTs() {
      if (!pica.proctex.table_dirty) {
          return;
      }
@@ -2487,7 +2500,7 @@ index d6eb0bb..024af7d 100644
  
      std::size_t bytes_used = 0;
      glBindBuffer(GL_TEXTURE_BUFFER, texture_buffer.GetHandle());
-@@ -1080,6 +1178,10 @@ void RasterizerOpenGL::SyncAndUploadLUTs() {
+@@ -1080,6 +1180,10 @@ void RasterizerOpenGL::SyncAndUploadLUTs() {
  }
  
  void RasterizerOpenGL::UploadUniforms(bool accelerate_draw) {
@@ -3564,7 +3577,7 @@ index ea883d3..6690766 100644
  struct Traits {
      using Runtime = OpenGL::TextureRuntime;
 diff --git a/src/video_core/renderer_opengl/renderer_opengl.cpp b/src/video_core/renderer_opengl/renderer_opengl.cpp
-index 92121df..a972c83 100644
+index 92121df..9ea0e0f 100644
 --- a/src/video_core/renderer_opengl/renderer_opengl.cpp
 +++ b/src/video_core/renderer_opengl/renderer_opengl.cpp
 @@ -2,6 +2,8 @@
@@ -3588,7 +3601,16 @@ index 92121df..a972c83 100644
  #include "video_core/renderer_opengl/renderer_opengl.h"
  #include "video_core/shader/generator/glsl_shader_gen.h"
  
-@@ -93,19 +98,56 @@ RendererOpenGL::~RendererOpenGL() {
+@@ -21,6 +26,8 @@
+ #include "video_core/host_shaders/opengl_present_interlaced_frag.h"
+ #include "video_core/host_shaders/opengl_present_vert.h"
+ 
++extern int puchiAjustes[16];
++
+ namespace OpenGL {
+ 
+ MICROPROFILE_DEFINE(OpenGL_RenderFrame, "OpenGL", "Render Frame", MP_RGB(128, 128, 64));
+@@ -93,19 +100,57 @@ RendererOpenGL::~RendererOpenGL() {
  }
  
  void RendererOpenGL::SwapBuffers() {
@@ -3623,7 +3645,8 @@ index 92121df..a972c83 100644
 +    state.Apply();
 +    Layout::FramebufferLayout principal, resto;
 +    if (render_window.PuchiComponer(principal, resto)) {
-+        DrawScreens(principal, false);
++        if (!PuchiGirada(principal))
++            DrawScreens(principal, false);
 +        render_window.PuchiPasar();
 +        state.Apply();
 +        if (resto.top_screen_enabled || resto.bottom_screen_enabled)
@@ -3647,7 +3670,7 @@ index 92121df..a972c83 100644
  
      const bool present_to_screen = !Settings::values.use_skip_duplicate_frames.GetValue() ||
                                     Core::PerfStats::game_frames_updated;
-@@ -158,6 +200,9 @@ void RendererOpenGL::SwapBuffers() {
+@@ -158,6 +203,9 @@ void RendererOpenGL::SwapBuffers() {
  }
  
  void RendererOpenGL::LimitFramesAheadOfGpu() {
@@ -3657,7 +3680,7 @@ index 92121df..a972c83 100644
      const GLsync game_frame_fence = glFenceSync(GL_SYNC_GPU_COMMANDS_COMPLETE, 0);
      glFlush();
      if (previous_game_frame_fence) {
-@@ -204,6 +249,10 @@ void RendererOpenGL::PrepareRendertarget() {
+@@ -204,6 +252,10 @@ void RendererOpenGL::PrepareRendertarget() {
      const auto& framebuffer_config = pica.regs.framebuffer_config;
      const auto& regs_lcd = pica.regs_lcd;
      for (u32 i = 0; i < 3; i++) {
@@ -3668,7 +3691,7 @@ index 92121df..a972c83 100644
          const u32 fb_id = i == 2 ? 1 : 0;
          const auto& framebuffer = framebuffer_config[fb_id];
          auto& texture = screen_infos[i].texture;
-@@ -280,10 +329,10 @@ void RendererOpenGL::LoadFBToScreenInfo(const Pica::FramebufferConfig& framebuff
+@@ -280,10 +332,10 @@ void RendererOpenGL::LoadFBToScreenInfo(const Pica::FramebufferConfig& framebuff
      if (framebuffer.address_right1 == 0 || framebuffer.address_right2 == 0)
          right_eye = false;
  
@@ -3681,7 +3704,7 @@ index 92121df..a972c83 100644
  
      LOG_TRACE(Render_OpenGL, "0x{:08x} bytes from 0x{:08x}({}x{}), fmt {:x}",
                framebuffer.stride * framebuffer.height, framebuffer_addr, framebuffer.width.Value(),
-@@ -299,6 +348,9 @@ void RendererOpenGL::LoadFBToScreenInfo(const Pica::FramebufferConfig& framebuff
+@@ -299,9 +351,13 @@ void RendererOpenGL::LoadFBToScreenInfo(const Pica::FramebufferConfig& framebuff
      // only allows rows to have a memory alignement of 4.
      ASSERT(pixel_stride % 4 == 0);
  
@@ -3691,7 +3714,19 @@ index 92121df..a972c83 100644
      if (!rasterizer.AccelerateDisplay(framebuffer, framebuffer_addr, static_cast<u32>(pixel_stride),
                                        screen_info)) {
          // Reset the screen info's display texture to its own permanent texture
-@@ -596,7 +648,7 @@ void RendererOpenGL::DrawSingleScreen(const ScreenInfo& screen_info, float x, fl
++        screen_info.puchi_ancho = screen_info.puchi_alto = 0;
+         screen_info.display_texture = screen_info.texture.resource.handle;
+         screen_info.display_texcoords = Common::Rectangle<f32>(0.f, 0.f, 1.f, 1.f);
+ 
+@@ -344,6 +400,7 @@ void RendererOpenGL::FillScreen(Common::Vec3<u8> color, ScreenInfo& screen_info,
+     state.texture_units[0].texture_2d = 0;
+     state.Apply();
+ 
++    screen_info.puchi_ancho = screen_info.puchi_alto = 0;
+     screen_info.display_texture = fill_texture.handle;
+     screen_info.display_texcoords = Common::Rectangle<f32>(0.f, 0.f, 1.f, 1.f);
+ }
+@@ -596,7 +653,7 @@ void RendererOpenGL::DrawSingleScreen(const ScreenInfo& screen_info, float x, fl
          break;
      }
  
@@ -3700,7 +3735,7 @@ index 92121df..a972c83 100644
      const GLuint sampler = samplers[Settings::values.filter_mode.GetValue()].handle;
      glUniform4f(uniform_i_resolution, static_cast<float>(screen_info.texture.width * scale_factor),
                  static_cast<float>(screen_info.texture.height * scale_factor),
-@@ -666,7 +718,7 @@ void RendererOpenGL::DrawSingleScreenStereo(const ScreenInfo& screen_info_l,
+@@ -666,7 +723,7 @@ void RendererOpenGL::DrawSingleScreenStereo(const ScreenInfo& screen_info_l,
          break;
      }
  
@@ -3709,6 +3744,52 @@ index 92121df..a972c83 100644
      const GLuint sampler = samplers[Settings::values.filter_mode.GetValue()].handle;
      glUniform4f(uniform_i_resolution,
                  static_cast<float>(screen_info_l.texture.width * scale_factor),
+@@ -690,6 +747,25 @@ void RendererOpenGL::DrawSingleScreenStereo(const ScreenInfo& screen_info_l,
+     state.Apply();
+ }
+ 
++#ifdef __EMSCRIPTEN__
++extern "C" int puchi_zonas_girada(unsigned texture, float gx, float gy, float gw, float gh);
++
++/// The filters read the main screen straight from its (rotated) texture when no scaling is needed. Returns false if it has to
++/// be drawn first
++bool RendererOpenGL::PuchiGirada(const Layout::FramebufferLayout& layout) {
++    if (!puchiAjustes[13] || !layout.is_rotated || layout.render_3d_mode != Settings::StereoRenderOption::Off ||
++        layout.top_screen_enabled == layout.bottom_screen_enabled)
++        return false;
++    const ScreenInfo& info =
++        screen_infos[layout.top_screen_enabled ? static_cast<int>(Settings::values.mono_render_option.GetValue()) : 2];
++    const auto& t = info.display_texcoords;
++    // The size of its area, set by the rasterizer; 0 if the texture is not one of its surfaces
++    if (info.puchi_ancho != layout.height || info.puchi_alto != layout.width)
++        return false;
++    return puchi_zonas_girada(info.display_texture, t.top, t.left, t.bottom - t.top, t.right - t.left) != 0;
++}
++#endif
++
+ /**
+  * Draws the emulated screens to the emulator window.
+  */
+diff --git a/src/video_core/renderer_opengl/renderer_opengl.h b/src/video_core/renderer_opengl/renderer_opengl.h
+index 2220b8e..83b78b1 100644
+--- a/src/video_core/renderer_opengl/renderer_opengl.h
++++ b/src/video_core/renderer_opengl/renderer_opengl.h
+@@ -36,6 +36,7 @@ struct TextureInfo {
+ struct ScreenInfo {
+     GLuint display_texture;
+     Common::Rectangle<float> display_texcoords;
++    u32 puchi_ancho = 0, puchi_alto = 0; // of its area in the texture
+     TextureInfo texture;
+ };
+ 
+@@ -65,6 +66,7 @@ private:
+     void ConfigureFramebufferTexture(TextureInfo& texture,
+                                      const Pica::FramebufferConfig& framebuffer);
+     void DrawScreens(const Layout::FramebufferLayout& layout, bool flipped);
++    bool PuchiGirada(const Layout::FramebufferLayout& layout);
+     void ApplySecondLayerOpacity(float opacity = 1.0f);
+     void ResetSecondLayerOpacity();
+     void DrawBottomScreen(const Layout::FramebufferLayout& layout,
 diff --git a/src/video_core/right_eye_disabler.cpp b/src/video_core/right_eye_disabler.cpp
 index f9e6c28..6dd1c03 100644
 --- a/src/video_core/right_eye_disabler.cpp

@@ -5,6 +5,7 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 import { registrar } from '../lib/registro'
+import { seguirTeclado } from '../lib/teclado'
 
 interface Aviso {
   id: number
@@ -165,6 +166,7 @@ export function ProveedorInterfaz({ children }: { children: ReactNode }) {
  */
 export function Hoja({ abierta, alCerrar, titulo, oscura, ancha, children }: { abierta: boolean; alCerrar: () => void; titulo?: string; oscura?: boolean; /** Más ancha con el iPhone en horizontal (v0.95.0) */ ancha?: boolean; children: ReactNode }) {
   const abiertaDesde = useRef(0)
+  const capa = useRef<HTMLDivElement>(null)
   const panel = useRef<HTMLDivElement>(null)
   const velo = useRef<HTMLDivElement>(null)
   const alCerrarRef = useRef(alCerrar)
@@ -246,9 +248,13 @@ export function Hoja({ abierta, alCerrar, titulo, oscura, ancha, children }: { a
     }
   }, [abierta])
 
+  useEffect(() => {
+    if (abierta && capa.current && panel.current) return seguirTeclado(capa.current, panel.current)
+  }, [abierta])
+
   if (!abierta) return null
   return createPortal(
-    <div className="hoja-capa fixed inset-0 z-40 flex items-end" data-theme={oscura ? 'dark' : undefined}>
+    <div ref={capa} className="hoja-capa fixed inset-0 z-40 flex items-end" data-theme={oscura ? 'dark' : undefined}>
       <div
         ref={velo}
         className="velo absolute inset-0 bg-black/40 transition-opacity"

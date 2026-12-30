@@ -11,7 +11,7 @@ import type { Disco } from '../lib/discos'
 import { CARPETA_DISCOS, ficheroDelDisco, ficherosDelDisco, listaDeDiscos } from '../lib/discos'
 import { candadoPuesto } from './candado'
 import { abrirLector, type LectorDisco } from './lectorDisco'
-import { guardarAprendido, leerAprendido } from '../lib/aprendido'
+import { FICHERO_CODIGO_3DS, guardarAprendido, leerAprendido } from '../lib/aprendido'
 import type { PackTexturas } from '../lib/texturasPsp'
 import type { NombreNucleo } from '../lib/sistemas'
 import { mascaraConCorrer, mascaraConTurbo } from './mascaras'
@@ -335,6 +335,11 @@ export class Motor {
     if (!cargado) {
       const porQue = nucleo.errorArranque?.()
       throw new Error(porQue ? `El juego no ha arrancado: ${porQue}` : NO_ABRE)
+    }
+    // Nintendo 3DS (v0.202.0): el código ya traducido, que se compila aparte mientras arranca
+    if (c.disco && c.nucleo === 'azahar' && nucleo instanceof Nucleo && !c.sinAprendido) {
+      const datos = await leerAprendido(c.disco, FICHERO_CODIGO_3DS)
+      if (datos) nucleo.ponerCodigo(datos)
     }
     if (partida) nucleo.escribirPartida(partida.datos, partida.rtc)
     // Varios discos en un PBP (v0.38.0): sin lista .m3u, el disco se cambia después de cargar
@@ -791,9 +796,11 @@ export class Motor {
    */
   private async guardarLoAprendido(): Promise<void> {
     const n = this.nucleo
-    if (!this.disco || !(n instanceof NucleoPlay) || performance.now() - this.ultimoAprendido < 20_000) return
-    const datos = n.leerAprendido()
-    if (datos && (await guardarAprendido(this.disco, datos))) this.ultimoAprendido = performance.now()
+    if (!this.disco || performance.now() - this.ultimoAprendido < 20_000) return
+    // Nintendo 3DS (v0.202.0): el código ya traducido, si hay bastante nuevo
+    const nombre = n instanceof NucleoPlay ? undefined : FICHERO_CODIGO_3DS
+    const datos = n instanceof NucleoPlay ? n.leerAprendido() : n instanceof Nucleo ? n.leerCodigo() : null
+    if (datos && (await guardarAprendido(this.disco, datos, nombre))) this.ultimoAprendido = performance.now()
   }
   private ultimoAprendido = -Infinity
   private disco: Disco | undefined

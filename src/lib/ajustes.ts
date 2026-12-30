@@ -102,6 +102,8 @@ export interface Ajustes {
   segunda3ds: Segunda3ds
   /** Nintendo 3DS (v0.198.0): dibujar también la imagen del ojo derecho, que no se ve; solo por si un juego falla sin ella */
   dosOjos3ds: boolean
+  /** Nintendo 3DS (v0.202.0, en pruebas): el dibujo en su propio hilo, para que el juego no espere a la tarjeta gráfica. Al volver a abrir */
+  hiloDibujo3ds: boolean
   /** Nintendo 3DS (v0.89.0): cómo se colocan sus dos pantallas; en cada consola, lo suyo */
   pantallas3ds: Pantallas3ds
   /**
@@ -359,6 +361,7 @@ export const POR_DEFECTO: Ajustes = {
   resolucion3ds: '2',
   segunda3ds: 'igual',
   dosOjos3ds: false,
+  hiloDibujo3ds: false,
   pantallas3ds: 'apiladas',
   traductorGc: true,
   traductorVita: true,

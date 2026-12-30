@@ -163,6 +163,9 @@ int puchi_zonas(int pw, int ph, int x, int y, int w, int h, int cw, int ch, int 
 	return marco;
 }
 void puchi_zonas_pasar(void) { puchi_mejora_pasar(MEJORA_NITIDEZ, 0); }
+/* La principal no hace falta pintarla antes: los filtros la leen girada de su textura (v0.202.0). 0, no se puede */
+extern int puchi_mejora_girada(unsigned textura, float gx, float gy, float gw, float gh);
+int puchi_zonas_girada(unsigned textura, float gx, float gy, float gw, float gh) { return puchi_mejora_girada(textura, gx, gy, gw, gh); }
 static uintptr_t framebufferActual(void) { return 0; }
 static void mejoraAntes(void) {}
 static bool mejoraDespues(void) { return true; }
