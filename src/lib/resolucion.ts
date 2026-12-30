@@ -258,4 +258,20 @@ export function medida3ds(v: Resolucion3ds | string | undefined): string {
   return `${400 * f}x${240 * f}`
 }
 
-export const opciones3ds = (c: { resolucion3ds?: Resolucion3ds | string }): Record<string, string> => ({ [OPCION_RESOLUCION_3DS]: factor3ds(c.resolucion3ds) })
+/**
+ * La de la segunda pantalla (v0.189.0, petición del usuario): la que no es la principal, que suele llevar textos y casi no
+ * cambia. «igual», la misma que la principal
+ */
+export const FACTORES_SEGUNDA_3DS = ['igual', '1', '1.25', '1.5', '1.75', '2'] as const
+export type Segunda3ds = (typeof FACTORES_SEGUNDA_3DS)[number]
+export const OPCION_SEGUNDA_3DS = 'citra_puchi_segunda'
+export function segunda3ds(v: Segunda3ds | string | undefined): Segunda3ds {
+  return (FACTORES_SEGUNDA_3DS as readonly string[]).includes(v ?? '') ? (v as Segunda3ds) : 'igual'
+}
+/** Como lo pide el núcleo: «0», la misma */
+export const valorSegunda3ds = (v: Segunda3ds | string | undefined): string => (segunda3ds(v) === 'igual' ? '0' : segunda3ds(v))
+
+export const opciones3ds = (c: { resolucion3ds?: Resolucion3ds | string; segunda3ds?: Segunda3ds | string }): Record<string, string> => ({
+  [OPCION_RESOLUCION_3DS]: factor3ds(c.resolucion3ds),
+  [OPCION_SEGUNDA_3DS]: valorSegunda3ds(c.segunda3ds),
+})

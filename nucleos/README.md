@@ -259,7 +259,11 @@ Velocidad con el motor de Safari en Linux (WebKitGTK) y el juego de prueba propi
 
 Resoluciones con decimales (v0.188.0, `src/common/puchi_escala.h`): Azahar guardaba en un entero las veces que dibuja más grande que la consola. `PuchiEscala` las lleva en cuartos y sustituye a ese entero en la caché de imágenes, los recortes y las copias. Cada borde de una zona se redondea por su lado y el tamaño es la diferencia de los dos; lo que mide un múltiplo de 8 puntos, como casi todas las imágenes de la consola, sale exacto. A x1 y x2, la imagen es idéntica a la de antes.
 
-«Mejorar imagen» (v0.188.0): los filtros de `mejora/mejora.js`, con `-DPF_MEJORA_MARCO`, como PSP. `SetupFramebuffer` dibuja las dos pantallas en el framebuffer de los filtros y, después de ellos, `ResetGLState` deja el contexto como lo recuerda `OpenGLState`.
+«Mejorar imagen» (v0.188.0; solo en la pantalla principal desde la v0.189.0): los filtros de `mejora/mejora.js`, con `-DPF_ZONAS` en el puente. La principal se dibuja en el framebuffer de los filtros, que la dejan en su zona del lienzo (`puchi_mejora_zona`), y la otra se dibuja después en el lienzo. Tras los filtros, `ResetGLState` deja el contexto como lo recuerda `OpenGLState`.
+
+Cada pantalla con su resolución (v0.189.0, `src/common/puchi_pantallas.h`, opción `citra_puchi_segunda`): el juego dibuja en una imagen y la consola la copia a la memoria de una de las pantallas. Con esas copias y lo que enseña cada pantalla se sabe a cuál va cada imagen, por su dirección y su alto (400 la de arriba, 320 la táctil), y se dibuja a la suya. La profundidad compartida pasa de una medida a otra. El lienzo (`Lienzo` en `libretro_window.cpp`) crece para que la segunda no pierda puntos, hasta 500.000 (700.000 si se elige su resolución).
+
+Sombreadores nuevos (v0.189.0, `RevisarPendientes`): ninguno se enlaza ni se estrena hasta que no queda otro compilándose, 90 imágenes como mucho.
 
 Imágenes repetidas (v0.188.0, `RendererOpenGL::SwapBuffers`): si ninguna de las dos pantallas ha cambiado de imagen desde la última vez, no se pinta nada. Por si un juego dibuja encima de la que se ve, sin avisar, se pinta al menos una de cada tres. `sinPintar` las cuenta.
 

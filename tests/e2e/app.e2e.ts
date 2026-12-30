@@ -11566,6 +11566,65 @@ test('Nintendo 3DS: las resoluciones intermedias y «Mejorar imagen», con el ju
   expect(await page.evaluate(() => localStorage.getItem('puchiemulator-registro') ?? '')).not.toContain('El emulador ha fallado')
 })
 
+test('Nintendo 3DS: la segunda pantalla con su resolución, sin perder puntos y sin los filtros de la principal (v0.189.0)', async ({ page, browserName }) => {
+  test.skip(browserName === 'webkit', SIN_WEBGL_HILO)
+  test.setTimeout(150_000)
+  await page.goto('/')
+  await selector(page).setInputFiles(rom('prueba-3ds.3ds'))
+  await expect(page.getByText('Juego añadido a Nintendo 3DS')).toBeVisible({ timeout: 20_000 })
+  await entrar(page, 'Nintendo 3DS')
+  await page.getByRole('button', { name: /^prueba-3ds, Nintendo 3DS/ }).first().click()
+  await expect(page.getByText('Cargando…')).toBeHidden({ timeout: 60_000 })
+  const bien = () => expect.poll(() => comprobado3ds(page), { timeout: 30_000 }).toEqual([true, true, true])
+  await bien()
+  const elegir = async (grupo: string, opcion: string) => {
+    await page.getByRole('button', { name: 'Menú' }).click()
+    await page.getByRole('button', { name: /^Pantalla/ }).click()
+    await page.getByRole('radiogroup', { name: grupo, exact: true }).getByRole('radio', { name: opcion, exact: true }).click()
+    await page.getByRole('button', { name: 'Volver al menú' }).click()
+    await page.getByRole('button', { name: 'Seguir jugando' }).click()
+  }
+  const mide = (m: string) => expect.poll(() => medida3ds(page), { timeout: 20_000, message: m }).toBe(m)
+  const segunda = 'Resolución de la segunda pantalla'
+  await elegir('Resolución de Nintendo 3DS', 'x1')
+  await mide('400x480')
+  // Una encima de otra, la imagen crece hasta la de la segunda y todo sigue en su sitio
+  await elegir(segunda, 'x1,5')
+  await mide('600x720')
+  await bien()
+  await elegir(segunda, 'Igual')
+  await mide('400x480')
+  // En «Intermedia» se ve reducida: aunque lleve la misma, la imagen crece para que no pierda puntos
+  await elegir('Pantallas de Nintendo 3DS', 'Intermedia')
+  await mide('919x360')
+  await elegir(segunda, 'x1,5')
+  await mide('1337x523')
+  // Con FSR en la principal, la táctil sigue en su sitio: el programa pinta un cuadro magenta debajo del lápiz
+  await elegir('Mejorar imagen', 'FSR 720')
+  await expect(page.getByText('Imagen a x1, con FSR')).toBeVisible({ timeout: 15_000 })
+  const [px, py] = [(400 + 160 / 1.5) / (400 + 320 / 1.5), (40 + 170 / 1.5) / 240]
+  const caja = (await page.getByTestId('pantalla').boundingBox())!
+  await page.mouse.move(caja.x + px * caja.width, caja.y + py * caja.height)
+  await page.mouse.down()
+  await expect.poll(async () => parecido(await punto3ds(page, px, py), [224, 32, 192]), { timeout: 15_000 }).toBe(true)
+  await page.mouse.up()
+  await elegir('Mejorar imagen', 'Bordes')
+  await mide('1337x523')
+  await elegir('Pantallas de Nintendo 3DS', 'Apiladas')
+  await mide('600x720')
+  await bien()
+  await elegir('Mejorar imagen', 'FSR 720')
+  await bien()
+  // Se queda con el juego, y al volver a abrirlo sigue igual
+  await page.getByRole('button', { name: 'Menú' }).click()
+  await page.getByRole('button', { name: 'Salir a la biblioteca' }).click()
+  await page.getByRole('button', { name: /^prueba-3ds, Nintendo 3DS/ }).first().click()
+  await expect(page.getByText('Cargando…')).toBeHidden({ timeout: 60_000 })
+  await bien()
+  expect((await deRegistro(page, 'Juego abierto')).map((a) => a.segunda)).toEqual(['igual', '1.5'])
+  expect(await page.evaluate(() => localStorage.getItem('puchiemulator-registro') ?? '')).not.toContain('El emulador ha fallado')
+})
+
 test('Nintendo 3DS: la palanca derecha del mando es el lápiz, en cada disposición, o la palanca C si se quita (v0.111.0)', async ({ page, browserName }) => {
   test.skip(browserName === 'webkit', SIN_WEBGL_HILO)
   test.setTimeout(120_000)

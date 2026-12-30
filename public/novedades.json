@@ -1,5 +1,15 @@
 [
   {
+    "version": "0.189.0",
+    "fecha": "30/12/2026",
+    "cambios": [
+      "Nintendo 3DS: la segunda pantalla puede tener su propia resolución, en Menú, Pantalla.",
+      "Nintendo 3DS: los textos de la pantalla pequeña se leen mejor, aunque juegues a x1.",
+      "Nintendo 3DS: «Mejorar imagen» se aplica solo a la pantalla principal.",
+      "Nintendo 3DS: menos paradas largas la primera vez que sale algo nuevo."
+    ]
+  },
+  {
     "version": "0.188.0",
     "fecha": "30/12/2026",
     "cambios": [

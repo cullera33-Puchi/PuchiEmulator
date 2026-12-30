@@ -539,7 +539,7 @@ const MEDIDAS_NDS = [
 const CICLOS_NDS = 263 * 355 * 12
 /** Nintendo 3DS (v0.89.0): las del traductor (nucleos/n3ds/puchi_wasm.cpp) y las del dibujo (`puchi_gl`, puchi_webgl.inc) */
 const MEDIDAS_3DS = ['regiones', 'vivas', 'bloques', 'instrucciones', 'invalidadas', 'modulos', 'kb', 'msTraducir', 'entradas', 'interpretados', 'vaciados'] as const
-const MEDIDAS_GL_3DS = ['dibujos', 'triangulos', 'kbVertices', 'programas', 'lecturas', 'tablas', 'copias', 'sinAcelerar', 'mallas', 'repetidas', 'msDibujo', 'msSombreadores', 'msLecturas', 'saltados', 'fallidos', 'sinEsperar', 'lista', 'msLista', 'pendientes', 'campo', 'sinPintar'] as const
+const MEDIDAS_GL_3DS = ['dibujos', 'triangulos', 'kbVertices', 'programas', 'lecturas', 'tablas', 'copias', 'sinAcelerar', 'mallas', 'repetidas', 'msDibujo', 'msSombreadores', 'msLecturas', 'saltados', 'fallidos', 'sinEsperar', 'lista', 'msLista', 'pendientes', 'campo', 'sinPintar', 'compartidas', 'msSombMax'] as const
 
 /**
  * Neo Geo (v0.53.0): FinalBurn Neo lleva Select del mando de la consola de casa en L3 (el Select de
@@ -802,7 +802,7 @@ export class Nucleo {
     const base = this.medidaBase()
     if (!base || !this.m._pf_mejora_dato) return null
     // 3DS: la medida depende de cómo van las pantallas. Una encima de otra son 480 líneas; en las demás, 240
-    if (this.nombre === 'azahar') return { escala: base.alto / (base.ancho < base.alto ? 480 : 240), mejora: this.m._pf_mejora_dato(0) }
+    if (this.nombre === 'azahar') return { escala: Math.round((base.alto / (base.ancho < base.alto ? 480 : 240)) * 4) / 4, mejora: this.m._pf_mejora_dato(0) }
     return { escala: base.ancho / (this.nombre === 'ppsspp' ? 480 : 320), mejora: this.m._pf_mejora_dato(0) }
   }
 
@@ -1289,6 +1289,10 @@ export class Nucleo {
       sinAcelerar: Math.round(d('gl_sinAcelerar') / n),
       sombreadores: d('gl_programas'),
       msSombreadores: Math.round(d('gl_msSombreadores')),
+      // La parada más larga por ellos (v0.189.0)
+      msSombMax: Math.round(total('gl_msSombMax')),
+      // Dibujos en imágenes que van a las dos pantallas: no pueden llevar cada una su resolución
+      ...(d('gl_compartidas') ? { compartidas: Math.round(d('gl_compartidas') / n) } : {}),
       saltados: d('gl_saltados'),
       fallidos: d('gl_fallidos'),
       sinEsperar: total('gl_sinEsperar'),

@@ -3,7 +3,7 @@
  * está disponible, la app funciona con los valores por defecto.
  */
 import type { RepartosConsola, RespuestaPalanca, SoloImagen, ZonaMuerta } from './mandoFisico'
-import type { DibujoDePsx, DibujoN64, EscalaPsx, Resolucion3ds, ResolucionDc, ResolucionGc, ResolucionPs2, ResolucionN64, ResolucionPsp, ResolucionPsx } from './resolucion'
+import type { DibujoDePsx, DibujoN64, EscalaPsx, Resolucion3ds, ResolucionDc, ResolucionGc, ResolucionPs2, ResolucionN64, ResolucionPsp, ResolucionPsx, Segunda3ds } from './resolucion'
 import type { TexturasPsp } from './texturasPsp'
 import type { MejoraImagen } from './mejora'
 import type { Panoramico } from './panoramico'
@@ -96,8 +96,10 @@ export interface Ajustes {
   texturasPsp: TexturasPsp
   /** Las de PlayStation 2 y GameCube (v0.133.0), con el pack de cada juego */
   texturasHd: TexturasPsp
-  /** Nintendo 3DS (v0.89.0): resolución con la que dibuja, x1, x2 o x3 */
+  /** Nintendo 3DS (v0.89.0): resolución con la que dibuja, de x1 a x3 */
   resolucion3ds: Resolucion3ds
+  /** Nintendo 3DS (v0.189.0): la de la pantalla que no es la principal; «igual», la misma */
+  segunda3ds: Segunda3ds
   /** Nintendo 3DS (v0.89.0): cómo se colocan sus dos pantallas; en cada consola, lo suyo */
   pantallas3ds: Pantallas3ds
   /**
@@ -353,6 +355,7 @@ export const POR_DEFECTO: Ajustes = {
   texturasPsp: 'ajustadas',
   texturasHd: 'ajustadas',
   resolucion3ds: '2',
+  segunda3ds: 'igual',
   pantallas3ds: 'apiladas',
   traductorGc: true,
   traductorVita: true,

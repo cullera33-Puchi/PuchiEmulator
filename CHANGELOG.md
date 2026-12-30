@@ -1,5 +1,14 @@
 # Cambios
 
+## 0.189.0 (30/12/2026)
+
+Nintendo 3DS: cada pantalla con su resolución, pedido por el usuario con su registro de Super Mario 3D Land («tener la pantalla principal a por 1 con FSR y la pantalla secundaria a por 1,5 sin FSR»), y sin las paradas de varios segundos al preparar gráficos nuevos.
+
+- «Resolución de la segunda pantalla», por juego y con el juego en marcha: la misma que la principal, x1, x1,25, x1,5, x1,75 o x2. La app aprende a qué pantalla va cada imagen que dibuja el juego; si las dos van en la misma memoria, las distingue por su alto. Lo que no se puede distinguir va a la resolución de la principal (`compartidas` en el registro).
+- La segunda pantalla ya no pierde puntos. En «Intermedia» y en «Grande» se reducía a la resolución de la imagen entera y después se estiraba, y sus textos no se leían. Ahora la imagen crece lo que haga falta, con un tope.
+- «Mejorar imagen» se hace solo a la pantalla principal; la otra va tal cual.
+- Los sombreadores nuevos no se estrenan hasta que no queda ninguno compilándose, como en GameCube desde la v0.171.0: en Safari, el primero esperaba a todos los demás (paradas de 4,3, 1,6, 1,2 y 1 s en Super Mario 3D Land). `msSombMax` en el registro.
+
 ## 0.188.0 (30/12/2026)
 
 Nintendo 3DS con las resoluciones intermedias y «Mejorar imagen», pedidas por el usuario con sus registros de Super Smash Bros., y menos trabajo en los juegos de esa consola.

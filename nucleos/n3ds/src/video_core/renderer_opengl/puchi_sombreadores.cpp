@@ -10,6 +10,8 @@
 #include <emscripten.h>
 #include <emscripten/html5_webgl.h>
 #include <sys/stat.h>
+#include <utility>
+#include "common/puchi_pantallas.h"
 #include "common/hash.h"
 #include "common/logging/log.h"
 #include "common/zstd_compression.h"
@@ -41,6 +43,7 @@ std::unordered_map<GLuint, u64> deId;
 std::unordered_map<u64, UnPrograma> programas;
 std::vector<u64> orden;        ///< Claves de los programas según se piden
 std::deque<u64> pendientes;
+std::size_t vistos = 0; ///< Cuántos de los pendientes, desde el primero, han acabado ya
 bool hayParalelo = false;
 bool sinEsperar = true;
 std::size_t guardados = 0;
@@ -106,6 +109,7 @@ void ReiniciarSombreadores() {
     programas.clear();
     orden.clear();
     pendientes.clear();
+    vistos = 0;
     guardados = 0;
     hayParalelo = emscripten_webgl_enable_extension(emscripten_webgl_get_current_context(),
                                                     "KHR_parallel_shader_compile");
@@ -122,7 +126,9 @@ GLuint Compilar(std::string_view texto, GLenum tipo) {
         s.texto = texto;
         s.id = PuchiPedirSombreador(texto, tipo, s.enlaces);
         deId[s.id] = clave;
-        puchiGl.msSombreadores += emscripten_get_now() - t0;
+        const double ms = emscripten_get_now() - t0;
+        puchiGl.msSombreadores += ms;
+        puchiGl.msSombMax = std::max(puchiGl.msSombMax, ms);
     }
     return s.id;
 }
@@ -145,22 +151,40 @@ void RevisarPendientes() {
     if (pendientes.empty())
         return;
     const double t0 = emscripten_get_now();
-    // En orden: el primero que no está, para. Preguntar cuesta: como mucho 4 ms por imagen
-    while (!pendientes.empty() && emscripten_get_now() - t0 < 4) {
-        auto& p = programas[pendientes.front()];
-        if (!p.listo) {
+    if (hayParalelo) {
+        // En Safari, lo primero que se le pide a un programa nuevo espera también a los demás que se estén compilando: paradas
+        // de más de cuatro segundos en Super Mario 3D Land. Ninguno se estrena hasta que no queda otro en marcha, con un tope
+        // de imágenes (v0.189.0, como en GameCube). Se preguntan en orden y no se vuelve a mirar lo que ya está
+        static int esperadas = 0;
+        while (vistos < pendientes.size() && emscripten_get_now() - t0 < 2) {
             GLint hecho = GL_FALSE;
-            if (hayParalelo)
+            const auto& p = programas[pendientes[vistos]];
+            if (!p.listo)
                 glGetProgramiv(p.id, TERMINADO, &hecho);
-            if (!hecho)
+            if (!p.listo && !hecho)
                 break;
-            Terminar(p);
+            vistos++;
         }
-        pendientes.pop_front();
+        const bool todos = vistos == pendientes.size();
+        if (!todos && (vistos == 0 || ++esperadas < 90)) {
+            puchiGl.msSombreadores += emscripten_get_now() - t0;
+            return;
+        }
+        while (vistos > 0 && emscripten_get_now() - t0 < 6) {
+            auto& p = programas[pendientes.front()];
+            if (!p.listo)
+                Terminar(p);
+            pendientes.pop_front();
+            vistos--;
+        }
+        if (vistos == 0)
+            esperadas = 0;
     }
     if (!hayParalelo)
         pendientes.clear();
-    puchiGl.msSombreadores += emscripten_get_now() - t0;
+    const double ms = emscripten_get_now() - t0;
+    puchiGl.msSombreadores += ms;
+    puchiGl.msSombMax = std::max(puchiGl.msSombMax, ms);
 }
 
 void PrepararLista() {
@@ -277,7 +301,8 @@ extern "C" EMSCRIPTEN_KEEPALIVE double puchi_gl(int i) {
                         puchiGl.msLecturas,     puchiGl.saltados,   puchiGl.fallidos,
                         puchiGl.sinEsperar,     puchiGl.lista,      puchiGl.msLista,
                         static_cast<double>(pendientes.size()), static_cast<double>(puchiGl.campo),
-                        puchiGl.sinPintar};
+                        puchiGl.sinPintar,
+                        static_cast<double>(Common::puchi_pantallas.compartidas), std::exchange(puchiGl.msSombMax, 0)};
     return i >= 0 && i < static_cast<int>(std::size(v)) ? v[i] : 0;
 }
 

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { factorPs2, medidaPs2, FACTORES_PS2, clavePsx, medidaEscalaPsx, factor3ds, medida3ds, opciones3ds, factorPsp, medidaPsp, opcionesPsp, etiquetaFactor, FACTORES_GC, FACTORES_N64, FACTORES_PSX, factorDc, factorGc, factorN64, factorPsx, medidaDc, medidaGc, medidaN64, medidaPsx, opcionesDibujoN64, opcionesDc, opcionesGc, opcionesPsx, reduccionPsx } from './resolucion'
+import { factorPs2, medidaPs2, FACTORES_PS2, clavePsx, medidaEscalaPsx, factor3ds, segunda3ds, medida3ds, opciones3ds, factorPsp, medidaPsp, opcionesPsp, etiquetaFactor, FACTORES_GC, FACTORES_N64, FACTORES_PSX, factorDc, factorGc, factorN64, factorPsx, medidaDc, medidaGc, medidaN64, medidaPsx, opcionesDibujoN64, opcionesDc, opcionesGc, opcionesPsx, reduccionPsx } from './resolucion'
 
 describe('resolución de Nintendo 64', () => {
   it('lee lo guardado de antes y lo que no se reconoce', () => {
@@ -111,14 +111,17 @@ describe('resolución de Dreamcast (v0.87.0)', () => {
 })
 
 describe('resolución de Nintendo 3DS (v0.89.0)', () => {
-  it('x2 por defecto; solo múltiplos enteros de las pantallas de la consola', () => {
+  it('x2 por defecto, con las intermedias, y la segunda pantalla con la suya', () => {
     expect(factor3ds(undefined)).toBe('2')
     expect(factor3ds('1.5')).toBe('1.5')
     expect(factor3ds('1.6')).toBe('2')
     expect(medida3ds('1.25')).toBe('500x300')
     expect(medida3ds('1')).toBe('400x240')
-    expect(opciones3ds({})).toEqual({ citra_resolution_factor: '2' })
-    expect(opciones3ds({ resolucion3ds: '3' })).toEqual({ citra_resolution_factor: '3' })
+    expect(opciones3ds({})).toEqual({ citra_resolution_factor: '2', citra_puchi_segunda: '0' })
+    expect(opciones3ds({ resolucion3ds: '3' })).toEqual({ citra_resolution_factor: '3', citra_puchi_segunda: '0' })
+    // La segunda pantalla, con la suya (v0.189.0)
+    expect(opciones3ds({ resolucion3ds: '1', segunda3ds: '1.5' })).toEqual({ citra_resolution_factor: '1', citra_puchi_segunda: '1.5' })
+    expect(segunda3ds('3')).toBe('igual')
   })
 })
 

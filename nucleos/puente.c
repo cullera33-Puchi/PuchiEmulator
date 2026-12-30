@@ -144,7 +144,29 @@ int pf_mejora_dato(int cual) {
 	return cual == 0 ? (mejoraPuesta ? mejoraModo : 0) : cual == 1 ? lienzoAncho : lienzoAlto;
 }
 
-#ifdef PF_MEJORA_MARCO
+#ifdef PF_ZONAS
+/*
+ * Nintendo 3DS (v0.189.0): el núcleo coloca él mismo sus dos pantallas en el lienzo. Los filtros se le hacen a la principal, en su
+ * zona, y la otra la pinta el núcleo después, tal cual: así no pierde puntos y sus textos se leen
+ */
+extern void puchi_mejora_zona(int x, int y, int w, int h, int cw, int ch);
+/* Lo que pide la app: 0, el modo; 1 y 2, la medida de las dos pantallas juntas */
+int puchi_pedida(int i) { return i == 0 ? mejoraModo : i == 1 ? mejoraAncho : mejoraAlto; }
+/* La principal mide pw x ph y va a esa zona del lienzo, que mide cw x ch; bw y bh, la imagen a la resolución elegida.
+   Devuelve el framebuffer donde pintarla, o 0 si va al lienzo directamente */
+int puchi_zonas(int pw, int ph, int x, int y, int w, int h, int cw, int ch, int bw, int bh) {
+	lienzoAncho = bw;
+	lienzoAlto = bh;
+	puchi_mejora_zona(x, y, w, h, cw, ch);
+	int marco = puchi_mejora_antes(mejoraModo, pw, ph, w, h);
+	mejoraPuesta = marco != 0;
+	return marco;
+}
+void puchi_zonas_pasar(void) { puchi_mejora_pasar(MEJORA_NITIDEZ, 0); }
+static uintptr_t framebufferActual(void) { return 0; }
+static void mejoraAntes(void) {}
+static bool mejoraDespues(void) { return true; }
+#elif defined(PF_MEJORA_MARCO)
 /* Lo pide el núcleo antes de cada imagen: el lienzo, a la medida que toca (la resolución también cambia en marcha) */
 static uintptr_t framebufferActual(void) {
 	if (contextoGL <= 0 || av.geometry.base_width <= 0) {

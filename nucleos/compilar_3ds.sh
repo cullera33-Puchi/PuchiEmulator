@@ -59,8 +59,8 @@ ninja -C "$CONSTRUCCION" citra_libretro
 
 EXPORTADAS="$(sed -n "s/^EXPORTADAS=//p" "$RAIZ/nucleos/compilar.sh" | tr -d "\"'" )"
 SALIDA="${SALIDA:-$RAIZ/public/nucleos/azahar.js}"
-# «Mejorar imagen» (v0.188.0): el puente le da a Azahar el framebuffer de los filtros (nucleos/mejora/mejora.js)
-emcc -O3 -fwasm-exceptions -DPF_GL -DPF_MEJORA -DPF_MEJORA_MARCO -I"$RAIZ/nucleos" -c "$RAIZ/nucleos/puente.c" -o "$CONSTRUCCION/puente.o"
+# «Mejorar imagen» (v0.188.0): los filtros de nucleos/mejora/mejora.js, a la pantalla principal (PF_ZONAS, v0.189.0)
+emcc -O3 -fwasm-exceptions -DPF_GL -DPF_MEJORA -DPF_MEJORA_MARCO -DPF_ZONAS -I"$RAIZ/nucleos" -c "$RAIZ/nucleos/puente.c" -o "$CONSTRUCCION/puente.o"
 # --profiling-funcs: con los nombres de las funciones, un fallo en el iPhone dice dónde ha sido
 # -sALLOW_TABLE_GROWTH: el código traducido se apunta en la tabla de funciones del núcleo
 # -sINITIAL_MEMORY: caben los 128 MB de la consola y lo de Azahar (unos 230 MB con el juego de prueba)

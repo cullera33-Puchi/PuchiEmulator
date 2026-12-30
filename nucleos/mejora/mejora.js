@@ -172,6 +172,7 @@ void main() {
 precision mediump float;
 uniform mediump sampler2D t;
 uniform highp ivec2 fin;
+uniform highp ivec2 donde;  // dónde empieza su zona del lienzo
 uniform float fuerza;
 out vec4 color;
 vec3 lee(highp ivec2 p) { return texelFetch(t, clamp(p, ivec2(0), fin), 0).rgb; }
@@ -180,7 +181,7 @@ void main() {
   //    b
   //  d e f
   //    h
-  highp ivec2 p = ivec2(gl_FragCoord.xy);
+  highp ivec2 p = ivec2(gl_FragCoord.xy) - donde;
   vec3 b = lee(p + ivec2(0, -1)), d = lee(p + ivec2(-1, 0)), e = lee(p), f = lee(p + ivec2(1, 0)), h = lee(p + ivec2(0, 1));
   float bL = luz(b), dL = luz(d), eL = luz(e), fL = luz(f), hL = luz(h);
   // Lo que parece ruido (la trama de los juegos de 16 bits de color) se afila la mitad
@@ -194,6 +195,14 @@ void main() {
   float lob = max(-(0.25 - 1.0 / 16.0), min(max(max(lobo.r, lobo.g), lobo.b), 0.0)) * fuerza * nz;
   color = vec4((lob * (b + d + h + f) + e) / (4.0 * lob + 1.0), 1.0);
 }`,
+
+    // Lo suavizado, estirado con el filtro lineal: los bordes sin FSR cuando su zona no mide lo que la imagen (v0.189.0)
+    ESTIRAR: `#version 300 es
+precision mediump float;
+uniform mediump sampler2D t;
+uniform highp vec4 desde;
+out vec4 color;
+void main() { color = vec4(textureLod(t, desde.xy + gl_FragCoord.xy * desde.zw, 0.0).rgb, 1.0); }`,
 
     programa: function (gl, codigo, nombres) {
       var hacer = function (tipo, texto) {
@@ -250,9 +259,9 @@ void main() {
 
     // Una pasada: de la textura a ese framebuffer (null, el lienzo). Lo que hubiera antes no hace falta: al borrarlo, el
     // iPhone no tiene que leerlo de la memoria para volver a pintar encima
-    pasada: function (gl, prog, de, a, w, h) {
+    pasada: function (gl, prog, de, a, w, h, x, y) {
       gl.bindFramebuffer(0x8D40, a);
-      gl.viewport(0, 0, w, h);
+      gl.viewport(x || 0, y || 0, w, h);
       gl.clear(0x4000);
       gl.useProgram(prog.p);
       gl.bindTexture(0x0DE1, de);
@@ -264,11 +273,25 @@ void main() {
    * medir w x h); 1, bordes, con el lienzo de w x h; 2, bordes y escalado a sw x sh. Devuelve el framebuffer donde
    * tiene que dibujarla, con su nombre de Emscripten, o 0 (el lienzo) si no hay que hacer nada o no se puede.
    */
+  /**
+   * La imagen terminada no ocupa todo el lienzo, sino esa zona, contando desde abajo a la izquierda (v0.189.0, Nintendo 3DS:
+   * la pantalla principal; la otra la pinta el núcleo después). cw y ch, lo que mide el lienzo. Se llama antes que `antes`
+   */
+  puchi_mejora_zona__deps: ['$GL'],
+  puchi_mejora_zona: function (x, y, w, h, cw, ch) {
+    GLctx.puchiZona = { x: x, y: y, w: w, h: h, cw: cw, ch: ch };
+  },
+
   puchi_mejora_antes__deps: ['$PuchiMejora', '$GL'],
   puchi_mejora_antes: function (modo, w, h, sw, sh) {
     var gl = GLctx, lienzo = gl.canvas, m = gl.puchiMejora;
     if (m && m.mal) modo = 0;
-    if (modo != 2 || sw < w || sh < h) { sw = w; sh = h; if (modo == 2) modo = 3; }
+    var z = gl.puchiZona, iguales = z && z.w == w && z.h == h;
+    if (z) {
+      if (modo == 2 && (z.w < w || z.h < h || iguales)) modo = iguales ? 3 : 1;
+      if (modo == 1 && !iguales) modo = 4;
+      sw = z.cw; sh = z.ch;
+    } else if (modo != 2 || sw < w || sh < h) { sw = w; sh = h; if (modo == 2) modo = 3; }
     if (lienzo.width != sw || lienzo.height != sh) { lienzo.width = sw; lienzo.height = sh; }
     if (!modo) {
       if (m && m.entrada) {
@@ -283,19 +306,20 @@ void main() {
     if (!m) m = gl.puchiMejora = { nombre: 0, entrada: null, bordes: null, luces: null, vao: gl.createVertexArray() };
     m.modo = modo;
     var nuevo = !m.entrada || m.entrada.w != w || m.entrada.h != h;
-    if (!nuevo && (modo == 1 ? m.pBordes : modo == 2 ? m.pAmpliar : m.pNitidez)) return m.nombre;
+    if (!nuevo && (modo == 1 ? m.pBordes : modo == 2 ? m.pAmpliar : modo == 3 ? m.pNitidez : m.pEstirar)) return m.nombre;
     // Solo al cambiar de medida o de modo: el estado se devuelve como estaba
     var unidad = gl.getParameter(0x84E0);
     gl.activeTexture(0x84C0);
     var textura = gl.getParameter(0x8069), dibujo = gl.getParameter(0x8CA6), lectura = gl.getParameter(0x8CAA);
-    if (modo == 1 && !m.pBordes) m.pBordes = PuchiMejora.programa(gl, PuchiMejora.BORDES, ['t', 'desde', 'limite']);
-    if (modo >= 2 && !m.pBrillo) m.pBrillo = PuchiMejora.programa(gl, PuchiMejora.brillo(PuchiMejora.BORDES), ['t', 'desde', 'limite']);
+    if ((modo == 1 || modo == 4) && !m.pBordes) m.pBordes = PuchiMejora.programa(gl, PuchiMejora.BORDES, ['t', 'desde', 'limite']);
+    if ((modo == 2 || modo == 3) && !m.pBrillo) m.pBrillo = PuchiMejora.programa(gl, PuchiMejora.brillo(PuchiMejora.BORDES), ['t', 'desde', 'limite']);
     if (modo == 2 && !m.pAmpliar) {
       m.pLuces = PuchiMejora.programa(gl, PuchiMejora.LUCES, ['t', 'fin']);
       m.pAmpliar = PuchiMejora.programa(gl, PuchiMejora.AMPLIAR, ['t', 'luces', 'con', 'medida', 'fuerza']);
     }
-    if (modo == 3 && !m.pNitidez) m.pNitidez = PuchiMejora.programa(gl, PuchiMejora.NITIDEZ, ['t', 'fin', 'fuerza']);
-    if (modo == 1 ? !m.pBordes : !m.pBrillo || (modo == 2 ? !m.pLuces || !m.pAmpliar : !m.pNitidez)) m.mal = true;
+    if (modo == 3 && !m.pNitidez) m.pNitidez = PuchiMejora.programa(gl, PuchiMejora.NITIDEZ, ['t', 'fin', 'donde', 'fuerza']);
+    if (modo == 4 && !m.pEstirar) m.pEstirar = PuchiMejora.programa(gl, PuchiMejora.ESTIRAR, ['t', 'desde']);
+    if (modo == 1 || modo == 4 ? !m.pBordes || (modo == 4 && !m.pEstirar) : !m.pBrillo || (modo == 2 ? !m.pLuces || !m.pAmpliar : !m.pNitidez)) m.mal = true;
     if (nuevo && !m.mal) {
       m.entrada = PuchiMejora.soltar(gl, m.entrada);
       m.bordes = PuchiMejora.soltar(gl, m.bordes);
@@ -310,7 +334,7 @@ void main() {
     gl.bindFramebuffer(0x8CA9, dibujo);
     gl.bindFramebuffer(0x8CA8, lectura);
     if (m.mal) {
-      if (lienzo.width != w || lienzo.height != h) { lienzo.width = w; lienzo.height = h; }
+      if (!z && (lienzo.width != w || lienzo.height != h)) { lienzo.width = w; lienzo.height = h; }
       return 0;
     }
     return m.nombre;
@@ -392,7 +416,8 @@ void main() {
   puchi_mejora_pasar: function (fuerza, baja) {
     var gl = GLctx, m = gl.puchiMejora;
     if (!m || !m.entrada || m.mal) return;
-    var e = m.entrada, lienzo = gl.canvas, sw = lienzo.width, sh = lienzo.height;
+    var e = m.entrada, lienzo = gl.canvas, z = gl.puchiZona, sw = z ? z.w : lienzo.width, sh = z ? z.h : lienzo.height;
+    var zx = z ? z.x : 0, zy = z ? z.y : 0;
     gl.disable(0x0BE2);
     gl.disable(0x0B71);
     gl.disable(0x0C11);
@@ -406,7 +431,7 @@ void main() {
       if (!m.bordes) m.bordes = PuchiMejora.destino(gl, e.w, e.h);
       if (m.modo == 2 && !m.luces) m.luces = PuchiMejora.destino(gl, e.w, e.h);
       bordes = m.bordes;
-      p = m.pBrillo;
+      if (m.modo != 4) p = m.pBrillo;
     }
     var d = m.directa;
     m.directa = null;
@@ -418,8 +443,8 @@ void main() {
       gl.uniform4f(p.desde, d.x / d.w, (d.y + e.h) / d.h, 1 / d.w, -1 / d.h);
       gl.uniform4f(p.limite, (d.x + 0.5) / d.w, (d.y + 0.5) / d.h, (d.x + e.w - 0.5) / d.w, (d.y + e.h - 0.5) / d.h);
     } else {
-      PuchiMejora.pasada(gl, p, e.t, bordes && bordes.fb, e.w, e.h);
-      gl.uniform4f(p.desde, 0, 0, 1 / e.w, 1 / e.h);
+      PuchiMejora.pasada(gl, p, e.t, bordes && bordes.fb, e.w, e.h, bordes ? 0 : zx, bordes ? 0 : zy);
+      gl.uniform4f(p.desde, bordes ? 0 : -zx / e.w, bordes ? 0 : -zy / e.h, 1 / e.w, 1 / e.h);
       gl.uniform4f(p.limite, 0.5 / e.w, 0.5 / e.h, 1 - 0.5 / e.w, 1 - 0.5 / e.h);
     }
     gl.uniform1i(p.t, 0);
@@ -440,12 +465,12 @@ void main() {
       gl.uniform2i(p.fin, e.w - 1, e.h - 1);
       gl.drawArrays(4, 0, 3);
       p = m.pAmpliar;
-      PuchiMejora.pasada(gl, p, bordes.t, null, sw, sh);
+      PuchiMejora.pasada(gl, p, bordes.t, null, sw, sh, zx, zy);
       gl.activeTexture(0x84C1);
       gl.bindTexture(0x0DE1, m.luces.t);
       gl.uniform1i(p.t, 0);
       gl.uniform1i(p.luces, 1);
-      gl.uniform4f(p.con, e.w / sw, e.h / sh, 0.5 * e.w / sw - 0.5, 0.5 * e.h / sh - 0.5 + (baja || 0));
+      gl.uniform4f(p.con, e.w / sw, e.h / sh, (0.5 - zx) * e.w / sw - 0.5, (0.5 - zy) * e.h / sh - 0.5 + (baja || 0));
       gl.uniform4f(p.medida, 1 / e.w, 1 / e.h, e.w - 1, e.h - 1);
       // La misma nitidez que las dos pasadas de antes, medida con imágenes de los juegos
       gl.uniform1f(p.fuerza, fuerza * 1.5);
@@ -454,10 +479,17 @@ void main() {
       gl.activeTexture(0x84C0);
     } else if (m.modo == 3) {
       p = m.pNitidez;
-      PuchiMejora.pasada(gl, p, bordes.t, null, sw, sh);
+      PuchiMejora.pasada(gl, p, bordes.t, null, sw, sh, zx, zy);
       gl.uniform1i(p.t, 0);
       gl.uniform2i(p.fin, sw - 1, sh - 1);
+      gl.uniform2i(p.donde, zx, zy);
       gl.uniform1f(p.fuerza, fuerza);
+      gl.drawArrays(4, 0, 3);
+    } else if (m.modo == 4) {
+      p = m.pEstirar;
+      PuchiMejora.pasada(gl, p, bordes.t, null, sw, sh, zx, zy);
+      gl.uniform1i(p.t, 0);
+      gl.uniform4f(p.desde, -zx / sw, -zy / sh, 1 / sw, 1 / sh);
       gl.drawArrays(4, 0, 3);
     }
     gl.bindTexture(0x0DE1, null);

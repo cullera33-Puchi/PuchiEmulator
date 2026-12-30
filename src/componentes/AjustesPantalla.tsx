@@ -3,7 +3,7 @@
  * los cambios son solo para ese juego y solo salen las opciones de su consola; en Ajustes, son los
  * de por defecto para los juegos que no tienen los suyos.
  */
-import { ESCALAS_PSX, escalaPsx, etiquetaFactor, factor3ds, FACTORES_3DS, FACTORES_DC, FACTORES_GC, FACTORES_N64, FACTORES_PS2, FACTORES_PSP, FACTORES_PSX, factorDc, factorGc, factorN64, factorPs2, factorPsp, factorPsx, medida3ds, medidaDc, medidaGc, medidaN64, medidaEscalaPsx, medidaPs2, medidaPsp, medidaPsx, type EscalaPsx, type FactorN64, type Resolucion3ds, type ResolucionDc, type ResolucionGc, type ResolucionPs2, type ResolucionPsp, type ResolucionPsx } from '../lib/resolucion'
+import { ESCALAS_PSX, escalaPsx, etiquetaFactor, factor3ds, FACTORES_3DS, FACTORES_DC, FACTORES_GC, FACTORES_N64, FACTORES_PS2, FACTORES_PSP, FACTORES_PSX, factorDc, factorGc, factorN64, factorPs2, factorPsp, factorPsx, medida3ds, segunda3ds, FACTORES_SEGUNDA_3DS, type Segunda3ds, medidaDc, medidaGc, medidaN64, medidaEscalaPsx, medidaPs2, medidaPsp, medidaPsx, type EscalaPsx, type FactorN64, type Resolucion3ds, type ResolucionDc, type ResolucionGc, type ResolucionPs2, type ResolucionPsp, type ResolucionPsx } from '../lib/resolucion'
 import { cambiarAjustes, useAjustes } from '../lib/ajustes'
 import { CLAVES_PANTALLA, cambiarMandoJuego, controlesDe, tieneControlesPropios, usarControlesGenerales, type ControlesMando } from '../lib/mandoJuego'
 import type { PackGuardado } from '../lib/almacen'
@@ -157,7 +157,7 @@ export function AjustesPantalla({ juego }: { juego?: { id: string; sistema: Sist
                   ? 'Sin dientes de sierra y escalada casi a los puntos de tu pantalla. Es la que mejor se ve y la que más trabajo da a la tarjeta gráfica.'
                   : a.mejoraImagen === 'ligera'
                     ? s === 'n3ds'
-                      ? 'Sin dientes de sierra y escalada con los puntos de una imagen de 960 x 720, repartidos entre las dos pantallas. Va bien con la resolución en x1 o x1,25.'
+                      ? 'La pantalla principal, sin dientes de sierra y escalada; la otra, tal cual, para que se lean los textos. Las dos juntas, con los puntos de una imagen de 960 x 720. Va bien con la resolución en x1 o x1,25.'
                       : 'Sin dientes de sierra y escalada a 720 líneas. Va bien con la resolución en x1 o x1,25 (en PSP, hasta x2), y cuesta menos que FSR 900.'
                     : a.mejoraImagen === 'bordes'
                       ? 'Sin dientes de sierra, a la resolución del juego. Cuesta muy poco.'
@@ -335,6 +335,17 @@ export function AjustesPantalla({ juego }: { juego?: { id: string; sistema: Sist
                 alCambiar={(v) => cambiar({ resolucion3ds: v })}
               />
               <span className="texto-13 text-zinc-500">{`${medida3ds(a.resolucion3ds).replace('x', ' x ')} la pantalla de arriba${factor3ds(a.resolucion3ds) === '1' ? ', como en la consola' : ''}`}</span>
+            </div>
+            <div className="separador" />
+            <div className="fila flex-col items-stretch gap-2 py-3">
+              <span>Resolución de la segunda pantalla</span>
+              <Segmentado
+                etiqueta="Resolución de la segunda pantalla"
+                valor={segunda3ds(a.segunda3ds)}
+                opciones={FACTORES_SEGUNDA_3DS.map((f) => [f, f === 'igual' ? 'Igual' : etiquetaFactor(f)] as [Segunda3ds, string])}
+                alCambiar={(v) => cambiar({ segunda3ds: v })}
+              />
+              <span className="texto-13 text-zinc-500">La que no es la principal, donde suelen ir el mapa y los textos. En los juegos que dibujan las dos en la misma memoria, van a la misma resolución.</span>
             </div>
             <div className="separador" />
             <div className="fila flex-col items-stretch gap-2 py-3">
