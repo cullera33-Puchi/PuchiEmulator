@@ -255,6 +255,8 @@ Prueba del traductor (`PRUEBAS=1 nucleos/compilar_3ds.sh`, `prueba_arm.inc`, fun
 
 Velocidad con el motor de Safari en Linux (WebKitGTK) y el juego de prueba propio: de 4,5 a 10 ms por fotograma, con parones de hasta 0,3 s al principio, mientras se traduce el código. Un juego de verdad pide mucho más.
 
+«Intermedia» (v0.186.0, `libretro_window.cpp`): la opción `citra_large_screen_proportion` a 1.50. Con una proporción menor de 2, la pantalla pequeña va en el centro de la derecha (`MiddleRight`) y no arriba, porque ahí no hay botones debajo.
+
 La partida es la tarjeta SD de Azahar (`/sistema/Azahar/sdmc`, con lo guardado y los datos adicionales) más la configuración de la consola, empaquetadas por la app (`src/emulador/tarjetaCarpeta.ts`). Las pantallas las coloca el núcleo con sus opciones (`citra_layout_option` y `citra_swap_screen`), que se pueden cambiar en marcha, igual que la resolución. Juego de prueba propio, en `scripts/n3ds_disco`.
 
 ## PS Vita (v0.94.0, en pruebas)

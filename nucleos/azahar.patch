@@ -137,7 +137,7 @@ index c3061d2..3225f87 100644
  #ifdef IOS
          false;
 diff --git a/src/citra_libretro/emu_window/libretro_window.cpp b/src/citra_libretro/emu_window/libretro_window.cpp
-index 81bc925..893c6da 100644
+index 81bc925..afbec4a 100644
 --- a/src/citra_libretro/emu_window/libretro_window.cpp
 +++ b/src/citra_libretro/emu_window/libretro_window.cpp
 @@ -3,6 +3,9 @@
@@ -197,12 +197,13 @@ index 81bc925..893c6da 100644
              // Unfortunately, to get this aspect ratio correct (and have non-blurry 1x scaling),
              //  we have to have a pretty large buffer for the minimum ratio.
              baseX *= 4;
-@@ -323,6 +340,11 @@ void EmuWindow_LibRetro::UpdateLayout() {
+@@ -323,6 +340,12 @@ void EmuWindow_LibRetro::UpdateLayout() {
  
      width = baseX;
      height = baseY;
-+#ifdef __EMSCRIPTEN__ // la pequeña, arriba (abajo están los botones), y el lienzo, con la misma medida
-+    Settings::values.small_screen_position = Settings::SmallScreenPosition::TopRight;
++#ifdef __EMSCRIPTEN__ // la pequeña, arriba (abajo están los botones) o, en «Intermedia», en el centro; y el lienzo, con la misma medida
++    Settings::values.small_screen_position =
++        PEQUENA() < 2.0f ? Settings::SmallScreenPosition::MiddleRight : Settings::SmallScreenPosition::TopRight;
 +    if (Settings::values.graphics_api.GetValue() == Settings::GraphicsAPI::OpenGL)
 +        emscripten_set_canvas_element_size("!lienzo", static_cast<int>(baseX), static_cast<int>(baseY));
 +#endif

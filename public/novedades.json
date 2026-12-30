@@ -1,5 +1,14 @@
 [
   {
+    "version": "0.186.0",
+    "fecha": "30/12/2026",
+    "cambios": [
+      "Nintendo 3DS: pantallas en «Intermedia», con la táctil más grande. Es la que sale con el Kishi puesto.",
+      "Ajustes, «Juego de Nintendo 3DS»: dice si un juego está cifrado y qué idiomas lleva.",
+      "Desde ahí puedes sacar los textos de un juego descifrado para pasarlos por el chat."
+    ]
+  },
+  {
     "version": "0.185.0",
     "fecha": "30/12/2026",
     "cambios": [

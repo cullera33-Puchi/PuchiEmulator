@@ -9,6 +9,7 @@ import { fileURLToPath } from 'node:url'
 import { crc32, gzipSync, inflateRawSync, zstdDecompressSync } from 'node:zlib'
 import { strFromU8, unzipSync, zipSync } from 'fflate'
 import { huella } from '../../src/lib/sincro/formas'
+import { cartucho3ds, programa3ds } from '../n3ds'
 
 const rom = (n: string) => fileURLToPath(new URL(`../fixtures/${n}`, import.meta.url))
 
@@ -367,6 +368,34 @@ test.describe('en horizontal, nada encima de la imagen (v0.91.0; todas las conso
       }
     })
 })
+
+// «Intermedia» de la 3DS (v0.186.0), sin mando: los botones, en la franja de debajo, y en vertical, en su sitio
+for (const vertical of [false, true])
+  test.describe(`3DS en «Intermedia» con los botones de la pantalla, en ${vertical ? 'vertical' : 'horizontal'}`, () => {
+    test.use({ viewport: vertical ? { width: 402, height: 874 } : { width: 874, height: 402 } })
+    test('nada encima de la imagen ni pisado', async ({ page, browserName }) => {
+      test.skip(browserName === 'webkit', SIN_WEBGL_HILO)
+      test.setTimeout(90_000)
+      await page.addInitScript(() => {
+        localStorage.setItem('puchiemulator-zona-segura', JSON.stringify({ vertical: { arriba: 62, abajo: 34, izquierda: 0, derecha: 0 }, horizontal: { arriba: 0, abajo: 20, izquierda: 62, derecha: 62 } }))
+        localStorage.setItem('puchiemulator-ajustes', JSON.stringify({ bienvenidaVista: true, ultimaCopia: Date.now(), pantallas3ds: 'intermedia' }))
+      })
+      await page.goto('/')
+      await selector(page).setInputFiles(rom('prueba-3ds.3ds'))
+      await expect(page.getByText(/añadido/i)).toBeVisible({ timeout: 30_000 })
+      await entrar(page, 'Nintendo 3DS')
+      await page.locator('.capa:not(.fondo)').getByRole('button', { name: /^prueba/i }).first().click()
+      await expect(page.getByText('Cargando…')).toBeHidden({ timeout: 60_000 })
+      await expect.poll(() => medida3ds(page), { timeout: 15_000 }).toBe('1226x480')
+      await page.waitForTimeout(600)
+      await page.screenshot({ path: test.info().outputPath('intermedia.png') })
+      const { fuera, pisadas } = await page.evaluate(piezasDelMando, 'izquierda' as const)
+      expect(fuera).toEqual([])
+      expect(pisadas).toEqual([])
+      const imagen = (await page.getByTestId('pantalla').boundingBox())!
+      for (const p of await page.locator('.juego [data-pieza]:visible').all()) expect((await p.boundingBox())!.y, (await p.getAttribute('data-pieza'))!).toBeGreaterThanOrEqual(imagen.y + imagen.height - 1)
+    })
+  })
 
 // El iPhone como volante y los botones para conducir (v0.160.0), con el movimiento imitado
 test.describe('el iPhone como volante (v0.160.0)', () => {
@@ -765,6 +794,33 @@ test.describe('mando enganchado al iPhone: Razer Kishi V3 (v0.91.0)', () => {
     expect((await guardado(page)).pantallasDS ?? 'apiladas').toBe('apiladas')
   })
 
+  test('la 3DS sale en «Intermedia» si no se ha elegido otra cosa: la táctil, a la derecha en el centro y más grande (v0.186.0)', async ({ page, browserName }) => {
+    test.skip(browserName === 'webkit', SIN_WEBGL_HILO)
+    test.setTimeout(90_000)
+    const { pulsar } = await mandoSimulado(page, KISHI)
+    await page.goto('/')
+    await selector(page).setInputFiles(rom('prueba-3ds.3ds'))
+    await expect(page.getByText('Juego añadido a Nintendo 3DS')).toBeVisible({ timeout: 20_000 })
+    await entrar(page, 'Nintendo 3DS')
+    await page.getByRole('button', { name: /^prueba-3ds, Nintendo 3DS/ }).first().click()
+    await expect(page.getByText('Cargando…')).toBeHidden({ timeout: 60_000 })
+    const juego = page.getByTestId('juego')
+    await pulsar(1)
+    await expect(juego).toHaveClass(/solo-imagen/)
+    await expect(juego).toHaveAttribute('data-pantallas', 'intermedia')
+    await expect.poll(() => medida3ds(page), { timeout: 15_000 }).toBe('1226x480')
+    const c = await imagenColocada(page, 613 / 240)
+    // El color de la táctil, en su centro vertical; encima y debajo de ella, negro
+    const [x, y] = [(400 + (220 * 2) / 3) / 613, (40 + (150 * 2) / 3) / 240]
+    await page.mouse.move(c.x + c.width * x, c.y + c.height * y)
+    await page.mouse.down()
+    await expect.poll(async () => parecido(await punto3ds(page, x, y), [224, 32, 192]), { timeout: 15_000 }).toBe(true)
+    await page.mouse.up()
+    for (const v of [0.05, 0.95]) expect((await punto3ds(page, 0.85, v)).slice(0, 3)).toEqual([0, 0, 0])
+    // No se guarda como elegido: sin el mando, el juego sigue como lo tenía
+    expect((await guardado(page)).pantallas3ds ?? 'apiladas').toBe('apiladas')
+  })
+
   test('Ajustes, Mando: el último mando, solo la imagen y los pasos de los botones traseros', async ({ page }) => {
     await page.addInitScript((id) => localStorage.setItem('puchiemulator-ajustes', JSON.stringify({ bienvenidaVista: true, ultimaCopia: Date.now(), mandoFisico: { porEtiqueta: false, ocultarBotones: true, modelo: id } })), KISHI)
     await page.goto('/')
@@ -1084,6 +1140,48 @@ test('buscar actualización en Ajustes, Acerca de (v0.45.0)', async ({ page }) =
   // La autoría de los iconos de las consolas, como pide su licencia (v0.81.3)
   await expect(page.getByRole('link', { name: /Iconos de las consolas.*Systematic.*CC BY 4\.0/ })).toBeVisible()
   await expect(page.getByRole('link', { name: /Letra del sistema de GameCube.*Droid Sans.*Apache 2\.0/ })).toBeVisible()
+})
+
+test('juego de Nintendo 3DS en Ajustes: si está cifrado, sus idiomas, y sacar los textos (v0.186.0)', async ({ page, browserName }) => {
+  const letras = (t: string) => new TextEncoder().encode(t)
+  const programa = programa3ds({ ficheros: { 'message/EU_Spanish/a.msbt': letras('MsgStdBn hola'), 'message/EU_English/a.msbt': letras('MsgStdBn hello'), 'datos/mapa.bin': new Uint8Array(70_000).fill(7) }, marcado: false })
+  const cifrado = programa.slice()
+  for (let i = 0x200; i < cifrado.length; i++) cifrado[i] ^= (i * 73 + 41) & 0xff
+  const juego = (b: Uint8Array) => ({ name: 'Juego.3ds', mimeType: 'application/octet-stream', buffer: Buffer.from(cartucho3ds(b)) })
+  await page.goto('/')
+  await page.getByRole('button', { name: 'Ajustes', exact: true }).click()
+  await page.getByRole('button', { name: 'Juego de Nintendo 3DS' }).click()
+  const elegir = page.getByTestId('selector-3ds')
+  const ficha = page.getByTestId('juego-3ds')
+  await elegir.setInputFiles({ name: 'nada.3ds', mimeType: 'application/octet-stream', buffer: Buffer.alloc(4000) })
+  await expect(page.getByText(/no es un juego de Nintendo 3DS/)).toBeVisible()
+  await elegir.setInputFiles(juego(cifrado))
+  await expect(ficha).toContainText('Cifrado')
+  await expect(page.getByText(/Descífralo en tu 3DS con GodMode9/)).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Sacar los textos' })).toBeHidden()
+  await expect(page.getByRole('button', { name: 'Añadir el juego a la app' })).toBeHidden()
+  await elegir.setInputFiles(juego(programa))
+  await expect(ficha).toContainText('Descifrado')
+  await expect(ficha).toContainText('Español, inglés')
+  await expect(page.getByText('Esta copia vale para jugar.')).toBeVisible()
+  await page.screenshot({ path: test.info().outputPath('juego-3ds.png') })
+
+  await page.evaluate(() => Object.defineProperty(navigator, 'canShare', { value: undefined, configurable: true }))
+  await page.getByRole('button', { name: 'Sacar los textos' }).click()
+  const [d] = await Promise.all([page.waitForEvent('download'), page.getByTestId('partes-3ds').getByRole('button', { name: /^Guardar/ }).click()])
+  expect(d.suggestedFilename()).toMatch(/^PuchiEmulator-3ds-textos-.*\.zip$/)
+  const dentro = unzipSync(new Uint8Array(readFileSync(await d.path())))
+  expect(Object.keys(dentro).sort()).toEqual(['ficheros.txt', 'romfs/message/EU_English/a.msbt', 'romfs/message/EU_Spanish/a.msbt'])
+  expect(strFromU8(dentro['romfs/message/EU_Spanish/a.msbt'])).toBe('MsgStdBn hola')
+  await page.getByRole('textbox', { name: 'Petición del chat' }).fill('trozo 0 100 romfs/datos/mapa.bin')
+  await page.getByRole('button', { name: 'Preparar lo que pide' }).click()
+  await expect(page.getByTestId('partes-3ds')).toBeVisible()
+  // En el registro, sin el nombre del juego
+  const registro = await deRegistro(page, 'Juego de Nintendo 3DS leído')
+  expect(registro.pop()).toMatchObject({ estado: 'descifrado', textos: 2, idiomas: 2 })
+  if (browserName === 'webkit') return
+  await page.getByRole('button', { name: 'Añadir el juego a la app' }).click()
+  await expect(page.getByText('Añadido a la biblioteca de Nintendo 3DS')).toBeVisible({ timeout: 20_000 })
 })
 
 test('juego de PS Vita en Ajustes: dice si la copia vale y prepara los .zip para el chat (v0.93.0)', async ({ page, browserName }) => {
@@ -11341,6 +11439,14 @@ test('Nintendo 3DS: paquete .cia, las disposiciones y la resolución sin reabrir
   await expect.poll(ancho3ds, { timeout: 15_000 }).toBeGreaterThan(520)
   const ancho = await ancho3ds()
   await tocar(ancho, 240, 400, 0, (ancho - 400) / 320)
+  // «Intermedia» (v0.186.0): la táctil, en el centro de la derecha; y con la de abajo de principal, a la izquierda
+  await elegir('Pantallas de Nintendo 3DS', 'Intermedia')
+  await expect.poll(() => medida3ds(page), { timeout: 15_000 }).toBe('1226x480')
+  await tocar(613, 240, 400, 40, 2 / 3)
+  await page.getByRole('button', { name: 'Cambiar a la pantalla de abajo' }).click()
+  await expect.poll(() => medida3ds(page), { timeout: 15_000 }).toBe('1172x480')
+  await tocar(586, 240, 0, 0, 1)
+  await page.getByRole('button', { name: 'Cambiar a la pantalla de arriba' }).click()
   // La resolución, también en marcha
   await elegir('Pantallas de Nintendo 3DS', 'Apiladas')
   await elegir('Resolución de Nintendo 3DS', 'x3')

@@ -265,7 +265,7 @@ export interface Pedido {
  * Una petición pegada del chat: una línea por trozo, «trozo desde largo ruta» o «fichero ruta», con los números en
  * decimal o en hexadecimal (0x…). Las líneas vacías y las que empiezan por # no cuentan
  */
-export function leerPeticion(peticion: string, j: JuegoVita): Pedido[] {
+export function leerPeticion(peticion: string, j: Pick<JuegoVita, 'ficheros'>): Pedido[] {
   const pedidos = new Map<string, Pedido>()
   let total = 0
   for (const [n, linea] of peticion.split(/\r?\n/).entries()) {
@@ -377,7 +377,8 @@ export async function sacarDatosVita(j: JuegoVita, base: string, alAvanzar?: Ava
 /** Lo que pide una petición del chat */
 export const sacarPeticion = (pedidos: Pedido[], base: string, alAvanzar?: AvanceVita): Promise<File[]> => sacar(pedidos, base, alAvanzar)
 
-async function sacar(pedidos: Pedido[], base: string, alAvanzar?: AvanceVita, lista?: Uint8Array): Promise<File[]> {
+/** Los .zip con lo pedido y, si se da, la lista de ficheros delante; también para la 3DS (juego3ds.ts, v0.186.0) */
+export async function sacar(pedidos: Pedido[], base: string, alAvanzar?: AvanceVita, lista?: Uint8Array): Promise<File[]> {
   const total = pedidos.reduce((n, p) => n + p.rangos.reduce((m, r) => m + r.largo, 0), 0)
   let hechos = 0
   const partes = new Partes()

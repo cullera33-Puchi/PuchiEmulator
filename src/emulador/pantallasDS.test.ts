@@ -108,9 +108,11 @@ describe('cuadrosDS (pintar con la tarjeta gráfica, v0.31.0)', () => {
 
 describe('pantallas de Nintendo 3DS (v0.89.0)', () => {
   it('las coloca el núcleo; la principal solo cuenta en «grande» y «solo una»', () => {
-    expect(opcionesPantallas3ds('apiladas', 'abajo')).toEqual({ citra_layout_option: 'default', citra_swap_screen: 'Top' })
-    expect(opcionesPantallas3ds('lado', 'abajo')).toEqual({ citra_layout_option: 'side_by_side', citra_swap_screen: 'Top' })
-    expect(opcionesPantallas3ds('grande', 'arriba')).toEqual({ citra_layout_option: 'large_screen', citra_swap_screen: 'Top' })
-    expect(opcionesPantallas3ds('una', 'abajo')).toEqual({ citra_layout_option: 'single_screen', citra_swap_screen: 'Bottom' })
+    expect(opcionesPantallas3ds('apiladas', 'abajo')).toEqual({ citra_layout_option: 'default', citra_swap_screen: 'Top', citra_large_screen_proportion: '2.25' })
+    expect(opcionesPantallas3ds('lado', 'abajo')).toEqual({ citra_layout_option: 'side_by_side', citra_swap_screen: 'Top', citra_large_screen_proportion: '2.25' })
+    expect(opcionesPantallas3ds('grande', 'arriba')).toEqual({ citra_layout_option: 'large_screen', citra_swap_screen: 'Top', citra_large_screen_proportion: '2.25' })
+    // «Intermedia» (v0.186.0): la otra, una vez y media menor, y también se cambia la principal
+    expect(opcionesPantallas3ds('intermedia', 'abajo')).toEqual({ citra_layout_option: 'large_screen', citra_swap_screen: 'Bottom', citra_large_screen_proportion: '1.50' })
+    expect(opcionesPantallas3ds('una', 'abajo')).toEqual({ citra_layout_option: 'single_screen', citra_swap_screen: 'Bottom', citra_large_screen_proportion: '2.25' })
   })
 })

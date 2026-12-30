@@ -95,5 +95,12 @@ describe('dónde está la pantalla táctil en cada disposición (v0.111.0)', () 
     expect(grande.x + grande.w).toBeCloseTo(1, 5)
     expect(grande.y).toBe(0)
     expect(zonaTactil('n3ds', 'grande', 'abajo')).toMatchObject({ x: 0, y: 0, h: 1 })
+    // «Intermedia» (v0.186.0): a la derecha, en el centro, y con su proporción
+    const media = zonaTactil('n3ds', 'intermedia', 'arriba')!
+    expect((media.w * 613) / (media.h * 240)).toBeCloseTo(320 / 240, 1)
+    expect(media.y + media.h / 2).toBeCloseTo(0.5)
+    expect(media.x + media.w).toBeCloseTo(1)
+    expect(zonaTactil('n3ds', 'intermedia', 'abajo')).toMatchObject({ x: 0, y: 0, h: 1 })
+    expect(zonaTactil('nds', 'intermedia', 'arriba')).toBeNull()
   })
 })

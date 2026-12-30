@@ -5,9 +5,10 @@
  * juego a la biblioteca (también con los programas descifrados en otra carpeta) y un programa de prueba propio.
  */
 import { useRef, useState } from 'react'
+import { PartesChat, PeticionChat } from './DatosChat'
 import { useInterfaz } from './Interfaz'
 import { anadirJuegoVita, type ResultadoAnadir } from '../lib/biblioteca'
-import { compartirFicheros, sellarFecha } from '../lib/copias'
+import { sellarFecha } from '../lib/copias'
 import programaDePrueba from '../../tests/fixtures/prueba-vita.zip?url'
 import { plural, tamano } from '../lib/formato'
 import { abrirJuegoVita, ErrorJuegoVita, juegoListo, leerPeticion, programasCifrados, sacarDatosVita, sacarPeticion, type AvanceVita, type JuegoVita } from '../lib/juegoVita'
@@ -24,7 +25,6 @@ export function DatosVita() {
   const [error, setError] = useState('')
   const [marcha, setMarcha] = useState('')
   const [partes, setPartes] = useState<File[]>([])
-  const [peticion, setPeticion] = useState('')
 
   const abrir = async (ficheros: File[]) => {
     setError('')
@@ -72,12 +72,6 @@ export function DatosVita() {
     } finally {
       setMarcha('')
     }
-  }
-
-  const guardar = async (ficheros: File[]) => {
-    const r = await compartirFicheros(ficheros, { sinPermiso: true })
-    if (r === 'sin-permiso') avisar('Toca «Guardar» otra vez')
-    else if (r === 'descargado') avisar(ficheros.length > 1 ? 'Ficheros descargados' : 'Fichero descargado')
   }
 
   /** A la biblioteca de PS Vita: el juego elegido o el programa de prueba */
@@ -185,53 +179,11 @@ export function DatosVita() {
           </div>
           <p className="pie-grupo">El programa del juego, la lista de sus ficheros y los índices de sus datos, en ficheros .zip que admite el chat.</p>
 
-          <p className="cabecera-grupo mt-5">Petición del chat</p>
-          <div className="lista">
-            <textarea
-              aria-label="Petición del chat"
-              className="block w-full resize-none bg-transparent px-4 py-3 font-mono texto-13 outline-none"
-              rows={4}
-              placeholder="Pega aquí el texto que te dé en el chat"
-              autoCapitalize="off"
-              autoCorrect="off"
-              spellCheck={false}
-              value={peticion}
-              onChange={(e) => setPeticion(e.target.value)}
-            />
-            <div className="separador" />
-            <button className="fila text-acento disabled:text-zinc-400 dark:text-acento-oscuro" disabled={ocupado || !peticion.trim()} onClick={() => void preparar(async (b, a) => sacarPeticion(leerPeticion(peticion, juego), b, a), 'vita-pedido')}>
-              Preparar lo que pide
-            </button>
-          </div>
-          <p className="pie-grupo">Para los trozos del juego que necesite después, sin mandar el juego entero.</p>
+          <PeticionChat ocupado={ocupado} alPreparar={(peticion) => void preparar(async (b, a) => sacarPeticion(leerPeticion(peticion, juego), b, a), 'vita-pedido')} />
         </>
       )}
 
-      {partes.length > 0 && (
-        <>
-          <p className="cabecera-grupo mt-5">Listo para el chat</p>
-          <div className="lista" data-testid="partes-vita">
-            {partes.map((f, i) => (
-              <div key={f.name}>
-                {i > 0 && <div className="separador" />}
-                <button className="fila justify-between gap-3" onClick={() => void guardar([f])}>
-                  <span className="text-acento dark:text-acento-oscuro">{partes.length > 1 ? `Guardar la parte ${i + 1} de ${partes.length}` : 'Guardar'}</span>
-                  <span className="shrink-0 text-zinc-500">{tamano(f.size)}</span>
-                </button>
-              </div>
-            ))}
-            {partes.length > 1 && (
-              <>
-                <div className="separador" />
-                <button className="fila font-semibold text-acento dark:text-acento-oscuro" onClick={() => void guardar(partes)}>
-                  Guardar todas
-                </button>
-              </>
-            )}
-          </div>
-          <p className="pie-grupo">Guárdalas en Archivos y adjúntalas en el chat.</p>
-        </>
-      )}
+      <PartesChat partes={partes} testid="partes-vita" />
 
       <p className="cabecera-grupo mt-5">Prueba en este iPhone</p>
       <div className="lista">

@@ -143,6 +143,9 @@ export async function reconocer3ds(f: File): Promise<Juego3ds | { motivo: string
   }
 }
 
+/** Lo que se dice de un fichero que no se reconoce */
+export const NO_ES_3DS = 'no es un juego de Nintendo 3DS (.3ds, .cci, .cxi, .app o .cia) o está dañado'
+
 /** El nombre en la biblioteca: el del fichero o, si no dice nada («00000000.app», «CTR-P-AXXP.3ds»), el del juego */
 export function nombreDeJuego3ds(d: { nombreFichero: string; titulo?: string }): string {
   const nombre = nombreDesdeFichero(d.nombreFichero)

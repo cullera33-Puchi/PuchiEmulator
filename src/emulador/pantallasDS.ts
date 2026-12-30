@@ -17,18 +17,23 @@
  */
 export type PantallasDS = 'apiladas' | 'lado' | 'libro-derecha' | 'libro-izquierda' | 'grande' | 'una'
 export type PrincipalDS = 'arriba' | 'abajo'
-/** Nintendo 3DS (v0.89.0): las mismas sin «libro», y las coloca el propio núcleo (`opcionesPantallas3ds`) */
-export type Pantallas3ds = Exclude<PantallasDS, 'libro-derecha' | 'libro-izquierda'>
+/**
+ * Nintendo 3DS (v0.89.0): las mismas sin «libro», y las coloca el propio núcleo (`opcionesPantallas3ds`). «intermedia»
+ * (v0.186.0): la grande y, a su derecha y en el centro, la otra, solo una vez y media menor; pensada para un mando
+ */
+export type Pantallas3ds = Exclude<PantallasDS, 'libro-derecha' | 'libro-izquierda'> | 'intermedia'
 
 /**
  * Nintendo 3DS (v0.89.0): las opciones de Azahar que colocan las dos pantallas. El núcleo dibuja en su lienzo ya con
  * la disposición y lleva los toques a la táctil; en «grande», la otra va arriba a la derecha, a menos de la mitad
- * (abajo están los botones). Se pueden cambiar con el juego en marcha.
+ * (abajo están los botones), y en «intermedia», a la derecha en el centro: el núcleo la pone ahí cuando la proporción es
+ * menor de 2. Se pueden cambiar con el juego en marcha.
  */
 export function opcionesPantallas3ds(d: Pantallas3ds, principal: PrincipalDS): Record<string, string> {
   return {
-    citra_layout_option: d === 'lado' ? 'side_by_side' : d === 'grande' ? 'large_screen' : d === 'una' ? 'single_screen' : 'default',
-    citra_swap_screen: soloUna(d) && principal === 'abajo' ? 'Bottom' : 'Top',
+    citra_layout_option: d === 'lado' ? 'side_by_side' : d === 'grande' || d === 'intermedia' ? 'large_screen' : d === 'una' ? 'single_screen' : 'default',
+    citra_swap_screen: cambiaPrincipal(d) && principal === 'abajo' ? 'Bottom' : 'Top',
+    citra_large_screen_proportion: d === 'intermedia' ? '1.50' : '2.25',
   }
 }
 
@@ -38,8 +43,10 @@ export const ALTO = 192
 
 /** Se ve una sola pantalla a tamaño grande (con la otra en miniatura o sin ella) */
 export const soloUna = (d: PantallasDS) => d === 'grande' || d === 'una'
+/** Hay una pantalla principal, que se puede cambiar por la otra */
+export const cambiaPrincipal = (d: PantallasDS | Pantallas3ds) => d === 'intermedia' || soloUna(d)
 
-export const esLibro = (d: PantallasDS) => d === 'libro-derecha' || d === 'libro-izquierda'
+export const esLibro = (d: PantallasDS | Pantallas3ds) => d === 'libro-derecha' || d === 'libro-izquierda'
 
 /** Tamaño de la imagen que se ve, según la disposición. */
 export function tamanoSalida(d: PantallasDS): { ancho: number; alto: number } {
@@ -86,15 +93,18 @@ export interface ZonaTactil {
  * La pantalla táctil en cada disposición (v0.111.0), para el lápiz del mando. Null si no se ve. Las de la 3DS, como las
  * coloca Azahar: la pequeña de «grande», arriba a la derecha y 2,25 veces menor.
  */
-export function zonaTactil(sistema: 'nds' | 'n3ds', d: PantallasDS, principal: PrincipalDS): ZonaTactil | null {
+export function zonaTactil(sistema: 'nds' | 'n3ds', d: PantallasDS | Pantallas3ds, principal: PrincipalDS): ZonaTactil | null {
   const tactil3ds = { ancho: 320, alto: 240 }
   if (sistema === 'n3ds') {
     if (d === 'lado') return { x: 400 / 720, y: 0, w: 320 / 720, h: 1, ...tactil3ds }
     if (d === 'grande' && principal === 'arriba') return { x: 400 / 542, y: 0, w: 142 / 542, h: 106 / 240, ...tactil3ds }
     if (d === 'grande') return { x: 0, y: 0, w: 320 / 497, h: 1, ...tactil3ds }
+    if (d === 'intermedia' && principal === 'arriba') return { x: 400 / 613, y: 1 / 6, w: 213 / 613, h: 2 / 3, ...tactil3ds }
+    if (d === 'intermedia') return { x: 0, y: 0, w: 320 / 586, h: 1, ...tactil3ds }
     if (d === 'una') return principal === 'abajo' ? { x: 0, y: 0, w: 1, h: 1, ...tactil3ds } : null
     return { x: 0.1, y: 0.5, w: 0.8, h: 0.5, ...tactil3ds }
   }
+  if (d === 'intermedia') return null
   const normal = { ancho: ANCHO, alto: ALTO }
   const girada = { ancho: ALTO, alto: ANCHO }
   if (d === 'lado') return { x: 0.5, y: 0, w: 0.5, h: 1, ...normal }

@@ -1826,6 +1826,7 @@ body.en-juego .aviso {
     --corre-3ds: 0px;
   }
   .juego[data-sistema='n3ds'][data-disposicion='una']:not(.una-mano):not(.tapado),
+  .juego[data-sistema='n3ds'][data-pantallas='intermedia']:not(.una-mano):not(.tapado),
   .juego[data-sistema='n3ds'][data-disposicion='grande']:not(.una-mano):not(.tapado) {
     --corre-3ds: -23px;
   }

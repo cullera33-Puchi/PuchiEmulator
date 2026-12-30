@@ -30,6 +30,7 @@ import { buscarCaratulasPendientes } from '../lib/caratulasAuto'
 import { borrarCopia, borrarTodasLasCopias, crearCopia, listarCopias, restaurarCopia, tamanoCopias, type MetaCopia } from '../lib/seguridad'
 import { APP_VERSION, cargarNovedades, type Novedad } from '../lib/version'
 import { Comprobacion, useResumenComprobacion } from '../componentes/Comprobacion'
+import { DatosN3ds } from '../componentes/DatosN3ds'
 import { DatosVita } from '../componentes/DatosVita'
 import { PartidasWindows } from '../componentes/PartidasWindows'
 import { aplicarActualizacion, buscarActualizacion, useActualizacionPendiente } from '../lib/actualizacion'
@@ -43,7 +44,7 @@ function useRegistro() {
 const MOTIVOS: Record<MetaCopia['motivo'], string> = { diaria: 'Diaria', manual: 'Manual', previa: 'Antes de recuperar' }
 
 /** Apartados de Ajustes (v0.25.0): una lista corta, como en los Ajustes del iPhone, y una pantalla por apartado. */
-type Apartado = 'sonido' | 'pantalla' | 'mando' | 'tele' | 'cama' | 'temas' | 'caratulas' | 'bios' | 'partidas' | 'windows' | 'copias' | 'almacenamiento' | 'aspecto' | 'vita' | 'comprobacion' | 'registro' | 'acerca'
+type Apartado = 'sonido' | 'pantalla' | 'mando' | 'tele' | 'cama' | 'temas' | 'caratulas' | 'bios' | 'partidas' | 'windows' | 'copias' | 'almacenamiento' | 'aspecto' | 'n3ds' | 'vita' | 'comprobacion' | 'registro' | 'acerca'
 
 /** Consolas, núcleo, licencia y código fuente. */
 const NUCLEOS: [string, string, string, string][] = [
@@ -625,6 +626,7 @@ export function Ajustes({ alVolver }: { alVolver: () => void }) {
     copias: { titulo: 'Copias de seguridad', icono: ArchiveRestore, color: '#34C759', valor: copias ? String(copias.length) : undefined },
     almacenamiento: { titulo: 'Almacenamiento', icono: HardDrive, color: '#8E8E93', valor: espacio ? tamano(espacio.usado) : undefined },
     aspecto: { titulo: 'Aspecto', icono: SunMoon, color: '#007AFF', valor: NOMBRE_TEMA[a.tema] },
+    n3ds: { titulo: 'Juego de Nintendo 3DS', icono: Joystick, color: '#C2185B' },
     vita: { titulo: 'Juego de PS Vita', icono: Joystick, color: '#0A3D91' },
     comprobacion: { titulo: 'Comprobación en el iPhone', icono: ListChecks, color: '#34C759', valor: resumenComprobacion },
     registro: { titulo: 'Registro', icono: ScrollText, color: '#8E8E93', valor: String(entradas) },
@@ -635,7 +637,7 @@ export function Ajustes({ alVolver }: { alVolver: () => void }) {
     ['sonido', 'pantalla', 'mando', 'tele', 'cama', 'temas', 'caratulas', 'bios'],
     ['partidas', 'windows', 'copias', 'almacenamiento'],
     ['aspecto'],
-    ['vita', 'comprobacion', 'registro', 'acerca'],
+    ['n3ds', 'vita', 'comprobacion', 'registro', 'acerca'],
   ]
 
   const contenido = (ap: Apartado) => {
@@ -1093,6 +1095,8 @@ export function Ajustes({ alVolver }: { alVolver: () => void }) {
             <p className="pie-grupo">Si algo falla, envía la última partida (o copia el registro entero) y pégalo en el chat. No lleva nombres de juegos ni partidas.</p>
           </>
         )
+      case 'n3ds':
+        return <DatosN3ds />
       case 'vita':
         return <DatosVita />
       case 'comprobacion':

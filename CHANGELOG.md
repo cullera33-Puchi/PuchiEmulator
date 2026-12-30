@@ -1,5 +1,22 @@
 # Cambios
 
+## 0.186.0 (30/12/2026)
+
+Nintendo 3DS con un mando enganchado, y saber si un juego está cifrado y sacar sus textos (peticiones del usuario).
+
+**Pantallas de Nintendo 3DS**
+
+- Disposición nueva, «Intermedia»: la pantalla de arriba grande y la táctil a su derecha, en el centro y solo una vez y media menor. Con el iPhone 17 en horizontal, 3,9 y 2,2 pulgadas (4,4 y 1,7 en «Grande y pequeña»).
+- Es la que sale sola con un mando enganchado si no se ha elegido otra; antes, «Grande y pequeña». Lo elegido en cada juego se respeta.
+- Se puede cambiar la principal con el botón de las flechas o con el mando, y el lápiz de la palanca derecha apunta bien en ella.
+
+**Juego de Nintendo 3DS, en Ajustes**
+
+- Dice si un juego está descifrado, cifrado o a medias, parte por parte. El código se comprueba con el resumen que lleva el propio fichero, así que detecta también los que tienen el nombre a la vista y el código cifrado.
+- Lee por dentro cartuchos, programas y paquetes, también las actualizaciones y los contenidos adicionales, y dice los idiomas que se ven en los nombres de sus ficheros.
+- «Sacar los textos»: los ficheros de mensajes y de letras, en .zip que admite el chat. También los datos del programa y los trozos que se pidan, como en PS Vita.
+- La app sigue sin descifrar nada ni llevar claves de la consola.
+
 ## 0.185.0 (30/12/2026)
 
 Traducciones en PS Vita, para jugar a Persona 4 Golden en español (petición del usuario). La traducción no va en la app ni en el repositorio: es un fichero aparte que elige el usuario.

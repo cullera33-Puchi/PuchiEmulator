@@ -55,7 +55,7 @@ import { EditorMando } from '../componentes/EditorMando'
 import { estiloPieza, type ClaveDisposicion, type DisposicionPiezas, type Orientacion, type Pieza } from '../lib/disposicionMando'
 import { anotarModelo, mandoConectado, modeloDe, nombreEnConsola, repartoDe, soloImagenCon } from '../lib/mandoFisico'
 import { ahorroCalorDe, bitCorrer, botonesCara, cambiarMandoJuego, claveImagen, conLapiz, controlesDe, extrasJrpg, mandoDe, mascaraTurbo, opcionesPs2 } from '../lib/mandoJuego'
-import { esLibro, opcionesPantallas3ds, zonaTactil, type Pantallas3ds, type PrincipalDS } from '../emulador/pantallasDS'
+import { cambiaPrincipal, esLibro, opcionesPantallas3ds, zonaTactil, type Pantallas3ds, type PantallasDS, type PrincipalDS } from '../emulador/pantallasDS'
 import type { PuntoLapiz } from '../emulador/lapizMando'
 import { siguienteVelocidad, textoVelocidad, VELOCIDADES, type Velocidad } from '../emulador/velocidad'
 import { MiniaturaDS } from '../componentes/MiniaturaDS'
@@ -221,14 +221,14 @@ export function Juego({ id, reanudar, cargar, alSalir }: Props) {
   const modelo = useMemo(() => modeloDe(ajustes.mandoFisico?.modelo), [ajustes.mandoFisico?.modelo])
   const [hayMando, setHayMando] = useState(() => !!mandoConectado())
   // Con el mando enganchado, el iPhone va en horizontal y una pantalla encima de otra quedan pequeñas: si no se ha
-  // elegido otra cosa, la DS va lado a lado y la 3DS, con la de arriba grande
+  // elegido otra cosa, la DS va lado a lado y la 3DS, con «Intermedia» (v0.186.0; antes, «Grande y pequeña»)
   const enganchado = hayMando && orientacionIPhone === 'horizontal' && soloImagenCon(ajustes.mandoFisico?.soloImagen, modelo)
   const propias = ajustes.mandos[id]
   const pantallas =
     sistema === 'nds'
       ? enganchado && !propias?.pantallasDS && controles.pantallasDS === 'apiladas' ? 'lado' : controles.pantallasDS
       : sistema === 'n3ds'
-        ? enganchado && !propias?.pantallas3ds && controles.pantallas3ds === 'apiladas' ? 'grande' : controles.pantallas3ds
+        ? enganchado && !propias?.pantallas3ds && controles.pantallas3ds === 'apiladas' ? 'intermedia' : controles.pantallas3ds
         : 'apiladas'
   const libro = esLibro(pantallas)
   const unaMano = libro || controles.modoMando === 'una-mano'
@@ -1022,7 +1022,7 @@ export function Juego({ id, reanudar, cargar, alSalir }: Props) {
     if (cargando) return
     // En la 3DS (v0.89.0) las coloca el núcleo, y la segunda de «grande» va en la misma imagen
     if (sistema === 'n3ds') sesion.current?.ponerPantallas3ds(pantallas as Pantallas3ds, principal)
-    else sesion.current?.ponerPantallas(pantallas, principal, pantallas === 'grande' ? mini.current : null)
+    else sesion.current?.ponerPantallas(pantallas as PantallasDS, principal, pantallas === 'grande' ? mini.current : null)
   }, [pantallas, principal, cargando, sistema])
   // El lápiz del mando (v0.111.0): la palanca derecha, en la pantalla táctil
   const cursor = useRef<HTMLSpanElement>(null)
@@ -1355,8 +1355,8 @@ export function Juego({ id, reanudar, cargar, alSalir }: Props) {
       } else if (f === 'avance') ponerVelocidad(siguienteVelocidad(velocidad))
       else if (f === 'lenta') ponerVelocidad(velocidad < 1 ? 1 : 0.5)
       else if (f === 'pantalla') {
-        if (pantallas === 'grande' || pantallas === 'una') cambiarPrincipal()
-        else avisar('Cambiar de pantalla es para «Grande y pequeña» y «Solo una» (Menú, Pantalla)')
+        if (cambiaPrincipal(pantallas)) cambiarPrincipal()
+        else avisar(`Cambiar de pantalla es para ${sistema === 'n3ds' ? '«Intermedia», ' : ''}«Grande y pequeña» y «Solo una» (Menú, Pantalla)`)
       }
       else if (f === 'centrar') centrarVolante()
       else if (mando.jrpg) cambiarCorrer()
@@ -1470,7 +1470,9 @@ export function Juego({ id, reanudar, cargar, alSalir }: Props) {
       data-tema={tema.id}
       data-mano={mano}
       data-sistema={sistema}
-      data-disposicion={pantallas}
+      // «Intermedia» lleva los botones de la pantalla como «Lado a lado»: en una franja debajo
+      data-disposicion={pantallas === 'intermedia' ? 'lado' : pantallas}
+      data-pantallas={pantallas}
       style={{ ...tema.vars, '--proporcion': proporcion, '--opacidad-horizontal': controles.opacidadMando, '--escala': controles.escalaMando, '--limite-tapa': `${limiteTapaPx(ajustes.mandoFisico?.limiteTapa)}px` } as React.CSSProperties}
       data-testid="juego"
     >
@@ -1611,7 +1613,7 @@ export function Juego({ id, reanudar, cargar, alSalir }: Props) {
             <Wind size={20} />
           </button>
         )}
-        {(pantallas === 'una' || (sistema === 'n3ds' && pantallas === 'grande')) && (
+        {(pantallas === 'una' || (sistema === 'n3ds' && cambiaPrincipal(pantallas))) && (
           <button className="herramienta" aria-label={`Cambiar a la pantalla de ${principal === 'abajo' ? 'arriba' : 'abajo'}`} onClick={cambiarPrincipal}>
             <ArrowUpDown size={20} />
           </button>
