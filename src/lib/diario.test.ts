@@ -21,6 +21,7 @@ import {
   cambiarFinal,
   jugandoAhora,
   marcarJugando,
+  añosDelDiario,
   ordenarDiario,
   ponerNota,
   quitarDelDiario,
@@ -78,6 +79,12 @@ describe('el diario, en limpio', () => {
     expect(ordenarDiario(lista).map((x) => x.id)).toEqual(['4', '3', '2', '1'])
     expect(ordenarDiario(lista, 'abandonado').map((x) => x.id)).toEqual(['2'])
     expect(ordenarDiario(lista, 'terminado').map((x) => x.id)).toEqual(['4', '3', '1'])
+  })
+
+  it('los años, del más reciente al más antiguo y con cuántos; los que no tienen fecha, al final', () => {
+    const sinFecha = { id: '5', nombre: 'De fuera', estado: 'terminado' as const, fecha: 0 }
+    expect(añosDelDiario([sinFecha, ...lista])).toEqual([[2026, 3], [2024, 1], [0, 1]])
+    expect(añosDelDiario([])).toEqual([])
   })
 
   it('el resumen cuenta terminados, abandonados y los de este año, y la media solo de los que tienen nota', () => {

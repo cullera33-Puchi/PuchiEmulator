@@ -1,5 +1,11 @@
 # Cambios
 
+## 0.193.0 (30/12/2026)
+
+Diario por año, pedido por el usuario el 30/12.
+
+- Estadísticas, «Mis juegos», «Diario»: una fila con «Todos» y cada año que tenga juegos, del más reciente al más antiguo, con cuántos hay. Los de fuera de la app sin fecha van en «Sin fecha». Al elegir un año, la lista y el resumen (terminados, abandonados y nota media) son los de ese año, y se puede combinar con «Terminados» y «Abandonados» (`añosDelDiario` y `añoDe` en `src/lib/diario.ts`). Con un solo año, la fila no sale.
+
 ## 0.192.1 (30/12/2026)
 
 La copia de toda la app cerraba la app al guardarla (registro del usuario del 30/12: 166 estados, un fichero de 1,4 GB). Safari carga el fichero entero en la memoria antes de abrir la hoja de compartir.

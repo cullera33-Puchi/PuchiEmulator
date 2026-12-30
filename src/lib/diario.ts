@@ -83,6 +83,16 @@ export function ordenarDiario(entradas: EntradaVista[], filtro: FiltroDiario = '
     .sort((a, b) => b.fecha - a.fecha || a.nombre.localeCompare(b.nombre, 'es', { numeric: true, sensitivity: 'base' }))
 }
 
+/** El año en que se terminó o se dejó; 0, si no se sabe (de fuera de la app, sin fecha) */
+export const añoDe = (e: Pick<EntradaVista, 'fecha'>): number => (e.fecha ? new Date(e.fecha).getFullYear() : 0)
+
+/** Los años que hay en el diario con cuántos juegos, del más reciente al más antiguo; los que no tienen fecha, al final (v0.193.0) */
+export function añosDelDiario(entradas: EntradaVista[]): [number, number][] {
+  const cuantos = new Map<number, number>()
+  for (const e of entradas) cuantos.set(añoDe(e), (cuantos.get(añoDe(e)) ?? 0) + 1)
+  return [...cuantos].sort((a, b) => b[0] - a[0])
+}
+
 export interface ResumenDiario {
   terminados: number
   abandonados: number

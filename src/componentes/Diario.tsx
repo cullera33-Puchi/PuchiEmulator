@@ -8,6 +8,8 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import type { EntradaDiario, Juego, JuegoFuera } from '../lib/almacen'
 import { ESTADOS, NOMBRE_ESTADO, resumenEstados } from '../lib/biblioteca'
 import {
+  añoDe,
+  añosDelDiario,
   ajustarNota,
   cambiarFecha,
   cambiarFinal,
@@ -267,13 +269,20 @@ function DiarioJuegos({ juegos, diario: deLaApp, fuera, caratulas, tiempos, ahor
   const [filtro, setFiltro] = useState<FiltroDiario>('todos')
   const [todos, setTodos] = useState(false)
   const [abierta, setAbierta] = useState<string | null>(null)
-  const r = useMemo(() => resumenDiario(diario, ahora), [diario, ahora])
-  const lista = useMemo(() => ordenarDiario(diario, filtro), [diario, filtro])
+  // Por año (v0.193.0, petición del usuario): con los juegos de otros años, la lista es larga
+  const [elegido, setAño] = useState<number | null>(null)
+  const años = useMemo(() => añosDelDiario(diario), [diario])
+  // Al cambiar la fecha del único de ese año, el año deja de estar
+  const año = años.some(([a]) => a === elegido) ? elegido : null
+  const delAño = useMemo(() => (año === null ? diario : diario.filter((e) => añoDe(e) === año)), [diario, año])
+  const r = useMemo(() => resumenDiario(delAño, ahora), [delAño, ahora])
+  const hayDosFinales = useMemo(() => new Set(diario.map((e) => e.estado)).size > 1, [diario])
+  const lista = useMemo(() => ordenarDiario(delAño, hayDosFinales ? filtro : 'todos'), [delAño, hayDosFinales, filtro])
   const enBiblioteca = useMemo(() => new Set(juegos.map((j) => j.id)), [juegos])
   const visibles = todos ? lista : lista.slice(0, A_LA_VISTA)
   const entrada = abierta ? (deLaApp.find((e) => e.id === abierta) ?? null) : null
   const resumen = [
-    r.terminados ? plural(r.terminados, 'terminado', 'terminados') + (r.esteAño ? ` (${r.esteAño} este año)` : '') : '',
+    r.terminados ? plural(r.terminados, 'terminado', 'terminados') + (r.esteAño && año === null ? ` (${r.esteAño} este año)` : '') : '',
     r.abandonados ? plural(r.abandonados, 'abandonado', 'abandonados') : '',
     r.media === null ? '' : `nota media ${textoMedia(r.media)}`,
   ].filter(Boolean)
@@ -285,14 +294,33 @@ function DiarioJuegos({ juegos, diario: deLaApp, fuera, caratulas, tiempos, ahor
           <p className="texto-15 text-zinc-500">Cuando marques un juego como terminado o abandonado, quedará apuntado aquí y podrás ponerle nota.</p>
         ) : (
           <>
+            {años.length > 1 && (
+              <div className="sin-barra -mx-4 mb-3 flex gap-2 overflow-x-auto px-4" role="radiogroup" aria-label="Año del diario" data-fila>
+                {[[null, diario.length] as const, ...años].map(([a, n]) => (
+                  <button
+                    key={a}
+                    role="radio"
+                    aria-checked={año === a}
+                    onClick={() => {
+                      setAño(a)
+                      setTodos(false)
+                    }}
+                    className={`min-h-8 shrink-0 rounded-full px-3.5 texto-14 font-medium tabular-nums ${año === a ? 'bg-acento text-white dark:bg-acento-oscuro' : 'bg-zinc-100 text-zinc-700 dark:bg-zinc-800 dark:text-zinc-300'}`}
+                  >
+                    {a === null ? 'Todos' : a || 'Sin fecha'} <span className={año === a ? 'opacity-80' : 'text-zinc-500'}>{n}</span>
+                  </button>
+                ))}
+              </div>
+            )}
             <p className="mb-3 texto-15" data-testid="resumen-diario">
               {resumen.join(', ')}
             </p>
-            {r.terminados > 0 && r.abandonados > 0 && (
+            {hayDosFinales && (
               <div className="mb-2">
                 <Segmentado etiqueta="Qué se ve del diario" valor={filtro} opciones={FILTROS} alCambiar={setFiltro} />
               </div>
             )}
+            {!lista.length && <p className="pt-2 texto-15 text-zinc-500">{filtro === 'terminado' ? 'Ninguno terminado' : 'Ninguno abandonado'}{año === null ? '' : año ? ` en ${año}` : ' sin fecha'}.</p>}
             {visibles.map((e) => (
               <FilaAcabado
                 key={e.id}

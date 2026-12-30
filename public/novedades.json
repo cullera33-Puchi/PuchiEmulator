@@ -1,5 +1,14 @@
 [
   {
+    "version": "0.193.0",
+    "fecha": "30/12/2026",
+    "cambios": [
+      "El diario de «Mis juegos» se puede ver por año, con cuántos juegos hay en cada uno.",
+      "Al elegir un año, los terminados, los abandonados y la nota media son los de ese año.",
+      "Los juegos de fuera de la app sin fecha están en «Sin fecha»."
+    ]
+  },
+  {
     "version": "0.192.1",
     "fecha": "30/12/2026",
     "cambios": [
