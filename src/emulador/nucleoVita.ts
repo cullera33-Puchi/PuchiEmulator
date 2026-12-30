@@ -85,7 +85,7 @@ const LISTA_SOMBREADORES = 'sombreadores.vita'
  * Solo la lista y los sombreadores del propio juego. Los ya traducidos (`.vert` y `.frag`) no se guardan: ocupan diez
  * veces más y los de una versión anterior de la app podrían no valer
  */
-const ES_DE_LA_LISTA = /^[\w.-]+\/[\w.-]+\/(hashs|gxp-[0-9a-f]{64})\.dat$/
+const ES_DE_LA_LISTA = /^[\w.-]+\/[\w.-]+\/(?:(hashs|gxp-[0-9a-f]{64})\.dat|v\d+nm-side\.frag)$/
 
 type FicherosVita = Parameters<typeof entradasDeCarpeta>[0] & Pick<ModuloVita['FS'], 'mkdirTree' | 'writeFile' | 'analyzePath'>
 
@@ -94,6 +94,14 @@ export function leerListaVita(fs: FicherosVita): Uint8Array | null {
   if (!fs.analyzePath(SOMBREADORES).exists) return null
   const entradas = entradasDeCarpeta(fs, SOMBREADORES).filter((e) => e.datos && ES_DE_LA_LISTA.test(e.ruta))
   return entradas.some((e) => e.ruta.endsWith('/hashs.dat')) ? empaquetarTarjeta(entradas) : null
+}
+
+/** Las dos huellas (de 32 bytes) y las marcas de cada programa; la cabecera ocupa menos que una */
+const POR_PROGRAMA = 68
+/** Cuántos programas lleva la lista */
+export function programasDeLista(datos: Uint8Array): number {
+  const lista = desempaquetarTarjeta(datos).find((e) => e.ruta.endsWith('/hashs.dat'))?.datos
+  return lista ? Math.floor(lista.length / POR_PROGRAMA) : 0
 }
 
 /** Deja la lista en su sitio antes de abrir el juego, para que los prepare de una vez */
@@ -414,10 +422,11 @@ export class NucleoVita implements NucleoMotor {
   }
   leerSombreadores(): FicheroSombreadores[] {
     // El número de programas de la lista solo crece: sin nada nuevo no hace falta volver a leerla
-    const programas = this.m._pv_medida(47)
+    const programas = this.m._pv_medida(47) + (this.m._pv_medida(49) ? 0.5 : 0)
     if (programas === this.programasLeidos) return this.listaLeida
     const datos = leerListaVita(this.m.FS)
-    this.programasLeidos = programas
+    // La consola la escribe al acabar la imagen: si aún no lleva los últimos, se vuelve a leer la próxima vez (v0.195.0)
+    if (datos && programasDeLista(datos) >= Math.floor(programas)) this.programasLeidos = programas
     this.listaLeida = datos ? [{ nombre: LISTA_SOMBREADORES, datos }] : []
     return this.listaLeida
   }

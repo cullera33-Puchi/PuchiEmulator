@@ -68,6 +68,9 @@ export async function leerTraduccion(f: Blob): Promise<Traduccion> {
     throw new Error('El fichero de la traducción está incompleto.')
   }
   if (!esObjeto(c) || typeof c.serie !== 'string' || typeof c.nombre !== 'string' || !Array.isArray(c.ficheros)) throw new Error(MENSAJE_NO_ES)
+  // Un fichero mal hecho se dice con sus palabras, y uno que no cambia nada no es una traducción (v0.195.0)
+  const vale = (x: unknown): x is FicheroTraducido => esObjeto(x) && typeof x.ruta === 'string' && Number.isSafeInteger(x.antes) && Number.isSafeInteger(x.tam) && Array.isArray(x.piezas) && x.piezas.every(Array.isArray)
+  if (!c.ficheros.length || !c.ficheros.every(vale)) throw new Error(MENSAJE_NO_ES)
   const ficheros = c.ficheros as FicheroTraducido[]
   let total = 0
   for (const x of ficheros) {

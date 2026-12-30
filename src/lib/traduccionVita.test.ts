@@ -55,6 +55,12 @@ function fichero(cabecera: unknown, ordenes: Uint8Array, version = 1): Blob {
 }
 
 describe('traducción de PS Vita', () => {
+  it('un fichero mal hecho o que no cambia nada se dice con sus palabras (v0.195.0)', async () => {
+    const base = { serie: 'PCSB00245', nombre: 'Prueba' }
+    for (const ficheros of [[], [null], [{ ruta: 'a', antes: 1, tam: 1 }], [{ ruta: 'a', antes: 1, tam: 1, piezas: [3] }], [{ ruta: 'a', antes: '1', tam: 1, piezas: [] }]])
+      await expect(leerTraduccion(fichero({ ...base, ficheros }, new Uint8Array()))).rejects.toThrow(MENSAJE_NO_ES)
+  })
+
   it('descomprime CRILAYLA, también con una repetición', () => {
     const d = bola(700)
     expect(descomprimirCri(comprimir(d))).toEqual(d)

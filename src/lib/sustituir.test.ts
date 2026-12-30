@@ -83,6 +83,10 @@ describe('juego que ya está en la biblioteca (v0.94.1)', () => {
     expect(borradas).toEqual([copiados[0]])
     expect(await leerJuego(sha)).toMatchObject({ sistema: 'vita', nombreFichero: 'buena.zip', disco: { carpeta: copiados[1] } })
     expect(new Uint8Array((await leerPartida(sha))!.datos)).toEqual(new Uint8Array([1, 2]))
+    // La traducción estaba en la carpeta de antes: la ficha no puede decir que sigue puesta (v0.195.0)
+    await guardarJuego({ ...(await leerJuego(sha))!, traduccion: { fichero: 't.bin', nombre: 'Español', tam: 3 } as Juego['traduccion'] })
+    expect(await anadirJuegoVita(juego(), 'otra.zip', undefined, async () => true)).toMatchObject({ tipo: 'sustituido', sinTraduccion: true })
+    expect((await leerJuego(sha))?.traduccion).toBeUndefined()
   })
 })
 

@@ -83,7 +83,7 @@ export function useAnadirJuegos(alTerminar: () => void | Promise<void>, desde?: 
       } else if (r.tipo === 'juntado') {
         juntados.push(`${r.anadidos.length === 1 ? 'Disco' : 'Discos'} ${enumerar(r.anadidos)} ${r.anadidos.length === 1 ? 'añadido' : 'añadidos'} a «${r.juego.nombre}»`)
         if (r.faltan.length) faltan.push(`le ${r.faltan.length === 1 ? 'falta' : 'faltan'} ${discosTexto(r.faltan)}`)
-      } else if (r.tipo === 'sustituido') juntados.push(`copia de «${r.juego.nombre}» cambiada`)
+      } else if (r.tipo === 'sustituido') juntados.push(`copia de «${r.juego.nombre}» cambiada${r.sinTraduccion ? ': vuelve a añadir su traducción, que era para la de antes' : ''}`)
       else if (r.tipo === 'repetido') repetidos++
       else if (r.tipo === 'descargado') {
         vuelven.push(r.juego)

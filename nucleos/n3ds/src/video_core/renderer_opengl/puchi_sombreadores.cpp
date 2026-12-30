@@ -44,6 +44,7 @@ std::unordered_map<GLuint, u64> deId;
 std::unordered_map<u64, UnPrograma> programas;
 std::vector<u64> orden;        ///< Claves de los programas según se piden
 std::deque<u64> pendientes;
+int esperadas = 0;      ///< Imágenes con alguno en marcha
 std::size_t vistos = 0; ///< Cuántos de los pendientes, desde el primero, han acabado ya
 bool hayParalelo = false;
 bool sinEsperar = true;
@@ -111,6 +112,7 @@ void ReiniciarSombreadores() {
     orden.clear();
     pendientes.clear();
     vistos = 0;
+    esperadas = 0;
     guardados = 0;
     hayParalelo = emscripten_webgl_enable_extension(emscripten_webgl_get_current_context(),
                                                     "KHR_parallel_shader_compile");
@@ -156,7 +158,6 @@ void RevisarPendientes() {
         // En Safari, lo primero que se le pide a un programa nuevo espera también a los demás que se estén compilando: paradas
         // de más de cuatro segundos en Super Mario 3D Land. Ninguno se estrena hasta que no queda otro en marcha, con un tope
         // de imágenes (v0.189.0, como en GameCube). Se preguntan en orden y no se vuelve a mirar lo que ya está
-        static int esperadas = 0;
         while (vistos < pendientes.size() && emscripten_get_now() - t0 < 2) {
             GLint hecho = GL_FALSE;
             const auto& p = programas[pendientes[vistos]];
@@ -167,7 +168,7 @@ void RevisarPendientes() {
             vistos++;
         }
         const bool todos = vistos == pendientes.size();
-        if (!todos && (vistos == 0 || ++esperadas < 90)) {
+        if (!todos && ++esperadas < 90) {
             puchiGl.msSombreadores += emscripten_get_now() - t0;
             return;
         }
@@ -178,8 +179,14 @@ void RevisarPendientes() {
             pendientes.pop_front();
             vistos--;
         }
-        if (vistos == 0)
+        if (vistos == 0) {
+            // El primero sigue sin acabar: pasa al final, que los de detrás pueden estar listos
+            if (!todos && !pendientes.empty()) {
+                pendientes.push_back(pendientes.front());
+                pendientes.pop_front();
+            }
             esperadas = 0;
+        }
     }
     if (!hayParalelo)
         pendientes.clear();

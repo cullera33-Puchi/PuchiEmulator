@@ -33,7 +33,18 @@ export class LapizMando {
   /** Botones que ahora son del lápiz: los que se han pulsado con el cursor a la vista, hasta soltarlos */
   tomados = 0
   private pulsados = 0
+  private r3DelAtajo = false
   punto: PuntoLapiz | null = null
+
+  /**
+   * Los botones que le tocan (v0.195.0): R3 pulsada con Select es del atajo de cambiar de disposición hasta soltarla, aunque
+   * se suelte antes Select. Si ya estaba tocando con ella, sigue siendo suya
+   */
+  sinAtajo(pulsados: number): number {
+    if (!(pulsados & MANDO.R3)) this.r3DelAtajo = false
+    else if (pulsados & MANDO.SELECT && !(this.tomados & MANDO.R3)) this.r3DelAtajo = true
+    return this.r3DelAtajo ? pulsados & ~MANDO.R3 : pulsados
+  }
 
   /** Lee el mando; true si ha cambiado algo (se ha movido, toca, suelta, aparece o se va) */
   leer(zona: ZonaTactil | null, [px, py]: readonly [number, number], pulsados: number, ahora: number): boolean {

@@ -126,11 +126,13 @@ function EditorFuera({ juego, nuevo, imagen, alCambiar, alAnadir, alCerrar, alCa
     reloj.current = window.setTimeout(() => void guardarYa.current(), MS_GUARDAR)
   }
 
+  const ultimoNombre = useRef(j.nombre)
   const cambiar = (parte: Partial<JuegoFuera>) => {
     const n = { ...j, ...parte, cambiado: Date.now() }
     setJ(n)
-    // Un nombre a medio borrar no se guarda: se queda el de antes
-    if (n.nombre.trim()) dejarPendiente({ juego: { ...n, nombre: n.nombre.trim() } })
+    // Un nombre a medio borrar no se guarda: se queda el de antes, y lo demás sí se guarda (v0.195.0)
+    ultimoNombre.current = n.nombre.trim() || ultimoNombre.current
+    if (ultimoNombre.current) dejarPendiente({ juego: { ...n, nombre: ultimoNombre.current } })
   }
   // Tocar el que ya está puesto no es terminarlo hoy: el día puede no saberse
   const cambiarEstado = (estado: EstadoFuera) => estado !== j.estado && cambiar({ estado, ...(esFinal(estado) && !final && !j.fecha ? { fecha: Date.now(), precision: undefined } : {}) })
@@ -333,7 +335,7 @@ function PegarLista({ juegos, fuera, diario, alCambiar, alCerrar, alAcabar }: { 
       setGuardando(false)
       return avisar('No se ha podido guardar')
     }
-    registrar('info', 'Lista de juegos de fuera pegada', { nuevos: r.nuevos.length, completados: r.completados.length, iguales: r.iguales, enApp: r.enApp.length, sinPlataforma: r.sinPlataforma, dudosas: r.dudosas, malas: r.malas })
+    registrar('info', 'Lista de juegos de fuera pegada', { nuevos: r.nuevos.length, completados: r.completados.length, iguales: r.iguales, enApp: r.enApp.length, sinPlataforma: r.sinPlataforma, dudosas: r.dudosas, repetidos: r.repetidos.length, malas: r.malas })
     alCerrar()
     await alCambiar()
     avisar(r.nuevos.length ? plural(r.nuevos.length, 'juego añadido', 'juegos añadidos') : 'Datos completados', {
@@ -353,7 +355,8 @@ function PegarLista({ juegos, fuera, diario, alCambiar, alCerrar, alAcabar }: { 
     r.iguales ? `${plural(r.iguales, 'ya estaba y no cambia', 'ya estaban y no cambian')}` : '',
     r.enApp.length ? `${plural(r.enApp.length, 'está', 'están')} en la app y no se ${r.enApp.length === 1 ? 'toca' : 'tocan'}: ${r.enApp.slice(0, 5).join(', ')}${r.enApp.length > 5 ? '…' : ''}` : '',
     r.dudosas ? `${plural(r.dudosas, 'línea lleva', 'líneas llevan')} una nota, una fecha o unas horas que no se entienden, y eso se deja en blanco` : '',
-    r.malas ? `${plural(r.malas, 'línea no vale', 'líneas no valen')}: sin nombre o con un estado que no existe` : '',
+    r.repetidos.length ? `${plural(r.repetidos.length, 'viene', 'vienen')} dos veces con datos distintos y se queda la primera: ${r.repetidos.slice(0, 5).join(', ')}${r.repetidos.length > 5 ? '…' : ''}` : '',
+    r.malas ? `${plural(r.malas, 'línea no vale', 'líneas no valen')}: sin nombre, sin estado o con uno que no existe` : '',
   ].filter(Boolean)
 
   return (

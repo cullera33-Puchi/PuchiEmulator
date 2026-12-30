@@ -77,7 +77,8 @@ Mario Kart World | switch 2 | jugando
   it('el mismo juego en dos plataformas son dos, y repetido en la lista, uno', () => {
     const r = leer('Hades | PC | terminado\nHades | Switch | terminado\nHades | PC | terminado | 9\nHades | PC | terminado | 5')
     expect(r.nuevos.map((j) => [j.plataforma, j.nota])).toEqual([['PC', 9], ['Nintendo Switch', undefined]])
-    expect(r.iguales).toBe(1)
+    // La cuarta trae otra nota: se dice (v0.195.0)
+    expect(r).toMatchObject({ iguales: 0, repetidos: ['Hades'] })
   })
 
   it('los de la app no se duplican ni se tocan; en otra plataforma sí son otro', () => {
@@ -88,7 +89,7 @@ Mario Kart World | switch 2 | jugando
 
   it('cuenta lo que no se entiende sin inventarlo', () => {
     const r = leer('Hades | PC | terminado | 11 | mañana | muchas\n? | PC | terminado\nOtro | PC | quizá\nuna línea normal\nuno | dos')
-    expect(r).toMatchObject({ dudosas: 1, malas: 2 })
+    expect(r).toMatchObject({ dudosas: 1, malas: 3 })
     expect(r.nuevos).toHaveLength(1)
     expect(Object.keys(r.nuevos[0]).sort()).toEqual(['anadido', 'cambiado', 'estado', 'id', 'nombre', 'plataforma'])
   })
@@ -97,6 +98,14 @@ Mario Kart World | switch 2 | jugando
   })
   it('un nombre en japonés vale', () => {
     expect(leer('ゼルダ | PC | terminado\n龍 | PC | jugando').nuevos).toHaveLength(2)
+  })
+})
+
+describe('lo que no entra de una lista se dice (v0.195.0)', () => {
+  it('el mismo juego dos veces con otros datos, y las líneas a medias', () => {
+    const r = leer('Hades | PC | terminado | 9 | 2021 | 30 | la primera\nHades | PC | terminado | 10 | 2024 | 60 | la segunda\nBalatro | PC | pendiente\nBalatro | PC | pendiente\nCeleste | PC')
+    expect(r.nuevos.map((j) => [j.nombre, j.nota])).toEqual([['Hades', 9], ['Balatro', undefined]])
+    expect(r).toMatchObject({ repetidos: ['Hades'], iguales: 1, malas: 1 })
   })
 })
 

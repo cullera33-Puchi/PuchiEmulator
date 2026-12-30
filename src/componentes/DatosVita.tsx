@@ -86,7 +86,7 @@ export function DatosVita() {
         (j) => confirmar({ titulo: `«${j.nombre}» ya está en la biblioteca`, mensaje: '¿Cambiar su copia por esta? Tu partida se conserva.', aceptar: 'Cambiar la copia' }),
       )
       if (r.tipo === 'no-reconocido' && r.motivo) setError(`No se ha añadido: ${r.motivo}.`)
-      avisar(r.tipo === 'sustituido' ? 'Copia cambiada' : r.tipo === 'repetido' ? 'Ya estaba en la biblioteca de PS Vita' : r.tipo === 'nuevo' ? 'Añadido a la biblioteca de PS Vita' : 'No se ha podido añadir')
+      avisar(r.tipo === 'sustituido' ? `Copia cambiada${r.sinTraduccion ? '. Vuelve a añadir su traducción, que era para la de antes' : ''}` : r.tipo === 'repetido' ? 'Ya estaba en la biblioteca de PS Vita' : r.tipo === 'nuevo' ? 'Añadido a la biblioteca de PS Vita' : 'No se ha podido añadir')
     } catch (e) {
       const mensaje = (e as Error).message
       setError(e instanceof ErrorJuegoVita || /no cabe|incompleto/i.test(mensaje) ? mensaje : 'No se ha podido copiar el juego.')

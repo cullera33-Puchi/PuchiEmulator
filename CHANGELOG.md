@@ -1,5 +1,31 @@
 # Cambios
 
+## 0.195.0 (30/12/2026)
+
+Revisión independiente de la v0.182.0 a la v0.194.0, pedida por el usuario el 30/12: cuatro revisores de solo lectura. Ningún fallo grave; corregidos los siguientes.
+
+Datos:
+- Recuperar varios ficheros a la vez: las fichas de los juegos, las carátulas y el estado sin fecha salían del fichero más antiguo. Lo que pone un fichero lo cambia el siguiente, más nuevo (`Vuelta` en `src/lib/copias.ts`); lo que ya estaba en el iPhone sigue sin tocarse.
+- «Donde lo dejaste» más antiguo que la partida recuperada: el juego volvía a ese punto y al guardar pisaba la partida. Pasa a una ranura libre, «Antes de recuperar la copia», y «Deshacer» lo devuelve (`apartarAutoViejo`).
+- «Deshacer» guardaba en la memoria todas las partidas una vez por fichero: ahora, una sola vez y comprimidas.
+- Lista de juegos de fuera: un juego que viene dos veces con otros datos y las líneas a medias se dicen. En la ficha, lo cambiado con el nombre vacío se guarda con el de antes.
+- El nombre nuevo de una ranura entra en la siguiente copia, la copia antes de actualizar va por partes y dice lo que no cabe, y una descarga grande no pierde su dirección a los diez segundos.
+- «Explorar»: la plataforma y el estado se eligen en una hoja, a la que se llega con el mando.
+
+Juego:
+- Cambiar la copia de un juego de PS Vita dejaba la ficha diciendo que seguía en español sin el fichero de la traducción: se quita y se pide volver a añadirla. Un `.puchitrad` mal hecho se dice con sus palabras, y elegido con «+», dónde se añade.
+- Nintendo DS en «Libro» con el botón de cambiar de disposición: «Soplar» tapaba el menú.
+- Select con la palanca derecha: soltar antes Select tocaba la pantalla táctil, y el botón que tuviera asignada la palanca llegaba al juego.
+- La disposición que sale sola con el mando enganchado no se queda guardada al pasar por ella con el botón (`alPasar`).
+
+Nintendo 3DS:
+- Una imagen en la que se dibuja no cambia de resolución al leer de otra con otro formato (`dst_extent` en `TextureCopy`): con las dos pantallas en la misma memoria y a resoluciones distintas, los dibujos iban a una textura que ya no se enseñaba.
+- Caras de un reflejo a otra escala, un sombreador atascado que retrasaba a los demás, 64 copias recordadas en lugar de 24, la prueba de profundidad tras enseñar la imagen, y el código traducido: todas las entradas de una región rehecha se vuelven a pedir, y al llenarse se suelta antes lo del proceso que no se usa.
+
+PS Vita:
+- Los programas de sombreadores que no caben en los tres segundos del arranque se preparan mientras se juega, uno cada cuatro imágenes y los más recientes primero; los que pide un dibujo van delante. Se guarda si el juego necesita la variante que descarta una cara, que antes tiraba todo lo preparado en cada sesión.
+- Dos dibujos no se unen si el primero no acaba en un triángulo entero, la memoria de los datos se suelta con su búfer, un filtro de sonido inestable no llega a las demás voces, y un sombreador con la mezcla pasada a WebGL que además lea su salida se dice en el registro.
+
 ## 0.194.0 (30/12/2026)
 
 Nueva cara para los datos de los juegos y «Explorar» en Estadísticas, pedido por el usuario el 30/12.

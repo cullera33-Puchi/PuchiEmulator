@@ -257,6 +257,8 @@ EMSCRIPTEN_KEEPALIVE double pv_medida(int cual) {
     case 45: return renderer::web_ms_link;
     case 46: return renderer::web_ms_texture;
     case 47: return env && env->renderer ? static_cast<double>(env->renderer->shaders_cache_hashs.size()) : 0;
+    // Si hace falta la variante que descarta una cara (se guarda con la lista)
+    case 49: return env && env->renderer && env->renderer->side_disable_used;
     case 48: return env && env->renderer ? static_cast<double>(env->renderer->programs_count_pre_compiled) : 0;
     case 5: return env ? static_cast<double>(env->display.vblank_count.load()) : 0;
     // El procesador: lo que hace el intérprete y lo que va en código traducido

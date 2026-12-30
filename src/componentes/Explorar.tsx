@@ -3,7 +3,7 @@
  * juegos hay en cada tramo; tocar uno deja solo esos. Lo elegido en un eje se queda al pasar a otro, así que se combinan. Debajo,
  * los juegos en grupos, los de la app y los de fuera. Tocar uno abre su ficha.
  */
-import { ChevronDown, Search, X } from 'lucide-react'
+import { Check, ChevronDown, Search, X } from 'lucide-react'
 import { useMemo, useState } from 'react'
 import type { DatosCritica, EstadoJuego, Juego, JuegoFuera, Ranura } from '../lib/almacen'
 import { ESTADOS, NOMBRE_ESTADO } from '../lib/biblioteca'
@@ -12,7 +12,7 @@ import { plural } from '../lib/formato'
 import { BarrasImpacto, DatosCortos } from './Critica'
 import { Caratula } from './Diario'
 import { HojaFuera } from './Fuera'
-import { Segmentado } from './Interfaz'
+import { Hoja, Segmentado } from './Interfaz'
 import { useOpcionesJuego } from './OpcionesJuego'
 
 const EJES: [Eje, string][] = [
@@ -35,20 +35,37 @@ interface Props {
 }
 
 function Filtro({ etiqueta, valor, todos, opciones, alCambiar }: { etiqueta: string; valor: string; todos: string; opciones: [string, string][]; alCambiar: (v: string) => void }) {
+  const [abierta, setAbierta] = useState(false)
   const puesto = !!valor
+  // Con una hoja y no con un desplegable: al del iPhone no se llega con el mando (v0.195.0)
   return (
-    <label className={`relative flex min-h-9 min-w-0 flex-1 items-center gap-1 rounded-[10px] px-3 texto-14 ${puesto ? 'bg-acento text-white dark:bg-acento-oscuro' : 'bg-white dark:bg-zinc-900'}`}>
+    <>
+    <button aria-label={`${etiqueta}: ${puesto ? (opciones.find(([v]) => v === valor)?.[1] ?? valor) : 'cualquiera'}`} onClick={() => setAbierta(true)} className={`flex text-left min-h-9 min-w-0 flex-1 items-center gap-1 rounded-[10px] px-3 texto-14 ${puesto ? 'bg-acento text-white dark:bg-acento-oscuro' : 'bg-white dark:bg-zinc-900'}`}>
       <span className="min-w-0 flex-1 truncate">{puesto ? (opciones.find(([v]) => v === valor)?.[1] ?? valor) : todos}</span>
       <ChevronDown size={16} className="shrink-0 opacity-60" aria-hidden />
-      <select aria-label={etiqueta} className="absolute inset-0 w-full cursor-pointer opacity-0" value={valor} onChange={(e) => alCambiar(e.target.value)}>
-        <option value="">{todos}</option>
-        {opciones.map(([v, n]) => (
-          <option key={v} value={v}>
-            {n}
-          </option>
+    </button>
+    <Hoja abierta={abierta} alCerrar={() => setAbierta(false)} titulo={etiqueta}>
+      <div className="lista" role="radiogroup" aria-label={etiqueta}>
+        {([['', 'Cualquiera'], ...opciones] as [string, string][]).map(([v, n], i) => (
+          <div key={v}>
+            {i > 0 && <div className="separador" />}
+            <button
+              className="fila"
+              role="radio"
+              aria-checked={v === valor}
+              onClick={() => {
+                alCambiar(v)
+                setAbierta(false)
+              }}
+            >
+              <span className="min-w-0 flex-1 truncate">{n}</span>
+              {v === valor && <Check size={20} className="text-acento dark:text-acento-oscuro" />}
+            </button>
+          </div>
         ))}
-      </select>
-    </label>
+      </div>
+    </Hoja>
+    </>
   )
 }
 

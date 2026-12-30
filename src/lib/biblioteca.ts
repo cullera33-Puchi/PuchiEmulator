@@ -16,6 +16,7 @@ import { esBiosMcd } from './bios'
 import { CONSOLAS, CONSOLAS_APP, consolaDe, leerRom, nombreDesdeFichero, romsetNeoGeo, tituloInterno, type Consola, type RomLeida, type Sistema } from './sistemas'
 import { conPantallaEncendida } from './tele'
 import { esZipDeLaApp, leerBlob, trozosDeZip } from './zipFichero'
+import { pareceTraduccion } from './traduccionVita'
 
 export async function sha1(bytes: Uint8Array): Promise<string> {
   const resumen = await crypto.subtle.digest('SHA-1', bytes as Uint8Array<ArrayBuffer>)
@@ -27,7 +28,8 @@ export type ResultadoAnadir =
   | { tipo: 'nuevo'; juego: Juego; faltan?: number[]; necesita?: string }
   | { tipo: 'repetido'; juego: Juego }
   /** El juego que ya estaba, con la copia de ahora (v0.94.1): PS Vita, o un disco que estaba en otra consola */
-  | { tipo: 'sustituido'; juego: Juego }
+  /** `sinTraduccion`: tenía una puesta, que era para los ficheros de la copia de antes (v0.195.0) */
+  | { tipo: 'sustituido'; juego: Juego; sinTraduccion?: true }
   /** `motivo`: por qué no se puede abrir, si se sabe (Neo Geo: el nombre del ZIP) */
   | { tipo: 'no-reconocido'; fichero: string; motivo?: string }
   /** La BIOS de Neo Geo (neogeo.zip), guardada como en Ajustes (v0.53.0) */
@@ -53,6 +55,7 @@ export interface ComoAnadir {
 const deVuelta = ({ enNube: _e, ...j }: Juego, copia: Partial<Juego>): Juego => ({ ...j, ...copia, copiaNube: { ...j.copiaNube, fecha: Date.now() } })
 
 export async function anadirFichero(nombre: string, contenido: ArrayBuffer, como: ComoAnadir = {}): Promise<ResultadoAnadir> {
+  if (pareceTraduccion(nombre)) return { tipo: 'no-reconocido', fichero: nombre, motivo: 'es la traducción de un juego: se añade en la ficha de ese juego de PS Vita' }
   const rom = leerRom(new Uint8Array(contenido), nombre)
   if (!rom) return { tipo: 'no-reconocido', fichero: nombre }
   if (rom.sistema === 'neogeo') return anadirNeoGeo(nombre, rom, como)
@@ -277,7 +280,7 @@ async function anadirDiscoEnNube(g: GrupoDisco, alProgreso?: (fraccion: number) 
 }
 
 /** Deja la ficha con su copia nueva y borra la de antes; si la ficha no se puede guardar, todo queda como estaba */
-async function cambiarCopia(antes: Juego, { copiaNube: _c, guardadoNube: _g, ...juego }: Juego): Promise<ResultadoAnadir> {
+async function cambiarCopia(antes: Juego, { copiaNube: _c, guardadoNube: _g, traduccion: _t, ...juego }: Juego): Promise<ResultadoAnadir> {
   try {
     await guardarJuego(juego)
   } catch (e) {
@@ -286,7 +289,7 @@ async function cambiarCopia(antes: Juego, { copiaNube: _c, guardadoNube: _g, ...
   }
   if (antes.disco) await borrarCarpetaDisco(antes.disco.carpeta).catch(() => undefined)
   registrar('info', 'Copia de un juego sustituida', { de: antes.sistema, a: juego.sistema })
-  return { tipo: 'sustituido', juego }
+  return { tipo: 'sustituido', juego, ...(antes.traduccion ? { sinTraduccion: true as const } : {}) }
 }
 
 /**

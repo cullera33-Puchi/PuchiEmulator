@@ -103,4 +103,17 @@ describe('dónde está la pantalla táctil en cada disposición (v0.111.0)', () 
     expect(zonaTactil('n3ds', 'intermedia', 'abajo')).toMatchObject({ x: 0, y: 0, h: 1 })
     expect(zonaTactil('nds', 'intermedia', 'arriba')).toBeNull()
   })
+
+  it('R3 con Select es del atajo hasta soltarla; si ya tocaba, sigue tocando (v0.195.0)', () => {
+    const { SELECT, R3 } = MANDO
+    const l = new LapizMando()
+    expect(l.sinAtajo(SELECT)).toBe(SELECT)
+    expect(l.sinAtajo(SELECT | R3)).toBe(SELECT)
+    // Se suelta antes Select: no es una pulsación nueva del lápiz
+    expect(l.sinAtajo(R3)).toBe(0)
+    l.sinAtajo(0)
+    expect(l.sinAtajo(R3)).toBe(R3)
+    l.tomados = R3
+    expect(l.sinAtajo(SELECT | R3)).toBe(SELECT | R3)
+  })
 })

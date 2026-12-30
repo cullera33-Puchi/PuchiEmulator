@@ -1,5 +1,15 @@
 [
   {
+    "version": "0.195.0",
+    "fecha": "30/12/2026",
+    "cambios": [
+      "Revisión a fondo de las últimas versiones, sin fallos graves y con unos 25 arreglos.",
+      "Recuperar copias de varios días a la vez: mandan los nombres y las carátulas de la más nueva, y tu partida no la tapa un punto guardado más antiguo.",
+      "Nintendo DS y 3DS: el botón de cambiar de disposición ya no toca la pantalla sin querer, y en «Libro» el menú queda libre.",
+      "Persona 4 Golden: los gráficos de las últimas zonas se preparan mientras juegas, y si cambias la copia, la app avisa de que hay que volver a añadir la traducción."
+    ]
+  },
+  {
     "version": "0.194.0",
     "fecha": "30/12/2026",
     "cambios": [

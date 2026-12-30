@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { aNucleo, opcionesPantallas3ds, pasosDe, siguientePaso, valoresDelPaso, tamanoSalida, cuadrosDS } from './pantallasDS'
+import { alPasar, aNucleo, disposicionSola, opcionesPantallas3ds, pasosDe, siguientePaso, valoresDelPaso, tamanoSalida, cuadrosDS } from './pantallasDS'
 
 /** Punto de la táctil (u, v en píxeles de la pantalla de abajo) en la imagen del núcleo, de 0 a 1. */
 const tactil = (u: number, v: number): [number, number] => [u / 256, (192 + v) / 384]
@@ -132,5 +132,12 @@ describe('pantallas de Nintendo 3DS (v0.89.0)', () => {
     expect(valoresDelPaso('n3ds', 'una-abajo')).toEqual({ pantallas3ds: 'una', principalDS: 'abajo' })
     expect(valoresDelPaso('n3ds', 'intermedia')).toEqual({ pantallas3ds: 'intermedia', principalDS: 'arriba' })
     expect(valoresDelPaso('nds', 'una-arriba')).toEqual({ pantallasDS: 'una', principalDS: 'arriba' })
+  })
+
+  it('la disposición que sale sola con el mando enganchado no se guarda al pasar por ella (v0.195.0)', () => {
+    expect([disposicionSola('n3ds', 'apiladas', true), disposicionSola('nds', 'apiladas', true), disposicionSola('n3ds', 'lado', true), disposicionSola('n3ds', 'apiladas', false)]).toEqual(['intermedia', 'lado', 'lado', 'apiladas'])
+    expect(alPasar('n3ds', 'intermedia', 'intermedia')).toEqual({ pantallas3ds: undefined, principalDS: undefined })
+    expect(alPasar('nds', 'una-arriba', 'lado')).toEqual({ pantallasDS: 'una', principalDS: 'arriba' })
+    expect(alPasar('n3ds', 'intermedia', 'apiladas')).toEqual({ pantallas3ds: 'intermedia', principalDS: 'arriba' })
   })
 })

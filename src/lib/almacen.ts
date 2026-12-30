@@ -812,7 +812,8 @@ export async function guardarEstado(estado: Omit<Estado, 'clave'>): Promise<void
 export async function renombrarEstado(id: string, ranura: Ranura, nombre: string): Promise<void> {
   const e = await leer<Estado>('estados', claveEstado(id, ranura))
   if (!e) return
-  return poner('estados', { ...e, nombre: nombre.trim() || undefined })
+  // Con el nombre nuevo no está en ninguna copia (v0.195.0)
+  return ponerEstado({ ...e, nombre: nombre.trim() || undefined })
 }
 
 export async function estadosDe(id: string): Promise<Estado[]> {

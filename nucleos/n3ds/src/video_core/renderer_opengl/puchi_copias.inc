@@ -97,9 +97,10 @@ bool BlitHelper::PuchiConvertir(Surface& source, Surface& dest, const VideoCore:
     s.draw.draw_framebuffer = draw_fbo.handle;
     s.Apply();
     glFramebufferTexture2D(GL_DRAW_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, dest.Handle(1), copy.dst_level);
+    const auto destino = copy.dst_extent.width ? copy.dst_extent : copy.extent;
     glBlitFramebuffer(copy.src_offset.x, copy.src_offset.y, copy.src_offset.x + copy.extent.width,
                       copy.src_offset.y + copy.extent.height, copy.dst_offset.x, copy.dst_offset.y,
-                      copy.dst_offset.x + copy.extent.width, copy.dst_offset.y + copy.extent.height,
+                      copy.dst_offset.x + destino.width, copy.dst_offset.y + destino.height,
                       GL_COLOR_BUFFER_BIT, GL_NEAREST);
     return true;
 }

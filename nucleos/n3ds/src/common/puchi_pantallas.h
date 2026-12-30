@@ -82,7 +82,7 @@ private:
     bool Reciente(u32 c) const {
         return c != 0 && campo - c < 120;
     }
-    std::array<Envio, 24> envios{};
+    std::array<Envio, 64> envios{};
     std::unordered_map<u64, std::array<u32, 2>> vistos;
     u32 siguiente = 0;
     u32 campo = 1;

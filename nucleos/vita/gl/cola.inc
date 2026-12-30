@@ -403,7 +403,7 @@ void dibuja(GLenum modo, GLsizei cuantos, GLenum tipo, size_t desde, GLsizei vec
     }
     const size_t de = z ? desde - z->ini : desde;
     const uint32_t cada = tipo == GL_UNSIGNED_INT ? 4 : tipo == GL_UNSIGNED_SHORT ? 2 : 1;
-    if (veces == 1 && modo == GL_TRIANGLES && n == antes && ultimo != NADA && ultimo + 5 == n && datos[ultimo + 1] == modo && datos[ultimo + 3] == tipo
+    if (veces == 1 && modo == GL_TRIANGLES && n == antes && ultimo != NADA && ultimo + 5 == n && datos[ultimo + 2] % 3 == 0 && datos[ultimo + 1] == modo && datos[ultimo + 3] == tipo
         && datos[ultimo + 4] + datos[ultimo + 2] * cada == de) {
         datos[ultimo + 2] += cuantos; // sigue al anterior con el mismo estado: el mismo dibujo
         pv_gl.unidos++;
@@ -613,6 +613,12 @@ static void c_DeleteBuffers(GLsizei n, const GLuint *b) {
     cola::al_dia();
     w_DeleteBuffers(n, b);
     for (GLsizei i = 0; i < n; i++) {
+        // Su memoria, con él: solo hay sitio para las de un contexto de la consola
+        if (cola::Zona *z = b[i] ? cola::zona_de(b[i]) : nullptr) {
+            free(z->datos);
+            *z = cola::zonas[--cola::cuantas_zonas];
+            cola::zonas[cola::cuantas_zonas] = {};
+        }
         for (GLuint *q : { &cola::q_array, &cola::q_uniforme, &cola::q_at.indices, &cola::t_at.indices })
             if (*q == b[i])
                 *q = 0;

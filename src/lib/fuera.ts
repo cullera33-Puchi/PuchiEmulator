@@ -211,6 +211,8 @@ export interface ListaFuera {
   sinPlataforma: number
   /** Líneas con algo que no se entiende: esa parte se deja en blanco */
   dudosas: number
+  /** El mismo juego otra vez en la lista, con otros datos: cada juego tiene una sola ficha y se queda la primera (v0.195.0) */
+  repetidos: string[]
   /** Líneas con barras que no valen: sin nombre o con un estado que no existe */
   malas: number
 }
@@ -227,7 +229,7 @@ const CABECERA = /^(?:nombre|juego|t[ií]tulo)$/i
  * `comentadas`, los identificadores que ya tienen comentario.
  */
 export function leerListaFuera(texto: string, fuera: JuegoFuera[], enLaApp: Pick<Juego, 'nombre' | 'sistema'>[], comentadas: Set<string>, ahora: number): ListaFuera {
-  const r: ListaFuera = { nuevos: [], completados: [], comentarios: [], iguales: 0, enApp: [], sinPlataforma: 0, dudosas: 0, malas: 0 }
+  const r: ListaFuera = { nuevos: [], completados: [], comentarios: [], iguales: 0, enApp: [], sinPlataforma: 0, dudosas: 0, repetidos: [], malas: 0 }
   const deLaApp = new Set(enLaApp.map((j) => `${claveNombre(j.nombre)}|${SISTEMAS[j.sistema].nombre}`))
   // Los que hay y los que se van añadiendo: una lista puede traer el mismo juego dos veces
   const todos = [...fuera]
@@ -241,7 +243,11 @@ export function leerListaFuera(texto: string, fuera: JuegoFuera[], enLaApp: Pick
       .replace(/\|\s*$/, '')
       .split('|')
       .map((c) => c.replace(/\s+/g, ' ').trim())
-    if (campos.length < 3 || CABECERA.test(campos[0]) || campos.every((c) => /^:?-+:?$/.test(c))) continue
+    if (CABECERA.test(campos[0]) || campos.every((c) => /^:?-+:?$/.test(c))) continue
+    if (campos.length < 3) {
+      r.malas++
+      continue
+    }
     const [nombre, donde, como, laNota = '', cuando = '', lasHoras = '', ...resto] = campos
     const estado = ESTADOS_TEXTO[clave(como)]
     if (SIN_DATO.test(nombre) || !estado) {
@@ -281,7 +287,11 @@ export function leerListaFuera(texto: string, fuera: JuegoFuera[], enLaApp: Pick
       if (gana) {
         cambiados.set(ya.id, { ...junto, cambiado: ahora })
         todos[todos.findIndex((j) => j.id === ya.id)] = cambiados.get(ya.id)!
-      } else if (!comenta) r.iguales++
+      } else if (!comenta) {
+        const distinto = estado !== ya.estado || (comentario && r.comentarios.some((c) => c.id === ya.id && c.texto !== comentario)) || (Object.keys(datos) as (keyof typeof datos)[]).some((k) => datos[k] !== antes[k])
+        if (nuevos.has(ya.id) && distinto) r.repetidos.push(nombre)
+        else r.iguales++
+      }
       continue
     }
     const j: JuegoFuera = { id: idNuevo(), nombre: nombre.slice(0, MAXIMO_NOMBRE), estado, ...datos, anadido: ahora, cambiado: ahora }

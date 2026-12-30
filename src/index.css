@@ -2413,6 +2413,16 @@ body.en-juego .aviso {
   .juego[data-disposicion^='libro'].una-mano[data-mano='derecha'] .boton-menu {
     right: calc(var(--seguro-der) + var(--lado-col) + 96px);
   }
+  /* Con el botón de cambiar de disposición son tres herramientas: ocupan su fila y el menú sube a la de guardar (v0.195.0) */
+  .juego[data-disposicion^='libro'][data-cambia].una-mano .boton-menu {
+    top: 10px;
+  }
+  .juego[data-disposicion^='libro'][data-cambia].una-mano[data-mano='izquierda'] .boton-menu {
+    left: calc(var(--seguro-izq) + var(--lado-col) + 96px);
+  }
+  .juego[data-disposicion^='libro'][data-cambia].una-mano[data-mano='izquierda'] .herramientas.derecha {
+    left: calc(var(--seguro-izq) + var(--lado-col));
+  }
 }
 
 /* ---------- Navegación entre pantallas (guía 4.2 y 5) ---------- */

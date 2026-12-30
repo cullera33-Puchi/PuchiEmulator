@@ -55,7 +55,7 @@ import { EditorMando } from '../componentes/EditorMando'
 import { estiloPieza, type ClaveDisposicion, type DisposicionPiezas, type Orientacion, type Pieza } from '../lib/disposicionMando'
 import { anotarModelo, mandoConectado, modeloDe, nombreEnConsola, repartoDe, soloImagenCon } from '../lib/mandoFisico'
 import { ahorroCalorDe, bitCorrer, botonesCara, cambiarMandoJuego, claveImagen, conLapiz, controlesDe, extrasJrpg, mandoDe, mascaraTurbo, opcionesPs2 } from '../lib/mandoJuego'
-import { cambiaPrincipal, dosPantallas, esLibro, opcionesPantallas3ds, pasosDe, siguientePaso, valoresDelPaso, zonaTactil, type Pantallas3ds, type PantallasDS, type PrincipalDS } from '../emulador/pantallasDS'
+import { disposicionSola, cambiaPrincipal, dosPantallas, esLibro, opcionesPantallas3ds, pasosDe, siguientePaso, alPasar, zonaTactil, type Pantallas3ds, type PantallasDS, type PrincipalDS } from '../emulador/pantallasDS'
 import type { PuntoLapiz } from '../emulador/lapizMando'
 import { siguienteVelocidad, textoVelocidad, VELOCIDADES, type Velocidad } from '../emulador/velocidad'
 import { MiniaturaDS } from '../componentes/MiniaturaDS'
@@ -226,9 +226,9 @@ export function Juego({ id, reanudar, cargar, alSalir }: Props) {
   const propias = ajustes.mandos[id]
   const pantallas =
     sistema === 'nds'
-      ? enganchado && !propias?.pantallasDS && controles.pantallasDS === 'apiladas' ? 'lado' : controles.pantallasDS
+      ? (propias?.pantallasDS ?? disposicionSola(sistema, ajustes.pantallasDS, enganchado))
       : sistema === 'n3ds'
-        ? enganchado && !propias?.pantallas3ds && controles.pantallas3ds === 'apiladas' ? 'intermedia' : controles.pantallas3ds
+        ? (propias?.pantallas3ds ?? disposicionSola(sistema, ajustes.pantallas3ds, enganchado))
         : 'apiladas'
   const libro = esLibro(pantallas)
   const unaMano = libro || controles.modoMando === 'una-mano'
@@ -240,7 +240,7 @@ export function Juego({ id, reanudar, cargar, alSalir }: Props) {
   const cambiarDisposicion = () => {
     if (!dosPantallas(sistema)) return
     const paso = siguientePaso(pasosDe(sistema, propias?.pasosPantallas, orientacionIPhone === 'horizontal'), pantallas, principal)
-    if (paso) cambiarMandoJuego(id, valoresDelPaso(sistema, paso))
+    if (paso) cambiarMandoJuego(id, alPasar(sistema, paso, disposicionSola(sistema, sistema === 'nds' ? ajustes.pantallasDS : ajustes.pantallas3ds, enganchado)))
     else avisar('Elige entre qué disposiciones pasar en Menú, Pantalla')
   }
   // El botón de las flechas: con disposiciones elegidas para el juego pasa por ellas; si no, a la otra pantalla

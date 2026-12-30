@@ -1546,7 +1546,8 @@ export class Sesion {
     }
     this.bloqueados &= pulsados
     // El lápiz de la DS y la 3DS (v0.111.0) se queda con el gatillo derecho y la palanca pulsada mientras se ve
-    const libres = pulsados & ~this.bloqueados & ~this.leerLapiz(pulsados & ~this.bloqueados & ~(pulsados & MANDO.SELECT ? MANDO.R3 : 0))
+    const sueltos = pulsados & ~this.bloqueados
+    const libres = sueltos & ~this.leerLapiz(this.lapiz.sinAtajo(sueltos))
     // Lo que el usuario ha cambiado (v0.91.0) no se lee como siempre
     lectura.ignorar = this.bloqueados | this.repartidos | this.lapiz.tomados
     let m = this.leerReparto(libres)
@@ -1576,8 +1577,8 @@ export class Sesion {
     this.reteniendo = a.retener
     if (a.retener) {
       m = this.sinAtajo(m)
-      // Los hombros cambiados por otro botón, tampoco
-      for (const [i, mascara] of this.botonesReparto) if (i >= 4 && i <= 7 && libres & (1 << i)) m &= ~mascara
+      // Los hombros cambiados por otro botón, tampoco; ni la palanca pulsada, que en la DS y la 3DS es de un atajo (v0.195.0)
+      for (const [i, mascara] of this.botonesReparto) if (((i >= 4 && i <= 7) || (i === 11 && dosPantallas(this.o.juego.sistema))) && libres & (1 << i)) m &= ~mascara
     }
     if (a.retenerSelect) m &= ~bit('SELECT')
     if (a.toqueSelect) m |= bit('SELECT')

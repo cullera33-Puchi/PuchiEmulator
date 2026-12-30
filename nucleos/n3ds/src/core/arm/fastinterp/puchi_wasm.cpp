@@ -2702,8 +2702,9 @@ void PuchiMemoria(Memory::MemorySystem* m) {
 
 // ---- Las regiones de un proceso ----
 
+static std::vector<std::shared_ptr<PuchiEspacio>> espacios; // los dos últimos
+
 std::shared_ptr<PuchiEspacio> PuchiEspacioDe(const std::shared_ptr<Memory::PageTable>& tabla) {
-    static std::vector<std::shared_ptr<PuchiEspacio>> espacios; // los dos últimos
     if (!tabla) { // se cierra la consola
         espacios.clear();
         return nullptr;
@@ -2799,7 +2800,19 @@ void PuchiEspacio::aligerar() {
     std::sort(orden.begin(), orden.end());
     const u32 kb = static_cast<u32>(puchiAjustes[4]) * 1024 / 5 * 3;
     std::unordered_set<Modulo*> fuera;
-    u32 quedanKb = puchiMedidas.kb;
+    u32 quedanKb = 0;
+    for (const auto& [m, u] : usos)
+        quedanKb += m->kb;
+    if (quedanKb <= kb && regiones.size() <= 7200) {
+        // Lo que sobra es del otro proceso, que no se está usando
+        for (const auto& e : espacios) {
+            if (e.get() != this) {
+                e->vaciar();
+                e->generacion++;
+            }
+        }
+        return;
+    }
     std::size_t quedan = regiones.size();
     for (const auto& [u, m] : orden) {
         if (quedanKb <= kb && quedan <= 7200)
@@ -2884,9 +2897,13 @@ void PuchiEspacio::salida(u32 k) {
                     if (s != salidas.end() && s->second > 1)
                         lentas.insert(p | t);
                 }
-        for (u32 e : r->entradas)
-            veces.erase(e);
+        // Todas sus entradas: las que ya pasaron de sus usos no se volverían a pedir. Las que entren con la primera no se repiten
         calientes.push_back(r->primera);
+        for (u32 e : r->entradas) {
+            veces.erase(e);
+            if (e != r->primera)
+                calientes.push_back(e);
+        }
         quitar(*r);
     }
 }

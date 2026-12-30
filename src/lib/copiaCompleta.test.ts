@@ -81,6 +81,50 @@ describe('varios ficheros a la vez (v0.192.1)', () => {
     expect(await leerEstado(disco.id, '1')).toBeUndefined()
   })
 
+  it('las fichas y las carátulas también son las de la más nueva; lo que ya estaba no se toca (v0.195.0)', async () => {
+    const con = async (nombre: string, n: number, fecha: number, ultimaVez: number) => {
+      await guardarJuego({ ...disco, nombre, ultimaVez })
+      await guardarCaratula({ id: disco.id, datos: bytes(n), origen: 'propia', fecha })
+      return copiaCon(n, fecha)
+    }
+    const [vieja, nueva] = [await con('Viejo', 1, 1000, 1), await con('Nuevo', 2, 2000, 2)]
+    await borrarBase()
+    const r = await importarCopias([vieja, nueva], undefined, true)
+    expect(await leerJuego(disco.id)).toMatchObject({ nombre: 'Nuevo', ultimaVez: 2 })
+    expect(texto((await leerCaratula(disco.id))?.datos)).toEqual([2])
+    await r.deshacerEstadosYNotas()
+    expect([await leerJuego(disco.id), await leerCaratula(disco.id), await leerPartida(disco.id)]).toEqual([undefined, undefined, undefined])
+    await guardarJuego({ ...disco, nombre: 'El mío' })
+    await guardarCaratula({ id: disco.id, datos: bytes(7), origen: 'propia', fecha: 5 })
+    await importarCopias([vieja, nueva], undefined, true)
+    expect((await leerJuego(disco.id))?.nombre).toBe('El mío')
+    expect(texto((await leerCaratula(disco.id))?.datos)).toEqual([7])
+  })
+
+  it('un punto donde se dejó más antiguo que la partida recuperada pasa a una ranura, y «Deshacer» lo devuelve (v0.195.0)', async () => {
+    const nueva = await copiaCon(2, 9_000_000)
+    const auto = { id: disco.id, ranura: 'auto' as const, datos: bytes(5), fecha: 1000 }
+    await borrarBase()
+    await guardarPartida({ id: disco.id, datos: bytes(7), fecha: 1000 })
+    await guardarEstado(auto)
+    await guardarEstado({ ...auto, ranura: '1', datos: bytes(6) })
+    const r = await importarCopias([nueva])
+    expect(await leerEstado(disco.id, 'auto')).toBeUndefined()
+    // La 1 está ocupada y la 2 la trae la copia
+    expect(await leerEstado(disco.id, '3')).toMatchObject({ nombre: 'Antes de recuperar la copia', fecha: 1000 })
+    await r.deshacerEstadosYNotas()
+    expect(texto((await leerEstado(disco.id, 'auto'))?.datos)).toEqual([5])
+    expect((await leerEstado(disco.id, 'auto'))?.nombre).toBeUndefined()
+    expect(await leerEstado(disco.id, '3')).toBeUndefined()
+    // De la misma salida del juego, o con la partida igual, se queda en su sitio
+    await guardarEstado({ ...auto, fecha: 9_000_000 - 5000 })
+    await importarCopias([nueva])
+    expect(await leerEstado(disco.id, 'auto')).toBeTruthy()
+    await guardarEstado(auto)
+    await importarCopias([nueva])
+    expect(await leerEstado(disco.id, 'auto')).toBeTruthy()
+  })
+
   it('si uno está dañado, no cambia nada', async () => {
     const [vieja, nueva] = [await copiaCon(1, 1000), await copiaCon(2, 2000)]
     // Los datos, con otros bytes: el índice se lee y el fallo llega al recuperar el segundo

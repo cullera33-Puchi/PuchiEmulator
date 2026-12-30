@@ -70,11 +70,25 @@ export function siguientePaso(pasos: readonly PasoPantallas[], d: PantallasDS | 
   return pasos.length ? pasos[(pasos.findIndex((p) => p === ahora) + 1) % pasos.length] : null
 }
 
+/** La disposición de un juego en el que no se ha elegido ninguna: con el mando enganchado al iPhone, las dos por separado (v0.186.0) */
+export function disposicionSola<D extends PantallasDS | Pantallas3ds>(sistema: 'nds' | 'n3ds', general: D, enganchado: boolean): D {
+  return enganchado && general === 'apiladas' ? ((sistema === 'nds' ? 'lado' : 'intermedia') as D) : general
+}
+
 /** Lo que se guarda en el juego al llegar a un paso: la disposición y cuál es la pantalla principal */
 export function valoresDelPaso(sistema: 'nds' | 'n3ds', p: PasoPantallas): { pantallasDS?: PantallasDS; pantallas3ds?: Pantallas3ds; principalDS?: PrincipalDS } {
   const d = p === 'una-arriba' || p === 'una-abajo' ? 'una' : p
-  const principalDS = p === 'una-abajo' ? 'abajo' : p === 'una-arriba' ? 'arriba' : sistema === 'n3ds' ? 'arriba' : 'abajo'
+  const principalDS: PrincipalDS = p === 'una-abajo' ? 'abajo' : p === 'una-arriba' ? 'arriba' : sistema === 'n3ds' ? 'arriba' : 'abajo'
   return { ...(sistema === 'n3ds' ? { pantallas3ds: d } : { pantallasDS: d as PantallasDS }), principalDS }
+}
+
+/**
+ * Lo mismo, al pasar con el botón (v0.195.0): la que saldría sola no se guarda. Si no, una vuelta entera con el Kishi dejaba
+ * «Intermedia» puesta para siempre, también en vertical y sin mando
+ */
+export function alPasar(sistema: 'nds' | 'n3ds', p: PasoPantallas, sola: PantallasDS | Pantallas3ds): ReturnType<typeof valoresDelPaso> {
+  if (p !== sola) return valoresDelPaso(sistema, p)
+  return { ...(sistema === 'n3ds' ? { pantallas3ds: undefined } : { pantallasDS: undefined }), principalDS: undefined }
 }
 
 /** Ancho y alto de una pantalla de DS. */

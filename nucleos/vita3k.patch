@@ -2084,10 +2084,10 @@ index 00000000..3230e8f4
 +} // namespace ngs
 diff --git a/vita3k/ngs/src/modules/biquad.cpp b/vita3k/ngs/src/modules/biquad.cpp
 new file mode 100644
-index 00000000..be1b3add
+index 00000000..30541dfc
 --- /dev/null
 +++ b/vita3k/ngs/src/modules/biquad.cpp
-@@ -0,0 +1,206 @@
+@@ -0,0 +1,212 @@
 +// Vita3K emulator project
 +// Copyright (C) 2026 Vita3K team
 +//
@@ -2283,6 +2283,12 @@ index 00000000..be1b3add
 +                samples[k] = y;
 +            }
 +
++            // an unstable filter must not reach the other voices of the mix
++            if (!std::isfinite(z0) || std::abs(z0) >= 1e6f) {
++                for (size_t k = channel; k < frames * 2; k += 2)
++                    samples[k] = std::isfinite(samples[k]) ? std::clamp(samples[k], -1.0f, 1.0f) : 0.0f;
++            }
++
 +            // an unstable filter must not leave the voice in silence for ever, nor denormals slow it down
 +            const auto clean = [](const float v) { return std::isfinite(v) && std::abs(v) > 1e-20f && std::abs(v) < 1e6f ? v : 0.0f; };
 +            state->z[i][channel][0] = clean(z0);
@@ -2441,10 +2447,18 @@ index f009a7f5..fe22ab85 100644
      // Notify the buffer that a draw call is done. This inserts a fence depends on the amount of data that has been consumed
      // previously by push
 diff --git a/vita3k/renderer/include/renderer/gl/state.h b/vita3k/renderer/include/renderer/gl/state.h
-index 149c9687..e5995ae9 100644
+index 149c9687..48de4173 100644
 --- a/vita3k/renderer/include/renderer/gl/state.h
 +++ b/vita3k/renderer/include/renderer/gl/state.h
-@@ -132,6 +132,12 @@ struct GLState : public renderer::State {
+@@ -92,7 +92,6 @@ struct GLState : public renderer::State {
+     ProgramCache program_cache;
+     // per-pixel tests that may discard disable early depth, so shaders only get them once the game needs them
+     bool mask_used = false;
+-    bool side_disable_used = false;
+     void update_shader_version();
+     // guest contexts share the host bindings: the one that last set them up, a switch invalidates what the new one cached
+     GLContext *last_scene_context = nullptr;
+@@ -132,6 +131,12 @@ struct GLState : public renderer::State {
      GLuint raw_readback_framebuffer = 0;
      std::shared_ptr<CpuReadWatch> cpu_read_watch = std::make_shared<CpuReadWatch>();
      std::vector<GLuint> free_visibility_queries;
@@ -2457,19 +2471,21 @@ index 149c9687..e5995ae9 100644
  
      // Does the driver expose GL_ARB_parallel_shader_compile (or its KHR variant)?
      bool support_parallel_shader_compile = false;
-@@ -144,6 +150,11 @@ struct GLState : public renderer::State {
+@@ -144,6 +149,13 @@ struct GLState : public renderer::State {
      // Skip the GL status queries that would block the render thread. Only possible
      // with GL_ARB_parallel_shader_compile.
      bool defer_gl_status_checks = false;
 +#ifdef __EMSCRIPTEN__
 +    uint64_t web_image = 0; ///< images presented
++    std::vector<ShadersHash> web_rest; ///< programs of the list still to prepare, while the game runs
++    uint64_t web_rest_image = 0;
 +    bool web_poll = true; ///< ask for the programs in flight, once per image
 +    std::map<Address, std::pair<uint64_t, uint64_t>> web_surfaces; ///< last two images that drew on each color surface
 +#endif
  
      // Programs whose linking is in flight, polled from the render thread.
      std::vector<PendingProgram> pending_programs;
-@@ -220,6 +231,9 @@ struct GLState : public renderer::State {
+@@ -220,6 +232,9 @@ struct GLState : public renderer::State {
          return !pending_readbacks.empty();
      }
      void complete_readbacks(MemState &mem, bool wait) override;
@@ -2506,6 +2522,19 @@ index fa05c89f..c2040005 100644
  };
  
  struct ShaderTranslation;
+diff --git a/vita3k/renderer/include/renderer/state.h b/vita3k/renderer/include/renderer/state.h
+index 95e3cee1..9c2ee2b8 100644
+--- a/vita3k/renderer/include/renderer/state.h
++++ b/vita3k/renderer/include/renderer/state.h
+@@ -131,6 +131,8 @@ struct State {
+     // on Vulkan, this is actually the number of pipelines compiled
+     uint32_t shaders_count_compiled = 0;
+     uint32_t programs_count_pre_compiled = 0;
++    // GL: the game hides one side of its triangles, which needs a variant of every fragment shader
++    bool side_disable_used = false;
+ 
+     bool should_display;
+ 
 diff --git a/vita3k/renderer/src/batch.cpp b/vita3k/renderer/src/batch.cpp
 index 1bc56b8a..3f8dfebc 100644
 --- a/vita3k/renderer/src/batch.cpp
@@ -2526,7 +2555,7 @@ index 1bc56b8a..3f8dfebc 100644
          if (progress_overlay && !state.precompile_bg_path.empty()) {
              auto bg = std::make_unique<overlay::image_info>(state.precompile_bg_path);
 diff --git a/vita3k/renderer/src/gl/compile_program.cpp b/vita3k/renderer/src/gl/compile_program.cpp
-index 2832da0a..be923338 100644
+index 2832da0a..3ae1d454 100644
 --- a/vita3k/renderer/src/gl/compile_program.cpp
 +++ b/vita3k/renderer/src/gl/compile_program.cpp
 @@ -36,6 +36,13 @@
@@ -2556,7 +2585,7 @@ index 2832da0a..be923338 100644
      SharedGLObject program = link_program(frag_shader, vert_shader);
      if (!program) {
          return SharedGLObject();
-@@ -257,6 +270,20 @@ static SharedGLObject get_or_compile_source(GLState &renderer, ShaderCache &cach
+@@ -257,6 +270,24 @@ static SharedGLObject get_or_compile_source(GLState &renderer, ShaderCache &cach
      return obj;
  }
  
@@ -2565,19 +2594,36 @@ index 2832da0a..be923338 100644
 +static void finish_pending(GLState &renderer, std::vector<PendingProgram>::iterator it) {
 +    const PendingProgram pending = std::move(*it);
 +    renderer.pending_programs.erase(it);
-+    if (finalize_program(pending))
++    if (finalize_program(pending)) {
 +        renderer.program_cache[pending.hashes] = { pending.program, ProgramStatus::Ready };
-+    else {
++        if (pending.web_image == ~uint64_t{ 0 })
++            renderer.programs_count_pre_compiled++; // of the list, already playing
++    } else {
 +        LOG_CRITICAL("Failed to link program asynchronously");
 +        renderer.program_cache[pending.hashes] = { SharedGLObject(), ProgramStatus::Failed };
 +    }
 +}
 +#endif
 +
++void pre_compile_programs(GLState &renderer, const std::vector<ShadersHash> &hashes, bool spirv, const GLState::PrecompileProgress &on_progress);
++
  void GLState::poll_pending_programs() {
      if (compile_worker && !worker_programs.empty()) {
          for (const uint64_t id : compile_worker->take_done()) {
-@@ -280,6 +307,24 @@ void GLState::poll_pending_programs() {
+@@ -277,9 +308,37 @@ void GLState::poll_pending_programs() {
+         }
+     }
+ 
++#ifdef __EMSCRIPTEN__
++    // What did not fit in the start (or was built before a variant changed), one every few images and the newest first:
++    // the game is probably going to where it was left
++    if (!web_rest.empty() && pending_programs.size() < 4 && web_image % 4 == 0 && web_image != web_rest_image) {
++        web_rest_image = web_image;
++        const ShadersHash next = web_rest.back();
++        web_rest.pop_back();
++        pre_compile_programs(*this, { next }, false, {});
++    }
++#endif
      if (pending_programs.empty())
          return;
  
@@ -2602,13 +2648,14 @@ index 2832da0a..be923338 100644
      for (auto it = pending_programs.begin(); it != pending_programs.end();) {
          GLint completed = GL_FALSE;
          glGetProgramiv(it->program->get(), GL_COMPLETION_STATUS_ARB, &completed);
-@@ -683,12 +728,21 @@ void pre_compile_programs(GLState &renderer, const std::vector<ShadersHash> &has
+@@ -683,12 +742,22 @@ void pre_compile_programs(GLState &renderer, const std::vector<ShadersHash> &has
          pending_shaders.push_back({ hash, std::move(shader), type });
      };
  
 +#ifdef __EMSCRIPTEN__
 +    // The game does not wait forever: what is left goes on compiling while it starts
 +    const double load_start = emscripten_get_now();
++    const bool at_start = hashes.size() > 1;
 +#endif
 +
      // Loading: read the shaders, or translate them again, and hand them to the driver
@@ -2619,12 +2666,23 @@ index 2832da0a..be923338 100644
              return;
 +#ifdef __EMSCRIPTEN__
 +        if (emscripten_get_now() - load_start > 3000)
-+            break;
++            break; // the rest, while the game runs (web_rest)
 +#endif
          const ShaderToLoad &shader = shaders_to_load[i];
          queue_shader(shader.program_hash, shader.depth_replacement, shader.type);
          report(Stage::Loading, i + 1, load_total);
-@@ -772,9 +826,38 @@ void pre_compile_programs(GLState &renderer, const std::vector<ShadersHash> &has
+@@ -757,6 +826,10 @@ void pre_compile_programs(GLState &renderer, const std::vector<ShadersHash> &has
+         const auto frag_it = renderer.fragment_shader_cache.find(std::get<0>(program_hashes));
+         const auto vert_it = renderer.vertex_shader_cache.find(std::get<1>(program_hashes));
+         if (frag_it == renderer.fragment_shader_cache.end() || vert_it == renderer.vertex_shader_cache.end()) {
++#ifdef __EMSCRIPTEN__
++            if (at_start)
++                renderer.web_rest.push_back(hash);
++#endif
+             report(Stage::Compiling, ++compiled, compile_total);
+             continue;
+         }
+@@ -772,9 +845,39 @@ void pre_compile_programs(GLState &renderer, const std::vector<ShadersHash> &has
          glLinkProgram(program->get());
          pending_links.push_back({ hash, std::move(program), frag_it->second, vert_it->second });
          link_finished.push_back(false);
@@ -2639,7 +2697,7 @@ index 2832da0a..be923338 100644
 +    for (; next_link < pending_links.size(); next_link++) {
 +        const auto &[hash, program, frag, vert] = pending_links[next_link];
 +        GLint completed = GL_FALSE;
-+        while (completed == GL_FALSE && emscripten_get_now() - load_start < 3000) {
++        while (at_start && completed == GL_FALSE && emscripten_get_now() - load_start < 3000) {
 +            glGetProgramiv(program->get(), renderer.support_parallel_shader_compile ? GL_COMPLETION_STATUS_ARB : GL_LINK_STATUS, &completed);
 +            if (completed == GL_FALSE)
 +                std::this_thread::sleep_for(std::chrono::milliseconds(4));
@@ -2656,14 +2714,15 @@ index 2832da0a..be923338 100644
 +        renderer.program_cache[get_program_hashes(hash)] = { program, ProgramStatus::Compiling };
 +        renderer.pending_programs.push_back({ get_program_hashes(hash), program, frag, vert });
 +    }
-+    LOG_INFO("Prepared {} programs, {} still compiling", renderer.programs_count_pre_compiled, renderer.pending_programs.size());
++    if (at_start)
++        LOG_INFO("Prepared {} programs, {} still compiling and {} for later", renderer.programs_count_pre_compiled, renderer.pending_programs.size(), renderer.web_rest.size());
 +    return;
 +#endif
 +
      while (links_finished < pending_links.size()) {
          if (renderer.render_abort.load(std::memory_order_relaxed))
              return;
-@@ -849,6 +932,12 @@ static SharedGLObject get_or_compile_shader(const SceGxmProgram *program, const
+@@ -849,6 +952,12 @@ static SharedGLObject get_or_compile_shader(const SceGxmProgram *program, const
  // A program that started compiling for a draw that could be dropped, and is now needed by one that
  // cannot be. Gives up after a while, the draw is then dropped like the others.
  static void wait_for_program(GLState &renderer, const ProgramHashes &hashes) {
@@ -2676,7 +2735,7 @@ index 2832da0a..be923338 100644
      const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(10);
      while (std::chrono::steady_clock::now() < deadline) {
          const auto it = renderer.program_cache.find(hashes);
-@@ -911,7 +1000,17 @@ SharedGLObject compile_program(GLState &renderer, GLContext &context, const GxmR
+@@ -911,7 +1020,17 @@ SharedGLObject compile_program(GLState &renderer, GLContext &context, const GxmR
  
      // Draws with effects that cannot be dropped wait for their program instead of being skipped while
      // it compiles: mask updates, stores to guest memory and passes that only write depth or stencil
@@ -2695,21 +2754,34 @@ index 2832da0a..be923338 100644
      if (synchronous)
          wait_for_program(renderer, hashes);
  
-@@ -1039,6 +1138,9 @@ SharedGLObject compile_program(GLState &renderer, GLContext &context, const GxmR
+@@ -1038,7 +1157,13 @@ SharedGLObject compile_program(GLState &renderer, GLContext &context, const GxmR
+     // Mark it as in flight and let the render thread pick the result up later.
      // The shaders are kept alive by the pending entry until then.
      renderer.program_cache[hashes] = { program, ProgramStatus::Compiling };
-     renderer.pending_programs.push_back({ hashes, program, fragment_shader, vertex_shader });
 +#ifdef __EMSCRIPTEN__
-+    renderer.pending_programs.back().web_image = renderer.web_image;
++    // Before those of the start: this one is already missing on the screen
++    const auto first_at_boot = std::ranges::find(renderer.pending_programs, ~uint64_t{ 0 }, &PendingProgram::web_image);
++    renderer.pending_programs.insert(first_at_boot, { hashes, program, fragment_shader, vertex_shader })->web_image = renderer.web_image;
++#else
+     renderer.pending_programs.push_back({ hashes, program, fragment_shader, vertex_shader });
 +#endif
  
      if (is_compiling)
          *is_compiling = true;
 diff --git a/vita3k/renderer/src/gl/draw.cpp b/vita3k/renderer/src/gl/draw.cpp
-index e84695b2..bc41f930 100644
+index e84695b2..3fcfc983 100644
 --- a/vita3k/renderer/src/gl/draw.cpp
 +++ b/vita3k/renderer/src/gl/draw.cpp
-@@ -34,6 +34,7 @@
+@@ -26,6 +26,8 @@
+ #include <gxm/types.h>
+ #include <util/log.h>
+ 
++#include <fstream>
++
+ #include <shader/spirv_recompiler.h>
+ 
+ #include <features/state.h>
+@@ -34,6 +36,7 @@
  #include <spdlog/fmt/bin_to_hex.h>
  
  #include <bit>
@@ -2717,13 +2789,34 @@ index e84695b2..bc41f930 100644
  #include <cmath>
  
  namespace renderer::gl {
-@@ -140,8 +141,14 @@ void draw(GLState &renderer, GLContext &context, const FeatureState &features, S
+@@ -74,6 +77,9 @@ static void recompile_fragment_shaders(GLState &renderer, GLContext &context) {
+     // what is in flight was built without the test as well
+     renderer.pending_programs.clear();
+     renderer.worker_programs.clear();
++#ifdef __EMSCRIPTEN__
++    renderer.web_rest = renderer.shaders_cache_hashs; // all again, without stopping the game
++#endif
+     renderer.shader_sources[0].clear();
+     renderer.shader_sources[1].clear();
+     {
+@@ -120,6 +126,10 @@ void draw(GLState &renderer, GLContext &context, const FeatureState &features, S
+         LOG_INFO("The game disables the fragment program of one side, recompiling shaders to discard it");
+         renderer.side_disable_used = true;
+         recompile_fragment_shaders(renderer, context);
++#ifdef __EMSCRIPTEN__
++        // The generated shaders are not kept between launches: a name is enough for restore_shader_variants
++        std::ofstream(renderer.shaders_path / fmt::format("v{}nm-side.frag", shader::CURRENT_VERSION));
++#endif
+     }
+ 
+     // Shader interlock uses early depth tests, which ignore gl_FragDepth writes.
+@@ -140,8 +150,14 @@ void draw(GLState &renderer, GLContext &context, const FeatureState &features, S
      renderer.apply_async_compilation();
  
      // Links already in flight are still polled after the setting is turned off
 +#ifdef __EMSCRIPTEN__
 +    // Each question to the browser is a round trip to another process: once per image is enough
-+    if (std::exchange(renderer.web_poll, false) && !renderer.pending_programs.empty())
++    if (std::exchange(renderer.web_poll, false) && !(renderer.pending_programs.empty() && renderer.web_rest.empty()))
 +        renderer.poll_pending_programs();
 +#else
      if (renderer.defer_gl_status_checks || renderer.compile_worker || !renderer.pending_programs.empty())
@@ -2732,7 +2825,7 @@ index e84695b2..bc41f930 100644
  
      const SceGxmVertexProgram &gxm_vertex_program = *context.record.vertex_program.get(mem);
      const auto &vert_hash = gxm_vertex_program.renderer_data->hash;
-@@ -371,7 +378,11 @@ void draw(GLState &renderer, GLContext &context, const FeatureState &features, S
+@@ -371,7 +387,11 @@ void draw(GLState &renderer, GLContext &context, const FeatureState &features, S
          }
      };
  
@@ -2744,7 +2837,7 @@ index e84695b2..bc41f930 100644
      if (!index_gpu_ptr.first) {
          LOG_ERROR("Failed to allocate index stream ring buffer data from GPU!");
          restore_state();
-@@ -395,7 +406,17 @@ void draw(GLState &renderer, GLContext &context, const FeatureState &features, S
+@@ -395,7 +415,17 @@ void draw(GLState &renderer, GLContext &context, const FeatureState &features, S
          mode = GL_TRIANGLES;
          count = upload_count;
      } else {
@@ -2763,7 +2856,7 @@ index e84695b2..bc41f930 100644
      }
      glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, context.index_stream_ring_buffer.handle());
  
-@@ -426,7 +447,15 @@ void draw(GLState &renderer, GLContext &context, const FeatureState &features, S
+@@ -426,7 +456,15 @@ void draw(GLState &renderer, GLContext &context, const FeatureState &features, S
              color_synced = true;
          }
      }
@@ -2779,7 +2872,7 @@ index e84695b2..bc41f930 100644
          if (features.support_texture_barrier) {
              glTextureBarrier();
          } else {
-@@ -457,6 +486,10 @@ void draw(GLState &renderer, GLContext &context, const FeatureState &features, S
+@@ -457,6 +495,10 @@ void draw(GLState &renderer, GLContext &context, const FeatureState &features, S
          glBeginQuery(GL_SAMPLES_PASSED, visibility_query);
      }
  
@@ -3403,7 +3496,7 @@ index 05f9c93c..db097882 100644
  
  // ***********************
 diff --git a/vita3k/shader/src/translator/alu.cpp b/vita3k/shader/src/translator/alu.cpp
-index cc51521f..ff7201a1 100644
+index cc51521f..d1575ab9 100644
 --- a/vita3k/shader/src/translator/alu.cpp
 +++ b/vita3k/shader/src/translator/alu.cpp
 @@ -790,6 +790,12 @@ bool USSETranslatorVisitor::vcomp(
@@ -3412,7 +3505,7 @@ index cc51521f..ff7201a1 100644
  
 +// The blending the renderer does instead of the last instruction, which leaves only the source color
 +bool USSETranslatorVisitor::is_host_blend(const Instruction &inst) const {
-+    return m_program.is_host_blend() && !m_second_program
++    return m_program.is_host_blend() && !m_second_program && m_recompiler.cur_pc + 2 >= m_program.primary_program_instr_count
 +        && ((inst.opr.src1.bank == RegisterBank::OUTPUT && inst.opr.src1.num == 0) || (inst.opr.src2.bank == RegisterBank::OUTPUT && inst.opr.src2.num == 0));
 +}
 +
@@ -3483,6 +3576,20 @@ index 2cd6fc71..fd73171b 100644
      if (gather4_comp != -1) {
          // The gpx support gather with a grad but I don't think this is possible with spirV
          op = spv::OpImageGather;
+diff --git a/vita3k/shader/src/translator/utils.cpp b/vita3k/shader/src/translator/utils.cpp
+index 4b9a2a96..40acb071 100644
+--- a/vita3k/shader/src/translator/utils.cpp
++++ b/vita3k/shader/src/translator/utils.cpp
+@@ -28,6 +28,9 @@ using namespace shader;
+ using namespace usse;
+ 
+ spv::Id USSETranslatorVisitor::load(Operand op, const Imm4 dest_mask, const int shift_offset) {
++    // The surface is not read for these programs (see take_blend in the GL renderer): it would get zeros
++    if (op.bank == RegisterBank::OUTPUT && op.num == 0 && m_program.is_host_blend() && !m_second_program)
++        LOG_WARN_ONCE("A shader whose blending is done by the GPU also reads its output at {:#x}", m_recompiler.cur_pc);
+     return utils::load(m_b, m_spirv_params, m_util_funcs, m_features, op, dest_mask, shift_offset);
+ }
+ 
 diff --git a/vita3k/util/src/float_to_half.cpp b/vita3k/util/src/float_to_half.cpp
 index 065a79e0..8ba7ae0d 100644
 --- a/vita3k/util/src/float_to_half.cpp

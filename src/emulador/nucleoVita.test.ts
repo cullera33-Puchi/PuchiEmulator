@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { aVita, leerConTrozos, leerListaVita, ponerListaVita } from './nucleoVita'
+import { aVita, leerConTrozos, leerListaVita, ponerListaVita, programasDeLista } from './nucleoVita'
 import { bit } from './botones'
 
 describe('PS Vita', () => {
@@ -71,5 +71,11 @@ describe('PS Vita', () => {
     const b = disco()
     ponerListaVita(b, leerListaVita(a)!)
     expect([...b.ficheros].sort().map(([r, d]) => [r, ...d])).toEqual([[gxp, 4, 5], [`${base}/hashs.dat`, 1, 2, 3]])
+    // Cuántos lleva, y la marca de la variante que descarta una cara (v0.195.0)
+    a.ficheros.set(`${base}/hashs.dat`, new Uint8Array(32 + 68 * 3))
+    a.ficheros.set(`${base}/v27nm-side.frag`, new Uint8Array(0))
+    expect(programasDeLista(leerListaVita(a)!)).toBe(3)
+    ponerListaVita(b, leerListaVita(a)!)
+    expect(b.ficheros.has(`${base}/v27nm-side.frag`)).toBe(true)
   })
 })

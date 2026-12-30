@@ -410,6 +410,24 @@ for (const vertical of [false, true])
           await page.getByRole('button', { name: 'Cambiar de disposición' }).click()
         }
         await expect(page.getByTestId('juego')).toHaveAttribute('data-pantallas', 'apiladas')
+        // Con el juego en libro, el botón es una tercera herramienta: «Soplar» tapaba el menú (v0.195.0)
+        if (consola !== 'Nintendo DS' || vertical) return
+        for (const libro of ['libro-derecha', 'libro-izquierda']) {
+          await page.evaluate((libro) => {
+            const a = JSON.parse(localStorage.getItem('puchiemulator-ajustes')!)
+            for (const m of Object.values(a.mandos) as Record<string, unknown>[]) m.pantallasDS = libro
+            localStorage.setItem('puchiemulator-ajustes', JSON.stringify(a))
+          }, libro)
+          await page.reload()
+          await entrar(page, consola)
+          await page.locator('.capa:not(.fondo)').getByRole('button', { name: /^prueba/i }).first().click()
+          await expect(page.getByText('Cargando…')).toBeHidden({ timeout: 60_000 })
+          await page.waitForTimeout(500)
+          await page.screenshot({ path: test.info().outputPath(`${libro}.png`) })
+          const { fuera, pisadas } = await page.evaluate(piezasDelMando, 'izquierda' as const)
+          expect.soft(fuera, `${libro}: fuera`).toEqual([])
+          expect.soft(pisadas, `${libro}: pisadas`).toEqual([])
+        }
       })
   })
 
@@ -1367,12 +1385,15 @@ test('«Explorar» en Estadísticas: todos los juegos por impacto, nota y duraci
   await explorar.getByRole('button', { name: 'Hasta 10 h: 1 juego' }).click()
   await expect(filas).toHaveCount(3)
   // Por plataforma y buscando; uno de fuera abre su ficha, y uno de la app, la suya
-  await explorar.getByRole('combobox', { name: 'Plataforma' }).selectOption('PC')
+  await explorar.getByRole('button', { name: /^Plataforma/ }).click()
+  await page.getByRole('radio', { name: /^PC/ }).click()
   await expect(filas).toHaveCount(1)
   await filas.click()
   await expect(page.getByTestId('editor-fuera').getByTestId('critica-juego')).toContainText('Muy influyente')
   await cerrarHoja(page)
-  await explorar.getByRole('combobox', { name: 'Plataforma' }).selectOption('')
+  await explorar.getByRole('button', { name: /^Plataforma/ }).click()
+  await page.waitForTimeout(500)
+  await page.getByRole('radio', { name: 'Cualquiera' }).click()
   await explorar.getByRole('searchbox').fill('advance')
   await expect(filas).toHaveCount(1)
   await filas.click()

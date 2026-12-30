@@ -216,7 +216,7 @@ index c3061d2..66b213b 100644
      Settings::values.texture_filter =
          GetTextureFilter(LibRetro::FetchVariable(config::graphics::texture_filter, "none"));
 diff --git a/src/citra_libretro/emu_window/libretro_window.cpp b/src/citra_libretro/emu_window/libretro_window.cpp
-index 81bc925..891288e 100644
+index 81bc925..7bf7afc 100644
 --- a/src/citra_libretro/emu_window/libretro_window.cpp
 +++ b/src/citra_libretro/emu_window/libretro_window.cpp
 @@ -3,16 +3,22 @@
@@ -254,7 +254,7 @@ index 81bc925..891288e 100644
  /// LibRetro expects a "default" GL state.
  void ResetGLState() {
      // Reset internal state.
-@@ -48,7 +59,9 @@ void ResetGLState() {
+@@ -48,13 +59,20 @@ void ResetGLState() {
      glBlendFuncSeparate(GL_ONE, GL_ZERO, GL_ONE, GL_ZERO);
      glBlendColor(0, 0, 0, 0);
  
@@ -264,7 +264,18 @@ index 81bc925..891288e 100644
  
      glDisable(GL_DITHER);
  
-@@ -235,6 +248,58 @@ void EmuWindow_LibRetro::DoneCurrent() {
+     glDisable(GL_CULL_FACE);
+     glCullFace(GL_BACK);
+ 
++#ifdef __EMSCRIPTEN__
++    // PuchiEmulator: como lo deja OpenGLState, que si no lo cree quitado y no lo quita
++    glDisable(GL_DEPTH_TEST);
++#endif
++
+     glActiveTexture(GL_TEXTURE0);
+ }
+ #endif
+@@ -235,6 +253,58 @@ void EmuWindow_LibRetro::DoneCurrent() {
  
  void EmuWindow_LibRetro::OnMinimalClientAreaChangeRequest(std::pair<u32, u32> _minimal_size) {}
  
@@ -323,7 +334,7 @@ index 81bc925..891288e 100644
  LayoutGeometry ComputeLayoutGeometry() {
      const auto& views = LibRetro::VideoViews::CurrentMode();
      if (views.active) {
-@@ -249,7 +314,7 @@ LayoutGeometry ComputeLayoutGeometry() {
+@@ -249,7 +319,7 @@ LayoutGeometry ComputeLayoutGeometry() {
      unsigned baseY;
      bool emulated_pointer = true;
  
@@ -332,7 +343,7 @@ index 81bc925..891288e 100644
      bool swapped = Settings::values.swap_screen.GetValue();
  
      switch (Settings::values.layout_option.GetValue()) {
-@@ -267,14 +332,14 @@ LayoutGeometry ComputeLayoutGeometry() {
+@@ -267,14 +337,14 @@ LayoutGeometry ComputeLayoutGeometry() {
          break;
      case Settings::LayoutOption::LargeScreen:
          if (swapped) { // Bottom screen biggest
@@ -350,7 +361,7 @@ index 81bc925..891288e 100644
              // Unfortunately, to get this aspect ratio correct (and have non-blurry 1x scaling),
              //  we have to have a pretty large buffer for the minimum ratio.
              baseX *= 4;
-@@ -299,6 +364,9 @@ LayoutGeometry ComputeLayoutGeometry() {
+@@ -299,6 +369,9 @@ LayoutGeometry ComputeLayoutGeometry() {
          break;
      }
  
@@ -360,7 +371,7 @@ index 81bc925..891288e 100644
      return {baseX, baseY, emulated_pointer};
  }
  
-@@ -323,12 +391,56 @@ void EmuWindow_LibRetro::UpdateLayout() {
+@@ -323,12 +396,56 @@ void EmuWindow_LibRetro::UpdateLayout() {
  
      width = baseX;
      height = baseY;
@@ -1515,7 +1526,7 @@ index fa159d1..1c5dc17 100644
          // x2, y2 have +1 added to cover the entire pixel area, otherwise you might get cracks when
          // scaling or doing multisampling.
 diff --git a/src/video_core/rasterizer_cache/rasterizer_cache.h b/src/video_core/rasterizer_cache/rasterizer_cache.h
-index 49efaff..185896b 100644
+index 49efaff..9aa6b39 100644
 --- a/src/video_core/rasterizer_cache/rasterizer_cache.h
 +++ b/src/video_core/rasterizer_cache/rasterizer_cache.h
 @@ -8,6 +8,7 @@
@@ -1644,7 +1655,33 @@ index 49efaff..185896b 100644
          for (u32 i = 0; i < addresses.size(); i++) {
              if (!addresses[i]) {
                  continue;
-@@ -848,7 +858,8 @@ FramebufferHelper<T> RasterizerCache<T>::GetFramebufferSurfaces(bool using_color
+@@ -806,7 +816,24 @@ typename T::Surface& RasterizerCache<T>::GetTextureCube(const TextureCubeConfig&
+                 .extent = {width_lod, width_lod},
+             });
+         }
+-        runtime.CopyTextures(surface, cube_surface, upload_copies);
++        if (surface.GetScaledWidth() == cube_surface.GetScaledWidth()) {
++            runtime.CopyTextures(surface, cube_surface, upload_copies);
++        } else {
++            // PuchiEmulator: una cara dibujada a otra escala llena la suya entera
++            for (u32 level = 0; level < config.levels; level++) {
++                const u32 de = surface.GetScaledWidth() >> level;
++                const u32 a = cube_surface.GetScaledWidth() >> level;
++                runtime.BlitTextures(surface, cube_surface,
++                                     {
++                                         .src_level = level,
++                                         .dst_level = level,
++                                         .src_layer = 0,
++                                         .dst_layer = i,
++                                         .src_rect = {0, de, de, 0},
++                                         .dst_rect = {0, a, a, 0},
++                                     });
++            }
++        }
+         RecordDebugOp(SurfaceOp::CubeFaceCopy, surface.addr, surface.end, &cube_surface, &surface,
+                       {.face = i});
+     }
+@@ -848,7 +875,8 @@ FramebufferHelper<T> RasterizerCache<T>::GetFramebufferSurfaces(bool using_color
  
      SurfaceParams color_params;
      color_params.is_tiled = true;
@@ -1654,7 +1691,7 @@ index 49efaff..185896b 100644
      color_params.sample_count = sample_count;
      color_params.width = config.GetWidth();
      color_params.height = config.GetHeight();
-@@ -902,6 +913,13 @@ FramebufferHelper<T> RasterizerCache<T>::GetFramebufferSurfaces(bool using_color
+@@ -902,6 +930,13 @@ FramebufferHelper<T> RasterizerCache<T>::GetFramebufferSurfaces(bool using_color
                                             color_id ? &slot_surfaces[color_id] : nullptr,
                                             depth_id ? &slot_surfaces[depth_id] : nullptr, {}, true);
      }
@@ -1668,7 +1705,7 @@ index 49efaff..185896b 100644
  #endif
      if (color_id) {
          // Validation can grow slot_surfaces, reference lifetime should expire after validation
-@@ -937,6 +955,9 @@ FramebufferHelper<T> RasterizerCache<T>::GetFramebufferSurfaces(bool using_color
+@@ -937,6 +972,9 @@ FramebufferHelper<T> RasterizerCache<T>::GetFramebufferSurfaces(bool using_color
          Surface* depth_surface = depth_id ? &slot_surfaces[depth_id] : nullptr;
          it->second = slot_framebuffers.insert(runtime, fb_params, color_surface, depth_surface);
      }
@@ -1678,7 +1715,7 @@ index 49efaff..185896b 100644
  
      return FramebufferHelper<T>{this,
                                  &slot_framebuffers[it->second],
-@@ -1024,7 +1045,7 @@ SurfaceId RasterizerCache<T>::FindMatch(const SurfaceParams& params, ScaleMatch
+@@ -1024,7 +1062,7 @@ SurfaceId RasterizerCache<T>::FindMatch(const SurfaceParams& params, ScaleMatch
                                          std::optional<SurfaceInterval> validate_interval) {
      SurfaceId match_id{};
      bool match_valid = false;
@@ -1687,14 +1724,16 @@ index 49efaff..185896b 100644
      u8 match_sample_count = 0;
      SurfaceInterval match_interval{};
  
-@@ -1499,12 +1520,12 @@ bool RasterizerCache<T>::ValidateByReinterpretation(Surface& surface, SurfacePar
+@@ -1499,12 +1537,13 @@ bool RasterizerCache<T>::ValidateByReinterpretation(Surface& surface, SurfacePar
          if (boost::icl::is_empty(copy_interval & interval)) {
              return false;
          }
 -        const u32 res_scale = src_surface.res_scale;
 +        const Common::PuchiEscala res_scale = src_surface.res_scale;
          const u8 sample_count = src_surface.sample_count;
-         if ((res_scale > surface.res_scale) || (sample_count > surface.sample_count)) {
+-        if ((res_scale > surface.res_scale) || (sample_count > surface.sample_count)) {
++        // PuchiEmulator: donde se dibuja no se agranda, como en CopySurface: su framebuffer ya está hecho con esta medida
++        if ((res_scale > surface.res_scale && False(surface.flags & SurfaceFlagBits::RenderTarget)) || (sample_count > surface.sample_count)) {
              surface.ScaleUp(res_scale, sample_count);
              RecordDebugOp(SurfaceOp::ScaleUp, surface.addr, surface.end, &surface, nullptr,
 -                          {.scale = surface.res_scale});
@@ -1702,7 +1741,15 @@ index 49efaff..185896b 100644
          }
          const PAddr addr = boost::icl::lower(interval);
          const SurfaceParams copy_params = surface.FromInterval(copy_interval);
-@@ -1722,7 +1743,8 @@ SurfaceId RasterizerCache<T>::CreateSurface(const SurfaceParams& params,
+@@ -1516,6 +1555,7 @@ bool RasterizerCache<T>::ValidateByReinterpretation(Surface& surface, SurfacePar
+             .src_offset = {src_rect.left, src_rect.bottom},
+             .dst_offset = {dst_rect.left, dst_rect.bottom},
+             .extent = {src_rect.GetWidth(), src_rect.GetHeight()},
++            .dst_extent = {dst_rect.GetWidth(), dst_rect.GetHeight()},
+         };
+         const bool reinterpreted = runtime.Reinterpret(src_surface, surface, reinterpret);
+         if (reinterpreted) {
+@@ -1722,7 +1762,8 @@ SurfaceId RasterizerCache<T>::CreateSurface(const SurfaceParams& params,
                  // The surface parameters match the incoming texture
                  && (surface == params)
                  // Its resolution scale is equal or less than the incoming texture
@@ -1712,7 +1759,7 @@ index 49efaff..185896b 100644
                  // Its sample count is equal or less than the incoming texture
                  && (surface.sample_count <= params.sample_count);
          });
-@@ -1755,7 +1777,7 @@ SurfaceId RasterizerCache<T>::CreateSurface(const SurfaceParams& params,
+@@ -1755,7 +1796,7 @@ SurfaceId RasterizerCache<T>::CreateSurface(const SurfaceParams& params,
          RemoveFramebuffers(surface_id);
          surface.ScaleUp(params.res_scale, params.sample_count);
          RecordDebugOp(SurfaceOp::ScaleUp, surface.addr, surface.end, &surface, nullptr,
@@ -1721,7 +1768,7 @@ index 49efaff..185896b 100644
      }
      surface.MarkInvalid(surface.GetInterval());
      return surface_id;
-@@ -1863,7 +1885,7 @@ SurfaceOpSurface RasterizerCache<T>::DescribeForDebugOp(Surface* surface) {
+@@ -1863,7 +1904,7 @@ SurfaceOpSurface RasterizerCache<T>::DescribeForDebugOp(Surface* surface) {
                        : static_cast<u8>(surface->pixel_format),
          .type = static_cast<u8>(surface->type),
          .texture_type = static_cast<u8>(surface->texture_type),
@@ -1730,7 +1777,7 @@ index 49efaff..185896b 100644
          .levels = static_cast<u8>(surface->levels),
          .is_tiled = surface->is_tiled,
      };
-@@ -2258,7 +2280,7 @@ SurfaceDebugImage RasterizerCache<T>::ReadScaledSurfaceForDebug(Surface& surface
+@@ -2258,7 +2299,7 @@ SurfaceDebugImage RasterizerCache<T>::ReadScaledSurfaceForDebug(Surface& surface
      if (surface.is_tiled && image.error.empty()) {
          Common::FlipRGBA8Texture(image.rgba, image.width, image.height);
      }
@@ -1773,6 +1820,18 @@ index d04e6af..9676253 100644
      u8 sample_count = 1;
  
      bool is_tiled = false;
+diff --git a/src/video_core/rasterizer_cache/utils.h b/src/video_core/rasterizer_cache/utils.h
+index e6ebc10..3f7e9fd 100644
+--- a/src/video_core/rasterizer_cache/utils.h
++++ b/src/video_core/rasterizer_cache/utils.h
+@@ -43,6 +43,7 @@ struct TextureCopy {
+     Offset src_offset;
+     Offset dst_offset;
+     Extent extent;
++    Extent dst_extent{}; ///< PuchiEmulator: solo al reinterpretar, si las dos escalas no son la misma
+ };
+ 
+ struct TextureBlit {
 diff --git a/src/video_core/renderer_base.cpp b/src/video_core/renderer_base.cpp
 index 58b1463..70bc70a 100644
 --- a/src/video_core/renderer_base.cpp
@@ -1817,7 +1876,7 @@ index 48d25f4..121934d 100644
      /// Returns the MSAA sample count
      u8 GetSampleCount() const;
 diff --git a/src/video_core/renderer_opengl/gl_blit_helper.cpp b/src/video_core/renderer_opengl/gl_blit_helper.cpp
-index 09501d8..2ccf3d6 100644
+index 09501d8..1a4cb24 100644
 --- a/src/video_core/renderer_opengl/gl_blit_helper.cpp
 +++ b/src/video_core/renderer_opengl/gl_blit_helper.cpp
 @@ -49,12 +49,30 @@ OGLSampler CreateSampler(GLenum filter) {
@@ -1881,7 +1940,19 @@ index 09501d8..2ccf3d6 100644
      const bool multisample = (source.sample_count > 1) && (dest.sample_count > 1);
      const GLuint textarget = multisample ? GL_TEXTURE_2D_MULTISAMPLE : GL_TEXTURE_2D;
  
-@@ -281,6 +310,9 @@ bool BlitHelper::Filter(Surface& surface, const VideoCore::TextureBlit& blit) {
+@@ -213,8 +242,9 @@ bool BlitHelper::ReinterpretColor16(Surface& source, Surface& dest,
+ 
+     const Common::Rectangle src_rect{copy.src_offset.x, copy.src_offset.y + copy.extent.height,
+                                      copy.src_offset.x + copy.extent.width, copy.src_offset.y};
+-    const Common::Rectangle dst_rect{copy.dst_offset.x, copy.dst_offset.y + copy.extent.height,
+-                                     copy.dst_offset.x + copy.extent.width, copy.dst_offset.y};
++    const auto destino = copy.dst_extent.width ? copy.dst_extent : copy.extent;
++    const Common::Rectangle dst_rect{copy.dst_offset.x, copy.dst_offset.y + destino.height,
++                                     copy.dst_offset.x + destino.width, copy.dst_offset.y};
+ 
+     SetParams(program, source.RealExtent(), src_rect);
+     Draw(program, dest.Handle(multisample ? 3 : 1), draw_fbo.handle, 0, dst_rect, multisample);
+@@ -281,6 +311,9 @@ bool BlitHelper::Filter(Surface& surface, const VideoCore::TextureBlit& blit) {
      const auto filter = Settings::values.texture_filter.GetValue();
      const bool is_depth =
          surface.type == SurfaceType::Depth || surface.type == SurfaceType::DepthStencil;
@@ -1891,7 +1962,7 @@ index 09501d8..2ccf3d6 100644
      if (filter == Settings::TextureFilter::NoFilter || is_depth) {
          return false;
      }
-@@ -395,7 +427,9 @@ void BlitHelper::FilterXbrz(Surface& surface, const VideoCore::TextureBlit& blit
+@@ -395,7 +428,9 @@ void BlitHelper::FilterXbrz(Surface& surface, const VideoCore::TextureBlit& blit
      SCOPE_EXIT({ prev_state.Apply(); });
      state.texture_units[0].texture_2d = surface.Handle(0);
      state.texture_units[0].target = GL_TEXTURE_2D;
@@ -1902,7 +1973,7 @@ index 09501d8..2ccf3d6 100644
      SetParams(xbrz_program, surface.RealExtent(false), blit.src_rect);
      Draw(xbrz_program, surface.Handle(), draw_fbo.handle, blit.dst_level, blit.dst_rect);
  }
-@@ -411,6 +445,16 @@ void BlitHelper::FilterMMPX(Surface& surface, const VideoCore::TextureBlit& blit
+@@ -411,6 +446,16 @@ void BlitHelper::FilterMMPX(Surface& surface, const VideoCore::TextureBlit& blit
  
  void BlitHelper::SetParams(OGLProgram& program, const VideoCore::Extent& src_extent,
                             Common::Rectangle<u32> src_rect) {
@@ -1919,7 +1990,7 @@ index 09501d8..2ccf3d6 100644
      glProgramUniform2f(
          program.handle, 0,
          static_cast<float>(src_rect.right - src_rect.left) / static_cast<float>(src_extent.width),
-@@ -418,6 +462,7 @@ void BlitHelper::SetParams(OGLProgram& program, const VideoCore::Extent& src_ext
+@@ -418,6 +463,7 @@ void BlitHelper::SetParams(OGLProgram& program, const VideoCore::Extent& src_ext
      glProgramUniform2f(program.handle, 1,
                         static_cast<float>(src_rect.left) / static_cast<float>(src_extent.width),
                         static_cast<float>(src_rect.bottom) / static_cast<float>(src_extent.height));
