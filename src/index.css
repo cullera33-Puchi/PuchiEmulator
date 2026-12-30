@@ -1812,6 +1812,23 @@ body.en-juego .aviso {
     left: auto;
     right: calc(var(--seguro-der) + 12px + 50px);
   }
+  /* Con el botón de cambiar de disposición (v0.187.0) hay una herramienta más: algo menores, y Select y Start, a su izquierda */
+  .juego[data-sistema='nds'][data-disposicion='apiladas'][data-cambia]:not(.una-mano) .herramienta {
+    width: 34px;
+    height: 34px;
+  }
+  .juego[data-sistema='nds'][data-disposicion='apiladas'][data-cambia]:not(.una-mano) .herramientas {
+    gap: 4px;
+  }
+  .juego[data-sistema='nds'][data-disposicion='apiladas'][data-cambia]:not(.una-mano) .herramientas.derecha {
+    right: calc(var(--seguro-der) + 12px + 38px);
+  }
+  .juego[data-sistema='nds'][data-disposicion='apiladas'][data-cambia]:not(.una-mano) .pequeno.select {
+    left: calc(50% - 44px - calc(56px * min(var(--escala), 1.15)));
+  }
+  .juego[data-sistema='nds'][data-disposicion='apiladas'][data-cambia]:not(.una-mano) .pequeno.start {
+    left: calc(50% - 38px);
+  }
 }
 
 /* Nintendo 3DS en vertical (v0.89.0) */
@@ -1825,9 +1842,7 @@ body.en-juego .aviso {
     /* Con el botón de cambiar de pantalla hay una herramienta más: la fila se corre para seguir en el centro */
     --corre-3ds: 0px;
   }
-  .juego[data-sistema='n3ds'][data-disposicion='una']:not(.una-mano):not(.tapado),
-  .juego[data-sistema='n3ds'][data-pantallas='intermedia']:not(.una-mano):not(.tapado),
-  .juego[data-sistema='n3ds'][data-disposicion='grande']:not(.una-mano):not(.tapado) {
+  .juego[data-sistema='n3ds'][data-cambia]:not(.una-mano):not(.tapado) {
     --corre-3ds: -23px;
   }
   .juego[data-sistema='n3ds']:not(.una-mano):not(.tapado) .zona-pantalla {
@@ -1838,7 +1853,7 @@ body.en-juego .aviso {
     top: var(--fila-3ds);
     bottom: auto;
     width: 17cqw;
-    height: 40px;
+    height: 38px;
   }
   .juego[data-sistema='n3ds']:not(.una-mano):not(.tapado) :is(.herramientas, .boton-menu) {
     top: var(--fila-3ds);

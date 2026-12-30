@@ -8,7 +8,7 @@ import { cambiarAjustes, useAjustes } from '../lib/ajustes'
 import { CLAVES_PANTALLA, cambiarMandoJuego, controlesDe, tieneControlesPropios, usarControlesGenerales, type ControlesMando } from '../lib/mandoJuego'
 import type { PackGuardado } from '../lib/almacen'
 import type { Sistema } from '../lib/sistemas'
-import { esLibro, type Pantallas3ds, type PantallasDS } from '../emulador/pantallasDS'
+import { dosPantallas, esLibro, pasosDe, pasosPosibles, type Pantallas3ds, type PantallasDS } from '../emulador/pantallasDS'
 import { Check } from 'lucide-react'
 import { Interruptor, Segmentado } from './Interfaz'
 import { conDibujoAparteGc, dibujoAparteGc } from '../lib/discoGc'
@@ -45,6 +45,8 @@ export function AjustesPantalla({ juego }: { juego?: { id: string; sistema: Sist
   // La disposición que se ve (v0.94.1): con el mando enganchado, la app pone otra si no se ha elegido ninguna
   const pantallasDS = s === 'nds' && juego?.pantallas ? (juego.pantallas as PantallasDS) : a.pantallasDS
   const pantallas3ds = s === 'n3ds' && juego?.pantallas ? (juego.pantallas as Pantallas3ds) : a.pantallas3ds
+  // Entre qué disposiciones pasa el botón en este juego (v0.187.0)
+  const pasos = juego && s && dosPantallas(s) ? pasosDe(s, ajustes.mandos[juego.id]?.pasosPantallas, window.innerWidth > window.innerHeight) : []
   const verSnes = !s || s === 'snes'
   const verDS = !s || s === 'nds'
   const verN64 = !s || s === 'n64'
@@ -610,6 +612,30 @@ export function AjustesPantalla({ juego }: { juego?: { id: string; sistema: Sist
                   alCambiar={(v) => cambiar({ tamanoMiniDS: v })}
                 />
               )}
+            </div>
+          </>
+        )}
+        {juego && s && dosPantallas(s) && (
+          <>
+            <div className="separador" />
+            <div className="fila flex-col items-stretch gap-2 py-3">
+              <span>Cambiar de disposición con un botón</span>
+              <div className="overflow-hidden rounded-[10px] bg-zinc-100 dark:bg-zinc-800" role="group" aria-label="Disposiciones del botón">
+                {pasosPosibles(s).map(([paso, titulo], i) => (
+                  <button
+                    key={paso}
+                    role="checkbox"
+                    aria-checked={pasos.includes(paso)}
+                    aria-label={titulo}
+                    onClick={() => cambiarMandoJuego(juego.id, { pasosPantallas: pasos.includes(paso) ? pasos.filter((p) => p !== paso) : [...pasos, paso] })}
+                    className={`flex w-full items-center gap-3 px-3 py-2.5 text-left ${i > 0 ? 'border-t border-zinc-200 dark:border-zinc-700' : ''}`}
+                  >
+                    <span className="min-w-0 flex-1 texto-16">{titulo}</span>
+                    {pasos.includes(paso) && <Check size={20} className="shrink-0 text-acento dark:text-acento-oscuro" />}
+                  </button>
+                ))}
+              </div>
+              <span className="texto-13 text-zinc-500">Marca entre cuáles pasar en este juego. Con el mando, Select y pulsar la palanca derecha, o el botón que elijas en Menú, Mando, «Qué hace cada botón». En la pantalla, el botón de las flechas.</span>
             </div>
           </>
         )}

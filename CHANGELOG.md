@@ -1,5 +1,15 @@
 # Cambios
 
+## 0.187.0 (30/12/2026)
+
+Un botón para pasar de una disposición de pantallas a otra en Nintendo DS y 3DS, con las que se elijan en cada juego (petición del usuario).
+
+- Con el mando, Select y pulsar la palanca derecha: la disposición siguiente. También se puede poner en cualquier otro botón, en Menú, Mando, «Qué hace cada botón» («Cambiar de disposición de pantallas»). La palanca derecha sola sigue cambiando la pantalla principal.
+- Las disposiciones se marcan en Menú, Pantalla, «Cambiar de disposición con un botón», y son de cada juego. «Solo una» son dos: solo la de arriba y solo la táctil. Sin elegir, son la que sale con el iPhone así puesto y cada pantalla por separado.
+- Con disposiciones elegidas, el botón de las flechas de la pantalla está siempre a la vista y pasa por ellas.
+- El juego se vuelve a abrir en la última que se haya puesto.
+- En 3DS en vertical, L ya no roza la palanca.
+
 ## 0.186.0 (30/12/2026)
 
 Nintendo 3DS con un mando enganchado, y saber si un juego está cifrado y sacar sus textos (peticiones del usuario).

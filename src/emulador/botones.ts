@@ -283,7 +283,7 @@ export function gatillosDeMando(mando: MandoLeido, lectura: LecturaMando = {}): 
 }
 
 /** Atajos del mando (v0.50.0): Select con otro botón, que no llegan al juego */
-export type AtajoMando = 'menu' | 'guardar' | 'cargar' | 'avance' | 'lenta'
+export type AtajoMando = 'menu' | 'guardar' | 'cargar' | 'avance' | 'lenta' | 'disposicion'
 export const ATAJOS: readonly [number, AtajoMando][] = [
   [MANDO.START, 'menu'],
   [MANDO.L1, 'guardar'],
@@ -296,10 +296,12 @@ export const ATAJOS: readonly [number, AtajoMando][] = [
  * Atajo que empieza ahora (Select con Start, L, R o un gatillo; o el botón central, si iOS lo
  * deja pasar), comparando lo pulsado con lo de antes. Solo cuenta al pulsar el segundo botón.
  */
-export function atajoDe(ahora: number, antes: number): AtajoMando | null {
+export function atajoDe(ahora: number, antes: number, dosPantallas = false): AtajoMando | null {
   if (ahora & MANDO.CENTRAL && !(antes & MANDO.CENTRAL)) return 'menu'
   if (!(ahora & MANDO.SELECT)) return null
   for (const [b, atajo] of ATAJOS) if (ahora & b && !(antes & b)) return atajo
+  // Nintendo DS y 3DS (v0.187.0), que no tienen palancas que se pulsen: la derecha cambia de disposición
+  if (dosPantallas && ahora & MANDO.R3 && !(antes & MANDO.R3)) return 'disposicion'
   return null
 }
 
@@ -325,6 +327,7 @@ export interface LecturaAtajos {
  * pulsado (bits de `pulsadosMando`, sin lo que seguía pulsado al seguir) y dice qué atajos lanzar y qué
  * no debe llegar al juego:
  * - Select con Start o con un gatillo (el derecho, avance rápido; el izquierdo, cámara lenta), y el botón central: al momento.
+ * - En la DS y la 3DS, Select pulsando la palanca derecha: la disposición siguiente (v0.187.0).
  * - Select con L o con R (guardar y cargar): al soltar. Si mientras se suma otro botón, era una
  *   combinación del juego y le llega entera: L1, R1 y Select es el botón ANALOG de PlayStation. Con L1 y
  *   R1 a la vez tampoco es un atajo.
@@ -350,7 +353,7 @@ export class AtajosMando {
     this.toqueHasta = 0
   }
 
-  leer(pulsados: number, ahora: number): LecturaAtajos {
+  leer(pulsados: number, ahora: number, dosPantallas = false): LecturaAtajos {
     const atajos: AtajoMando[] = []
     const antes = this.antes
     if (pulsados !== antes) {
@@ -374,7 +377,7 @@ export class AtajosMando {
           atajos.push(p.atajo)
         }
       } else {
-        const atajo = atajoDe(pulsados, antes)
+        const atajo = atajoDe(pulsados, antes, dosPantallas)
         if (atajo === 'guardar' || atajo === 'cargar') {
           if (!(pulsados & MANDO.L1 && pulsados & MANDO.R1)) {
             this.pendiente = { atajo, base: pulsados }

@@ -11,7 +11,7 @@ import { admiteSeis, SISTEMAS, type Sistema } from './sistemas'
 import { OPCION_PANORAMICO_GC, panoramicoDe } from './panoramico'
 import { clavePsx, factorDc, factorN64, factorPs2, OPCION_RESOLUCION_GC, OPCION_RESOLUCION_PS2, opcionesGc } from './resolucion'
 import { bit, type NombreBoton } from '../emulador/botones'
-import type { PrincipalDS } from '../emulador/pantallasDS'
+import type { PasoPantallas, PrincipalDS } from '../emulador/pantallasDS'
 import type { ClaveDisposicion, DisposicionPiezas } from './disposicionMando'
 import type { Reparto } from './mandoFisico'
 import { GRADOS_VOLANTE, type GradosVolante } from '../emulador/volante'
@@ -81,6 +81,8 @@ export type ControlesMando = Pick<Ajustes, ClaveControl>
  */
 export type MandoGuardado = Partial<MandoJuego & ControlesMando> & {
   principalDS?: PrincipalDS
+  /** DS y 3DS: entre qué disposiciones pasa el botón (v0.187.0); sin elegir, las de `pasosDe` */
+  pasosPantallas?: PasoPantallas[]
   miniDS?: { x: number; y: number }
   /** Botones con turbo en este juego (v0.19.0) */
   turbo?: NombreBoton[]

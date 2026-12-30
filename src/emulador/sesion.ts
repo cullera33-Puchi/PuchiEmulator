@@ -35,7 +35,7 @@ import { contarRefrescos, limitarRecuperacion, planRitmo, Refresco } from './rit
 import { medidaEstirado, sumarEstirado } from './remuestreo'
 import { tocaPausar } from '../lib/sueno'
 import { leerAjustes } from '../lib/ajustes'
-import { opcionesPantallas3ds, type Pantallas3ds, type PantallasDS, type PrincipalDS, type ZonaTactil } from './pantallasDS'
+import { dosPantallas, opcionesPantallas3ds, type Pantallas3ds, type PantallasDS, type PrincipalDS, type ZonaTactil } from './pantallasDS'
 import { LapizMando, type PuntoLapiz } from './lapizMando'
 import { abrirMotor, type ConexionMotor } from './conexion'
 import { guardarMejorCuenta, mejorCuenta } from '../lib/cuentaIphone'
@@ -1546,7 +1546,7 @@ export class Sesion {
     }
     this.bloqueados &= pulsados
     // El lápiz de la DS y la 3DS (v0.111.0) se queda con el gatillo derecho y la palanca pulsada mientras se ve
-    const libres = pulsados & ~this.bloqueados & ~this.leerLapiz(pulsados & ~this.bloqueados)
+    const libres = pulsados & ~this.bloqueados & ~this.leerLapiz(pulsados & ~this.bloqueados & ~(pulsados & MANDO.SELECT ? MANDO.R3 : 0))
     // Lo que el usuario ha cambiado (v0.91.0) no se lee como siempre
     lectura.ignorar = this.bloqueados | this.repartidos | this.lapiz.tomados
     let m = this.leerReparto(libres)
@@ -1568,7 +1568,7 @@ export class Sesion {
     }
     // Atajos (v0.50.0): Select con Start, L, R o el gatillo derecho. Mientras se mantienen, esos botones
     // no llegan al juego
-    const a = this.atajos.leer(libres, performance.now())
+    const a = this.atajos.leer(libres, performance.now(), dosPantallas(this.o.juego.sistema))
     for (const atajo of a.atajos) {
       registrar('info', 'Atajo del mando', { atajo })
       this.avisarMando({ tipo: 'atajo', atajo })

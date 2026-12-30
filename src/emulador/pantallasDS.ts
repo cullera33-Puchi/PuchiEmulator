@@ -37,6 +37,46 @@ export function opcionesPantallas3ds(d: Pantallas3ds, principal: PrincipalDS): R
   }
 }
 
+/**
+ * Pasar de una disposición a otra con un botón (v0.187.0, petición del usuario). «Solo una» son dos pasos, uno por
+ * pantalla, para poder ir de la de arriba a la táctil. Cada juego guarda los suyos (`pasosPantallas`)
+ */
+export type PasoPantallas = 'apiladas' | 'lado' | 'intermedia' | 'grande' | 'una-arriba' | 'una-abajo'
+
+const PASOS: [PasoPantallas, string][] = [
+  ['apiladas', 'Apiladas'],
+  ['lado', 'Lado a lado'],
+  ['intermedia', 'Intermedia'],
+  ['grande', 'Grande y pequeña'],
+  ['una-arriba', 'Solo la de arriba'],
+  ['una-abajo', 'Solo la táctil'],
+]
+
+/** Las consolas con dos pantallas */
+export const dosPantallas = (sistema: string): sistema is 'nds' | 'n3ds' => sistema === 'nds' || sistema === 'n3ds'
+
+/** Los pasos que se pueden elegir en cada consola, en el orden en que salen */
+export const pasosPosibles = (sistema: 'nds' | 'n3ds') => PASOS.filter(([p]) => sistema === 'n3ds' || p !== 'intermedia')
+
+/** Los del juego o, si no se han elegido, los que van bien con el iPhone así puesto y las dos pantallas por separado */
+export function pasosDe(sistema: 'nds' | 'n3ds', elegidos: readonly PasoPantallas[] | undefined, horizontal: boolean): PasoPantallas[] {
+  const lista = elegidos ?? [!horizontal ? 'apiladas' : sistema === 'nds' ? 'lado' : 'intermedia', 'una-arriba', 'una-abajo']
+  return pasosPosibles(sistema).map(([p]) => p).filter((p) => lista.includes(p))
+}
+
+/** El paso siguiente al de ahora; si el de ahora no está en la lista, el primero */
+export function siguientePaso(pasos: readonly PasoPantallas[], d: PantallasDS | Pantallas3ds, principal: PrincipalDS): PasoPantallas | null {
+  const ahora = d === 'una' ? `una-${principal}` : d
+  return pasos.length ? pasos[(pasos.findIndex((p) => p === ahora) + 1) % pasos.length] : null
+}
+
+/** Lo que se guarda en el juego al llegar a un paso: la disposición y cuál es la pantalla principal */
+export function valoresDelPaso(sistema: 'nds' | 'n3ds', p: PasoPantallas): { pantallasDS?: PantallasDS; pantallas3ds?: Pantallas3ds; principalDS?: PrincipalDS } {
+  const d = p === 'una-arriba' || p === 'una-abajo' ? 'una' : p
+  const principalDS = p === 'una-abajo' ? 'abajo' : p === 'una-arriba' ? 'arriba' : sistema === 'n3ds' ? 'arriba' : 'abajo'
+  return { ...(sistema === 'n3ds' ? { pantallas3ds: d } : { pantallasDS: d as PantallasDS }), principalDS }
+}
+
 /** Ancho y alto de una pantalla de DS. */
 export const ANCHO = 256
 export const ALTO = 192

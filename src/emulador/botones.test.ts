@@ -196,6 +196,18 @@ describe('mando Bluetooth (v0.50.0)', () => {
 describe('atajos del mando al soltar y Select retenido (v0.51.8)', () => {
   const { SELECT, START, L1, R1, R2, ABAJO } = MANDO
 
+  it('Select pulsando la palanca derecha: la disposición siguiente, solo en la DS y la 3DS (v0.187.0)', () => {
+    const a = new AtajosMando()
+    a.leer(MANDO.SELECT, 0, true)
+    expect(a.leer(MANDO.SELECT | MANDO.R3, 50, true)).toMatchObject({ atajos: ['disposicion'], retener: true })
+    // Mantenida no se repite, y Select no le llega al juego al soltarlo
+    expect(a.leer(MANDO.SELECT | MANDO.R3, 90, true).atajos).toEqual([])
+    expect(a.leer(0, 120, true)).toMatchObject({ atajos: [], toqueSelect: false })
+    const b = new AtajosMando()
+    b.leer(MANDO.SELECT, 0)
+    expect(b.leer(MANDO.SELECT | MANDO.R3, 50)).toMatchObject({ atajos: [], retener: false })
+  })
+
   it('Select y L guarda al soltar, sin que Select llegue antes al juego', () => {
     const a = new AtajosMando()
     let r = a.leer(SELECT, 0)

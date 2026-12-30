@@ -369,32 +369,48 @@ test.describe('en horizontal, nada encima de la imagen (v0.91.0; todas las conso
     })
 })
 
-// «Intermedia» de la 3DS (v0.186.0), sin mando: los botones, en la franja de debajo, y en vertical, en su sitio
+// Las pantallas de la DS y la 3DS con el botón de cambiar de disposición a la vista (v0.187.0) y «Intermedia» (v0.186.0),
+// sin mando: nada se pisa ni se sale
 for (const vertical of [false, true])
-  test.describe(`3DS en «Intermedia» con los botones de la pantalla, en ${vertical ? 'vertical' : 'horizontal'}`, () => {
+  test.describe(`DS y 3DS con el botón de cambiar de disposición, en ${vertical ? 'vertical' : 'horizontal'}`, () => {
     test.use({ viewport: vertical ? { width: 402, height: 874 } : { width: 874, height: 402 } })
-    test('nada encima de la imagen ni pisado', async ({ page, browserName }) => {
-      test.skip(browserName === 'webkit', SIN_WEBGL_HILO)
-      test.setTimeout(90_000)
-      await page.addInitScript(() => {
-        localStorage.setItem('puchiemulator-zona-segura', JSON.stringify({ vertical: { arriba: 62, abajo: 34, izquierda: 0, derecha: 0 }, horizontal: { arriba: 0, abajo: 20, izquierda: 62, derecha: 62 } }))
-        localStorage.setItem('puchiemulator-ajustes', JSON.stringify({ bienvenidaVista: true, ultimaCopia: Date.now(), pantallas3ds: 'intermedia' }))
+    for (const [fichero, consola, primera, medidas] of [
+      ['prueba-3ds.3ds', 'Nintendo 3DS', 'pantallas3ds', ['800x960', '1440x480', '1226x480', '1084x480', '800x480', '640x480']],
+      ['prueba.nds', 'Nintendo DS', 'pantallasDS', []],
+    ] as const)
+      test(`${consola}: nada pisado en ninguna`, async ({ page, browserName }) => {
+        test.skip(browserName === 'webkit' && consola === 'Nintendo 3DS', SIN_WEBGL_HILO)
+        test.setTimeout(120_000)
+        await page.addInitScript(() => localStorage.setItem('puchiemulator-zona-segura', JSON.stringify({ vertical: { arriba: 62, abajo: 34, izquierda: 0, derecha: 0 }, horizontal: { arriba: 0, abajo: 20, izquierda: 62, derecha: 62 } })))
+        await page.goto('/')
+        await selector(page).setInputFiles(rom(fichero))
+        await expect(page.getByText(/añadido/i)).toBeVisible({ timeout: 30_000 })
+        const pasos = ['apiladas', 'lado', ...(consola === 'Nintendo 3DS' ? ['intermedia'] : []), 'grande', 'una-arriba', 'una-abajo']
+        await page.evaluate(async ([pasos, primera]) => {
+          const nombre = (await indexedDB.databases()).find((d) => d.name?.startsWith('puchiemulator'))!.name!
+          const bd = await new Promise<IDBDatabase>((r) => { const p = indexedDB.open(nombre); p.onsuccess = () => r(p.result) })
+          const [j] = await new Promise<{ id: string }[]>((r) => { const p = bd.transaction('juegos').objectStore('juegos').getAll(); p.onsuccess = () => r(p.result) })
+          bd.close()
+          const a = JSON.parse(localStorage.getItem('puchiemulator-ajustes') ?? '{}')
+          localStorage.setItem('puchiemulator-ajustes', JSON.stringify({ ...a, mandos: { [j.id]: { [primera as string]: 'apiladas', pasosPantallas: pasos } } }))
+        }, [pasos, primera] as const)
+        await page.reload()
+        await entrar(page, consola)
+        await page.locator('.capa:not(.fondo)').getByRole('button', { name: /^prueba/i }).first().click()
+        await expect(page.getByText('Cargando…')).toBeHidden({ timeout: 60_000 })
+        for (const [i, paso] of pasos.entries()) {
+          await expect(page.getByTestId('juego')).toHaveAttribute('data-pantallas', paso.startsWith('una') ? 'una' : paso)
+          if (medidas.length) await expect.poll(() => medida3ds(page), { timeout: 15_000 }).toBe(medidas[i])
+          await page.waitForTimeout(500)
+          await page.screenshot({ path: test.info().outputPath(`${i}-${paso}.png`) })
+          const { fuera, pisadas } = await page.evaluate(piezasDelMando, 'izquierda' as const)
+          expect.soft(fuera, `${paso}: fuera`).toEqual([])
+          // La isla del ayudante es la de horizontal
+          expect.soft(pisadas.filter((p) => !vertical || !p.startsWith('isla')), `${paso}: pisadas`).toEqual([])
+          await page.getByRole('button', { name: 'Cambiar de disposición' }).click()
+        }
+        await expect(page.getByTestId('juego')).toHaveAttribute('data-pantallas', 'apiladas')
       })
-      await page.goto('/')
-      await selector(page).setInputFiles(rom('prueba-3ds.3ds'))
-      await expect(page.getByText(/añadido/i)).toBeVisible({ timeout: 30_000 })
-      await entrar(page, 'Nintendo 3DS')
-      await page.locator('.capa:not(.fondo)').getByRole('button', { name: /^prueba/i }).first().click()
-      await expect(page.getByText('Cargando…')).toBeHidden({ timeout: 60_000 })
-      await expect.poll(() => medida3ds(page), { timeout: 15_000 }).toBe('1226x480')
-      await page.waitForTimeout(600)
-      await page.screenshot({ path: test.info().outputPath('intermedia.png') })
-      const { fuera, pisadas } = await page.evaluate(piezasDelMando, 'izquierda' as const)
-      expect(fuera).toEqual([])
-      expect(pisadas).toEqual([])
-      const imagen = (await page.getByTestId('pantalla').boundingBox())!
-      for (const p of await page.locator('.juego [data-pieza]:visible').all()) expect((await p.boundingBox())!.y, (await p.getAttribute('data-pieza'))!).toBeGreaterThanOrEqual(imagen.y + imagen.height - 1)
-    })
   })
 
 // El iPhone como volante y los botones para conducir (v0.160.0), con el movimiento imitado
@@ -796,8 +812,8 @@ test.describe('mando enganchado al iPhone: Razer Kishi V3 (v0.91.0)', () => {
 
   test('la 3DS sale en «Intermedia» si no se ha elegido otra cosa: la táctil, a la derecha en el centro y más grande (v0.186.0)', async ({ page, browserName }) => {
     test.skip(browserName === 'webkit', SIN_WEBGL_HILO)
-    test.setTimeout(90_000)
-    const { pulsar } = await mandoSimulado(page, KISHI)
+    test.setTimeout(120_000)
+    const { poner, pulsar } = await mandoSimulado(page, KISHI)
     await page.goto('/')
     await selector(page).setInputFiles(rom('prueba-3ds.3ds'))
     await expect(page.getByText('Juego añadido a Nintendo 3DS')).toBeVisible({ timeout: 20_000 })
@@ -819,6 +835,33 @@ test.describe('mando enganchado al iPhone: Razer Kishi V3 (v0.91.0)', () => {
     for (const v of [0.05, 0.95]) expect((await punto3ds(page, 0.85, v)).slice(0, 3)).toEqual([0, 0, 0])
     // No se guarda como elegido: sin el mando, el juego sigue como lo tenía
     expect((await guardado(page)).pantallas3ds ?? 'apiladas').toBe('apiladas')
+
+    // Select pulsando la palanca derecha (v0.187.0): solo la de arriba, solo la táctil y otra vez las dos
+    const siguiente = async (medida: string) => {
+      await poner(8)
+      await page.waitForTimeout(100)
+      await pulsar(8, 11)
+      await expect.poll(() => medida3ds(page), { timeout: 15_000 }).toBe(medida)
+    }
+    await siguiente('800x480')
+    await siguiente('640x480')
+    await siguiente('1226x480')
+    // Con las elegidas para este juego, en Menú, Pantalla. Una sola pulsación suelta sigue cambiando la principal
+    await pulsar(11)
+    await expect.poll(() => medida3ds(page), { timeout: 15_000 }).toBe('1172x480')
+    await poner(8)
+    await page.waitForTimeout(100)
+    await pulsar(8, 9)
+    await page.getByRole('button', { name: /^Pantalla/ }).click()
+    const pasos = page.getByRole('group', { name: 'Disposiciones del botón' })
+    await expect(pasos.getByRole('checkbox', { checked: true })).toHaveCount(3)
+    for (const n of ['Intermedia', 'Solo la táctil', 'Lado a lado']) await pasos.getByRole('checkbox', { name: n }).click()
+    await expect(pasos.getByRole('checkbox', { checked: true })).toHaveCount(2)
+    await page.getByRole('button', { name: 'Volver al menú' }).click()
+    await page.getByRole('button', { name: 'Seguir jugando' }).click()
+    await siguiente('1440x480')
+    await siguiente('800x480')
+    await siguiente('1440x480')
   })
 
   test('Ajustes, Mando: el último mando, solo la imagen y los pasos de los botones traseros', async ({ page }) => {

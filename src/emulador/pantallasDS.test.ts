@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { aNucleo, opcionesPantallas3ds, tamanoSalida, cuadrosDS } from './pantallasDS'
+import { aNucleo, opcionesPantallas3ds, pasosDe, siguientePaso, valoresDelPaso, tamanoSalida, cuadrosDS } from './pantallasDS'
 
 /** Punto de la táctil (u, v en píxeles de la pantalla de abajo) en la imagen del núcleo, de 0 a 1. */
 const tactil = (u: number, v: number): [number, number] => [u / 256, (192 + v) / 384]
@@ -114,5 +114,23 @@ describe('pantallas de Nintendo 3DS (v0.89.0)', () => {
     // «Intermedia» (v0.186.0): la otra, una vez y media menor, y también se cambia la principal
     expect(opcionesPantallas3ds('intermedia', 'abajo')).toEqual({ citra_layout_option: 'large_screen', citra_swap_screen: 'Bottom', citra_large_screen_proportion: '1.50' })
     expect(opcionesPantallas3ds('una', 'abajo')).toEqual({ citra_layout_option: 'single_screen', citra_swap_screen: 'Bottom', citra_large_screen_proportion: '2.25' })
+  })
+
+  it('pasar de una disposición a otra con un botón (v0.187.0)', () => {
+    expect(pasosDe('n3ds', undefined, true)).toEqual(['intermedia', 'una-arriba', 'una-abajo'])
+    expect(pasosDe('nds', undefined, true)).toEqual(['lado', 'una-arriba', 'una-abajo'])
+    expect(pasosDe('n3ds', undefined, false)[0]).toBe('apiladas')
+    // En su orden, y sin lo que la consola no tiene
+    expect(pasosDe('nds', ['una-abajo', 'intermedia', 'lado'], true)).toEqual(['lado', 'una-abajo'])
+    const pasos = pasosDe('n3ds', ['una-abajo', 'una-arriba', 'lado'], true)
+    expect(siguientePaso(pasos, 'lado', 'arriba')).toBe('una-arriba')
+    expect(siguientePaso(pasos, 'una', 'arriba')).toBe('una-abajo')
+    expect(siguientePaso(pasos, 'una', 'abajo')).toBe('lado')
+    expect(siguientePaso(pasos, 'grande', 'arriba')).toBe('lado')
+    expect(siguientePaso([], 'lado', 'arriba')).toBeNull()
+    // Al volver de la táctil sola, la grande vuelve a ser la de siempre
+    expect(valoresDelPaso('n3ds', 'una-abajo')).toEqual({ pantallas3ds: 'una', principalDS: 'abajo' })
+    expect(valoresDelPaso('n3ds', 'intermedia')).toEqual({ pantallas3ds: 'intermedia', principalDS: 'arriba' })
+    expect(valoresDelPaso('nds', 'una-arriba')).toEqual({ pantallasDS: 'una', principalDS: 'arriba' })
   })
 })

@@ -8,13 +8,14 @@
  * Botones traseros: Safari solo da a la app los botones estándar, así que los del Kishi llegan como el botón que
  * se les asigne en el propio mando. Lo cómodo es L3 y R3 (pulsar las palancas), que casi ningún juego usa.
  */
+import { dosPantallas } from '../emulador/pantallasDS'
 import { bit, botonesDeMando, botonesDeMandoGc, ZONA_PALANCA, type AjustePalanca, type NombreBoton } from '../emulador/botones'
 import { cambiarAjustes, leerAjustes, type Ajustes } from './ajustes'
 import { botonesTurbo, conVolante, ETIQUETAS_SATURN, ETIQUETAS_SEIS, mandoDe } from './mandoJuego'
 import { consolaDe, SISTEMAS, type Consola, type Sistema } from './sistemas'
 
 /** Lo que hace la app con un botón, fuera del juego */
-export type FuncionMando = 'menu' | 'guardar' | 'cargar' | 'avance' | 'avance-mantener' | 'lenta' | 'correr' | 'pantalla' | 'soplar' | 'centrar'
+export type FuncionMando = 'menu' | 'guardar' | 'cargar' | 'avance' | 'avance-mantener' | 'lenta' | 'correr' | 'pantalla' | 'disposicion' | 'soplar' | 'centrar'
 /** Lo que hace un botón del mando: uno de la consola, el mismo con turbo, algo de la app o nada */
 export type Destino = NombreBoton | `turbo:${NombreBoton}` | `app:${FuncionMando}` | 'nada'
 /** Por botón de la distribución estándar (`MANDO`); los que no están hacen lo de siempre */
@@ -85,6 +86,7 @@ export const NOMBRE_FUNCION: Record<FuncionMando, string> = {
   lenta: 'Cámara lenta',
   correr: 'Correr',
   pantalla: 'Cambiar la pantalla grande',
+  disposicion: 'Cambiar de disposición de pantallas',
   soplar: 'Soplar',
   centrar: 'Centrar el volante',
 }
@@ -118,7 +120,7 @@ export function repartoBase(sistema: Sistema, c: Contexto, modelo: ModeloMando):
   if (usaL3(sistema, c.palancas)) return c.gatillos ? { 10: 'L2', 11: 'R2' } : {}
   const r: Reparto = modelo.kishi ? { 10: 'app:avance-mantener', 11: 'app:menu' } : {}
   if (sistema === 'nds') r[10] = 'app:soplar'
-  if (SISTEMAS[sistema].tactil && !SISTEMAS[sistema].vita) r[11] = 'app:pantalla'
+  if (dosPantallas(sistema)) r[11] = 'app:pantalla'
   else if (c.jrpg) r[11] = 'app:correr'
   return r
 }
@@ -174,7 +176,7 @@ export interface GrupoDestinos {
 export function destinosDe(sistema: Sistema, c: Contexto): GrupoDestinos[] {
   const funciones: FuncionMando[] = ['menu', ...(SISTEMAS[sistema].sinEstados ? [] : (['guardar', 'cargar'] as const)), 'avance', 'avance-mantener', 'lenta']
   if (c.jrpg) funciones.push('correr')
-  if (SISTEMAS[sistema].tactil && !SISTEMAS[sistema].vita) funciones.push('pantalla')
+  if (dosPantallas(sistema)) funciones.push('pantalla', 'disposicion')
   if (sistema === 'nds') funciones.push('soplar')
   if (conVolante(sistema, c.palancas)) funciones.push('centrar')
   return [

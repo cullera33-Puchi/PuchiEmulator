@@ -55,7 +55,7 @@ import { EditorMando } from '../componentes/EditorMando'
 import { estiloPieza, type ClaveDisposicion, type DisposicionPiezas, type Orientacion, type Pieza } from '../lib/disposicionMando'
 import { anotarModelo, mandoConectado, modeloDe, nombreEnConsola, repartoDe, soloImagenCon } from '../lib/mandoFisico'
 import { ahorroCalorDe, bitCorrer, botonesCara, cambiarMandoJuego, claveImagen, conLapiz, controlesDe, extrasJrpg, mandoDe, mascaraTurbo, opcionesPs2 } from '../lib/mandoJuego'
-import { cambiaPrincipal, esLibro, opcionesPantallas3ds, zonaTactil, type Pantallas3ds, type PantallasDS, type PrincipalDS } from '../emulador/pantallasDS'
+import { cambiaPrincipal, dosPantallas, esLibro, opcionesPantallas3ds, pasosDe, siguientePaso, valoresDelPaso, zonaTactil, type Pantallas3ds, type PantallasDS, type PrincipalDS } from '../emulador/pantallasDS'
 import type { PuntoLapiz } from '../emulador/lapizMando'
 import { siguienteVelocidad, textoVelocidad, VELOCIDADES, type Velocidad } from '../emulador/velocidad'
 import { MiniaturaDS } from '../componentes/MiniaturaDS'
@@ -236,6 +236,16 @@ export function Juego({ id, reanudar, cargar, alSalir }: Props) {
   // En la DS manda la táctil; en la 3DS, la de arriba, que es más grande y donde pasa casi todo
   const principal: PrincipalDS = ajustes.mandos[id]?.principalDS ?? (sistema === 'n3ds' ? 'arriba' : 'abajo')
   const cambiarPrincipal = () => cambiarMandoJuego(id, { principalDS: principal === 'abajo' ? 'arriba' : 'abajo' })
+  // La disposición siguiente (v0.187.0), entre las que se hayan elegido para este juego
+  const cambiarDisposicion = () => {
+    if (!dosPantallas(sistema)) return
+    const paso = siguientePaso(pasosDe(sistema, propias?.pasosPantallas, orientacionIPhone === 'horizontal'), pantallas, principal)
+    if (paso) cambiarMandoJuego(id, valoresDelPaso(sistema, paso))
+    else avisar('Elige entre qué disposiciones pasar en Menú, Pantalla')
+  }
+  // El botón de las flechas: con disposiciones elegidas para el juego pasa por ellas; si no, a la otra pantalla
+  const conPasos = dosPantallas(sistema) && (propias?.pasosPantallas?.length ?? 0) > 1
+  const botonPantallas = conPasos || pantallas === 'una' || (sistema === 'n3ds' && cambiaPrincipal(pantallas))
   const mini = useRef<HTMLCanvasElement>(null)
   const [corriendo, setCorriendo] = useState(false)
   const turbo = mascaraTurbo(ajustes.mandos, id, sistema)
@@ -1329,7 +1339,8 @@ export function Juego({ id, reanudar, cargar, alSalir }: Props) {
       else if (e.atajo === 'cargar') {
         if (hayRapido) void cargarRapido()
         else avisar('Aún no hay guardado rápido')
-      } else if (e.atajo === 'lenta' && mando.volante) centrarVolante()
+      } else if (e.atajo === 'disposicion') cambiarDisposicion()
+      else if (e.atajo === 'lenta' && mando.volante) centrarVolante()
       else if (e.atajo === 'lenta') ponerVelocidad(velocidad < 1 ? 1 : 0.5)
       else ponerVelocidad(siguienteVelocidad(velocidad))
     } else {
@@ -1358,6 +1369,7 @@ export function Juego({ id, reanudar, cargar, alSalir }: Props) {
         if (cambiaPrincipal(pantallas)) cambiarPrincipal()
         else avisar(`Cambiar de pantalla es para ${sistema === 'n3ds' ? '«Intermedia», ' : ''}«Grande y pequeña» y «Solo una» (Menú, Pantalla)`)
       }
+      else if (f === 'disposicion') cambiarDisposicion()
       else if (f === 'centrar') centrarVolante()
       else if (mando.jrpg) cambiarCorrer()
     }
@@ -1473,6 +1485,7 @@ export function Juego({ id, reanudar, cargar, alSalir }: Props) {
       // «Intermedia» lleva los botones de la pantalla como «Lado a lado»: en una franja debajo
       data-disposicion={pantallas === 'intermedia' ? 'lado' : pantallas}
       data-pantallas={pantallas}
+      data-cambia={botonPantallas ? '' : undefined}
       style={{ ...tema.vars, '--proporcion': proporcion, '--opacidad-horizontal': controles.opacidadMando, '--escala': controles.escalaMando, '--limite-tapa': `${limiteTapaPx(ajustes.mandoFisico?.limiteTapa)}px` } as React.CSSProperties}
       data-testid="juego"
     >
@@ -1613,8 +1626,12 @@ export function Juego({ id, reanudar, cargar, alSalir }: Props) {
             <Wind size={20} />
           </button>
         )}
-        {(pantallas === 'una' || (sistema === 'n3ds' && cambiaPrincipal(pantallas))) && (
-          <button className="herramienta" aria-label={`Cambiar a la pantalla de ${principal === 'abajo' ? 'arriba' : 'abajo'}`} onClick={cambiarPrincipal}>
+        {botonPantallas && (
+          <button
+            className="herramienta"
+            aria-label={conPasos ? 'Cambiar de disposición' : `Cambiar a la pantalla de ${principal === 'abajo' ? 'arriba' : 'abajo'}`}
+            onClick={conPasos ? cambiarDisposicion : cambiarPrincipal}
+          >
             <ArrowUpDown size={20} />
           </button>
         )}

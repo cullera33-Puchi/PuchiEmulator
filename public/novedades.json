@@ -1,5 +1,14 @@
 [
   {
+    "version": "0.187.0",
+    "fecha": "30/12/2026",
+    "cambios": [
+      "Nintendo DS y 3DS: cambia de disposición de pantallas con Select y pulsando la palanca derecha del mando.",
+      "En Menú, Pantalla, marca para cada juego entre cuáles pasar: por ejemplo, solo la de arriba y solo la táctil.",
+      "También lo puedes poner en otro botón, en Menú, Mando, «Qué hace cada botón»."
+    ]
+  },
+  {
     "version": "0.186.0",
     "fecha": "30/12/2026",
     "cambios": [
