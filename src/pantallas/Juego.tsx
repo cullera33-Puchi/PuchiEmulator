@@ -19,7 +19,8 @@ import { altavoz } from '../emulador/audio'
 import { aplicarTema, cambiarAjustes, COLOR_NOCHE, leerAjustes, useAjustes } from '../lib/ajustes'
 import { NOMBRE_BIOS_DC, NOMBRE_BIOS_SATURN, nombreBiosPsx } from '../lib/bios'
 import { ficherosMcd, MCD_NO_CARGA } from '../lib/megacd'
-import { filtroPintado } from '../lib/filtro'
+import { EfectoRetro } from '../componentes/EfectoRetro'
+import { conRetro, tipoRetro } from '../lib/retro'
 import { ANCHO_PANORAMICO, OPCION_PANORAMICO_GC, opcionesPanoramicoN64, panoramicoDe } from '../lib/panoramico'
 import { conMejora, OPCION_MEJORA, siempreSuave, textoImagenReal, valorMejora } from '../lib/mejora'
 import { hayEstado, modificarJuego, leerBiosDc, leerBiosPsx, leerBiosSaturn, leerJuego, leerTrucos, RANURAS_USUARIO, renombrarEstado, resumenEstados, type Ranura, type ResumenEstado } from '../lib/almacen'
@@ -200,20 +201,13 @@ export function Juego({ id, reanudar, cargar, alSalir }: Props) {
   }, [sistema, mando.seis])
   // Pantalla y botones de este juego (los suyos o los generales)
   const controles = controlesDe(ajustes, id)
-  // Filtro de imagen (v0.54.2, `filtroPintado`): «consola» es la rejilla en las portátiles y las líneas en
-  // las de sobremesa; sin rejilla si un píxel del juego es más fino que un punto y poco de la pantalla
-  const [pixel, setPixel] = useState({ px: 0, py: 0 })
-  const { filtro, lineas } = filtroPintado(controles.filtro, sistema, pixel.px, pixel.py)
-  // Cambiar el filtro con el juego abierto queda en el registro (v0.56.1): «Juego abierto» solo dice el
-  // de al abrir, y las medidas de «Rendimiento» que vengan después son ya con el nuevo
-  const filtroAnotado = useRef('')
+  // Efecto retro (v0.205.0): cambiarlo con el juego abierto queda en el registro; «Juego abierto» solo dice el de al abrir
+  const retro = controles.retro && conRetro(sistema)
+  const retroAnotado = useRef<boolean | null>(null)
   useEffect(() => {
-    const clave = `${controles.filtro}|${controles.intensidadFiltro}`
-    if (filtroAnotado.current && filtroAnotado.current !== clave) {
-      registrar('info', 'Filtro cambiado', { filtro: controles.filtro, pintado: filtro, intensidadFiltro: controles.intensidadFiltro })
-    }
-    filtroAnotado.current = clave
-  }, [controles.filtro, controles.intensidadFiltro, filtro])
+    if (retroAnotado.current !== null && retroAnotado.current !== retro) registrar('info', 'Efecto retro cambiado', { retro })
+    retroAnotado.current = retro
+  }, [retro])
   // Pantallas de DS (v0.17.0): en «libro», la columna de botones del modo una mano, en el lado libre
   // Las de 3DS (v0.89.0) las coloca el núcleo en su lienzo (`ponerPantallas3ds`); aquí, para el mando y los estilos
   // Qué mando es (v0.91.0) y qué hace cada botón en este juego. El Kishi y los que se enganchan al iPhone, con
@@ -626,9 +620,7 @@ export function Juego({ id, reanudar, cargar, alSalir }: Props) {
           ...(conMejora(juego.sistema) ? { mejora: c.mejoraImagen } : {}),
           // Panorámico (v0.180.0)
           ...(panoramicoDe(c.panoramico, juego.sistema) !== 'no' ? { panoramico: panoramicoDe(c.panoramico, juego.sistema) } : {}),
-          // Filtro de imagen elegido (v0.54.2): las líneas y la rejilla cambian cómo se ve la imagen
-          filtro: c.filtro,
-          intensidadFiltro: c.intensidadFiltro,
+          ...(conRetro(juego.sistema) ? { retro: c.retro } : {}),
           // Saturn (v0.54.0): con la BIOS del usuario o con la emulada, que falla en muchos juegos
           ...(juego.sistema === 'saturn' ? { bios: biosSaturn ? 'propia' : 'emulada' } : {}),
           // Mega CD (v0.75.0): la región del disco y las BIOS que hay
@@ -1460,12 +1452,8 @@ export function Juego({ id, reanudar, cargar, alSalir }: Props) {
       const h = Math.floor(w / aspecto)
       c.style.width = `${w}px`
       c.style.height = `${h}px`
-      // Tamaño de un píxel del juego en pantalla, para los filtros de imagen
-      imagen.current?.style.setProperty('--px', `${w / nativo.ancho}px`)
-      imagen.current?.style.setProperty('--py', `${h / nativo.alto}px`)
       const puntos = window.devicePixelRatio || 1
       setEnPantalla((p) => (p.ancho === Math.round(w * puntos) && p.alto === Math.round(h * puntos) ? p : { ancho: Math.round(w * puntos), alto: Math.round(h * puntos) }))
-      setPixel((p) => (p.px === w / nativo.ancho && p.py === h / nativo.alto ? p : { px: w / nativo.ancho, py: h / nativo.alto }))
     }
     ajustar()
     const ro = new ResizeObserver(ajustar)
@@ -1476,7 +1464,7 @@ export function Juego({ id, reanudar, cargar, alSalir }: Props) {
   return (
     <div className={`giro ${girada ? `girada ${ajustes.girarPantalla}` : ''}`} data-giro={girada ? (ajustes.girarPantalla === 'derecha' ? 90 : -90) : 0}>
     <div
-      className={`juego ${controles.nitido && !siempreSuave(sistema, controles) ? '' : 'suave'} ${unaMano && !conducir ? 'una-mano' : ''} ${conducir ? 'conducir' : ''} ${controles.pantallaGrande ? 'grande' : ''} ${mando.jrpg && !conducir ? 'jrpg' : ''} ${conMando ? 'con-mando' : ''} ${tapado ? 'tapado' : ''} ${soloImagen ? 'solo-imagen' : ''}`}
+      className={`juego ${controles.nitido && !siempreSuave(sistema, controles) && !(retro && tipoRetro(sistema) === 'tele') ? '' : 'suave'} ${unaMano && !conducir ? 'una-mano' : ''} ${conducir ? 'conducir' : ''} ${controles.pantallaGrande ? 'grande' : ''} ${mando.jrpg && !conducir ? 'jrpg' : ''} ${conMando ? 'con-mando' : ''} ${tapado ? 'tapado' : ''} ${soloImagen ? 'solo-imagen' : ''}`}
       onPointerDownCapture={(e) => {
         // En la DS y la 3DS, la imagen es la pantalla táctil y se toca para jugar (v0.51.8): solo fuera de ella. Se
         // mira el sitio y no lo tocado (v0.91.0), porque la capa de los botones está encima de la imagen
@@ -1495,11 +1483,9 @@ export function Juego({ id, reanudar, cargar, alSalir }: Props) {
       data-testid="juego"
     >
       <div ref={zona} className="zona-pantalla">
-        <span ref={imagen} className={`imagen ${filtro === 'retro' ? 'retro' : ''}`}>
+        <span ref={imagen} className="imagen">
           <canvas ref={lienzo} width={240} height={160} aria-label="Pantalla del juego" data-testid="pantalla" />
-          {filtro !== 'ninguno' && (
-            <span className={`filtro ${filtro} ${lineas ? '' : 'sin-lineas'}`} data-intensidad={controles.intensidadFiltro} data-testid="filtro" aria-hidden />
-          )}
+          {retro && <EfectoRetro sistema={sistema} enPantalla={enPantalla} nativo={nativo} />}
           {/* Avance rápido a la vista (v0.46.0): con ratos largos, que no se quede puesto sin darse cuenta */}
           {/* Con el mando que tapa la pantalla, el menú en la esquina de la imagen (v0.52.0) */}
           {tapado && (

@@ -166,7 +166,7 @@ describe('pantalla y botones por juego', () => {
 describe('pantalla y mando, cada uno por su lado', () => {
   it('volver a los ajustes generales de pantalla no toca los botones, y al revés', () => {
     cambiarAjustes({ mandos: {} })
-    cambiarMandoJuego('j', { filtro: 'lcd', nitido: false, escalaMando: 1.3 })
+    cambiarMandoJuego('j', { retro: true, nitido: false, escalaMando: 1.3 })
     expect(tieneControlesPropios(leerAjustes(), 'j', CLAVES_PANTALLA)).toBe(true)
     usarControlesGenerales('j', CLAVES_PANTALLA)
     expect(leerAjustes().mandos.j).toEqual({ escalaMando: 1.3 })

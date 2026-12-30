@@ -246,13 +246,10 @@ export interface Ajustes {
     respuesta?: RespuestaPalanca
   }
   /**
-   * Filtro de imagen (v0.15.0): ninguno, el de la consola (rejilla en las portátiles, líneas en las de
-   * sobremesa), rejilla LCD, líneas de TV o, desde la v0.55.0, «tele retro» (líneas, puntos de color de la
-   * pantalla y bordes y esquinas oscurecidos). Lo que se pinta lo decide `filtroPintado`
+   * Efecto retro (v0.205.0): la imagen como en su época, tele de tubo o rejilla de una portátil según la consola (retro.ts).
+   * Hasta la v0.204.0, cuatro filtros (`filtro`) con tres intensidades
    */
-  filtro: 'ninguno' | 'consola' | 'lcd' | 'tv' | 'retro'
-  /** Lo marcado que se ve el filtro (v0.55.0): «suave» es el de antes de la v0.55.0 */
-  intensidadFiltro: 'suave' | 'media' | 'fuerte'
+  retro: boolean
   /** Emulación en un hilo aparte (v0.31.0). Solo para descartar problemas: desactivada, va en el principal */
   emulacionEnHilo: boolean
   /** 30 imágenes por segundo (v0.28.0): el juego va a su velocidad, pero se dibuja la mitad de veces */
@@ -392,8 +389,7 @@ export const POR_DEFECTO: Ajustes = {
   enLineaPs2: true,
   esperasEePs2: true,
   mandoFisico: { porEtiqueta: false, ocultarBotones: true },
-  filtro: 'ninguno',
-  intensidadFiltro: 'media',
+  retro: false,
   limite30: false,
   ahorroCalor: true,
   ahorroTodos: false,
@@ -425,12 +421,20 @@ function cargar(): Ajustes {
         leidos.migradoResolucion = true
       }
       if (!leidos.migradoHilo3ds) Object.assign(leidos, { hiloDibujo3ds: true, migradoHilo3ds: true })
+      for (const x of [leidos, ...Object.values(leidos.mandos ?? {})]) deFiltroARetro(x as Record<string, unknown>)
       return { ...POR_DEFECTO, ...leidos }
     }
   } catch {
     // sin almacenamiento
   }
   return { ...POR_DEFECTO }
+}
+
+/** v0.205.0: los cuatro filtros de imagen, en el interruptor «Efecto retro»; vale para lo general y para lo de cada juego */
+function deFiltroARetro(x: Record<string, unknown>): void {
+  if (typeof x.filtro === 'string') x.retro ??= x.filtro !== 'ninguno'
+  delete x.filtro
+  delete x.intensidadFiltro
 }
 
 export function leerAjustes(): Ajustes {

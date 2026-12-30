@@ -3745,62 +3745,47 @@ test('seguir jugando: el último juego en grande y los demás recientes a su lad
   await expect(page.getByTestId('juego')).toHaveAttribute('data-sistema', 'snes')
 })
 
-test('filtro de imagen: según la consola, rejilla en GBA y líneas en Super Nintendo, por juego', async ({ page }) => {
-  await page.goto('/')
-  await anadir(page, 'prueba.gba')
-  await page.getByRole('button', { name: /prueba.*Game Boy Advance/i }).click()
-  await expect(page.getByText('Cargando…')).toBeHidden()
-  await expect(page.getByTestId('filtro')).toHaveCount(0)
-  await page.getByRole('button', { name: 'Menú', exact: true }).click()
-  await page.getByRole('button', { name: /^Pantalla/ }).click()
-  await page.getByRole('radiogroup', { name: 'Filtro de imagen' }).getByRole('radio', { name: 'Consola' }).click()
-  await page.getByRole('button', { name: 'Volver al menú' }).click()
-  await page.getByRole('button', { name: 'Seguir jugando' }).click()
-  const filtro = page.getByTestId('filtro')
-  await expect(filtro).toHaveClass(/lcd/)
-  // La capa cubre la imagen justo y no tapa los toques
-  const [f, l] = [(await filtro.boundingBox())!, (await page.getByTestId('pantalla').boundingBox())!]
-  expect(Math.abs(f.width - l.width)).toBeLessThan(1)
-  expect(Math.abs(f.height - l.height)).toBeLessThan(1)
-  expect(await filtro.evaluate((e) => getComputedStyle(e).pointerEvents)).toBe('none')
-  // Intensidad «Media» por defecto (v0.55.0)
-  await expect(filtro).toHaveAttribute('data-intensidad', 'media')
-  await pulsar(page, 'A')
-  await expect.poll(() => colorCentral(page)).toEqual([0, 251, 0])
-})
-
-test('filtro tele retro con tres intensidades, esquinas redondeadas y sin tapar los toques (v0.55.0)', async ({ page }) => {
-  await page.goto('/')
-  await anadir(page, 'prueba.sfc')
-  await page.getByRole('button', { name: /prueba.*Super Nintendo/i }).click()
-  await expect(page.getByText('Cargando…')).toBeHidden()
-  await page.getByRole('button', { name: 'Menú', exact: true }).click()
-  await page.getByRole('button', { name: /^Pantalla/ }).click()
-  // Sin filtro, no hay intensidad que elegir
-  await expect(page.getByRole('radiogroup', { name: 'Intensidad del filtro' })).toHaveCount(0)
-  await page.getByRole('radiogroup', { name: 'Filtro de imagen' }).getByRole('radio', { name: 'Retro' }).click()
-  await page.getByRole('radiogroup', { name: 'Intensidad del filtro' }).getByRole('radio', { name: 'Fuerte' }).click()
-  await page.getByRole('button', { name: 'Volver al menú' }).click()
-  await page.getByRole('button', { name: 'Seguir jugando' }).click()
-  const filtro = page.getByTestId('filtro')
-  await expect(filtro).toHaveClass(/retro/)
-  await expect(filtro).not.toHaveClass(/sin-lineas/)
-  await expect(filtro).toHaveAttribute('data-intensidad', 'fuerte')
-  const estilo = await filtro.evaluate((e) => {
-    const antes = getComputedStyle(e, '::before')
-    return { radio: getComputedStyle(e.parentElement!).borderTopLeftRadius, mezcla: antes.mixBlendMode, opacidad: antes.opacity, toques: getComputedStyle(e).pointerEvents }
-  })
-  expect(estilo.radio).not.toBe('0px')
-  expect(estilo).toMatchObject({ mezcla: 'multiply', opacidad: '0.38', toques: 'none' })
-  // La imagen se sigue viendo y los botones responden debajo del filtro
-  await pulsar(page, 'A')
-  const [r, g, b] = await colorCentral(page)
-  expect(g).toBeGreaterThan(r + 40)
-  expect(g).toBeGreaterThan(b + 40)
-  // Cambiarlo con el juego abierto queda en el registro (v0.56.1)
-  await expect
-    .poll(() => page.evaluate(() => (JSON.parse(localStorage.getItem('puchiemulator-registro') ?? '[]') as { m: string; x?: string }[]).filter((e) => e.m === 'Filtro cambiado').at(-1)?.x ?? ''))
-    .toContain('"filtro":"retro","pintado":"retro","intensidadFiltro":"fuerte"')
+test('efecto retro: rejilla en GBA y tele en Super Nintendo, por juego, encima de la imagen y sin tapar los toques (v0.205.0)', async ({ page }) => {
+  const activar = async () => {
+    await page.getByRole('button', { name: 'Menú', exact: true }).click()
+    await page.getByRole('button', { name: /^Pantalla/ }).click()
+    await expect(page.getByRole('radiogroup', { name: 'Filtro de imagen' })).toHaveCount(0)
+    await page.getByRole('switch', { name: 'Efecto retro' }).click()
+    await page.getByRole('button', { name: 'Volver al menú' }).click()
+    await page.getByRole('button', { name: 'Seguir jugando' }).click()
+  }
+  const efecto = page.getByTestId('efecto-retro')
+  for (const [fichero, consola, tipo, lineas] of [['prueba.gba', 'Game Boy Advance', 'lcd', '160'], ['prueba.sfc', 'Super Nintendo', 'tele', '224']] as const) {
+    await page.goto('/')
+    await anadir(page, fichero)
+    await page.getByRole('button', { name: new RegExp(`prueba.*${consola}`, 'i') }).click()
+    await expect(page.getByText('Cargando…')).toBeHidden()
+    // Lo del otro juego no pasa a este
+    await expect(efecto).toHaveCount(0)
+    await activar()
+    await expect(efecto).toHaveAttribute('data-tipo', tipo)
+    await expect(efecto).toHaveAttribute('data-lineas', lineas)
+    // Cubre la imagen justo, punto a punto de la pantalla, y no recoge toques
+    const [f, l] = [(await efecto.boundingBox())!, (await page.getByTestId('pantalla').boundingBox())!]
+    expect(Math.abs(f.width - l.width)).toBeLessThan(1)
+    expect(Math.abs(f.height - l.height)).toBeLessThan(1)
+    const c = await efecto.evaluate((e: HTMLCanvasElement) => {
+      const d = e.getContext('2d')!.getImageData(0, 0, e.width, e.height).data
+      return { ancho: e.width / devicePixelRatio, toques: getComputedStyle(e).pointerEvents, esquina: d[3], alfas: new Set(d.filter((_, i) => i % 4 === 3)).size }
+    })
+    expect(Math.abs(c.ancho - l.width)).toBeLessThan(1)
+    expect(c.toques).toBe('none')
+    expect(c.alfas).toBeGreaterThan(2)
+    if (tipo === 'tele') expect(c.esquina).toBe(255)
+    // El juego se sigue viendo y responde debajo
+    await pulsar(page, 'A')
+    await expect.poll(async () => { const [r, g, b] = await colorCentral(page); return g > r + 40 && g > b + 40 }).toBe(true)
+    // Cambiarlo con el juego abierto queda en el registro
+    await expect.poll(() => page.evaluate(() => localStorage.getItem('puchiemulator-registro') ?? '')).toContain('Efecto retro cambiado')
+    await page.mouse.up()
+    await page.getByRole('button', { name: 'Menú', exact: true }).click()
+    await page.getByRole('button', { name: 'Salir' }).click()
+  }
 })
 
 test('modo noche: se enciende en el menú, oscurece la pantalla sin tapar los toques y se recuerda', async ({ page }) => {
@@ -4048,7 +4033,7 @@ test('pantalla, aparte del mando: por juego y con solo las opciones de su consol
   await page.getByRole('button', { name: 'Menú', exact: true }).click()
   await page.getByRole('button', { name: /^Mando/ }).click()
   await expect(page.getByRole('switch', { name: 'Pantalla lo más grande posible' })).toHaveCount(0)
-  await expect(page.getByRole('radiogroup', { name: 'Filtro de imagen' })).toHaveCount(0)
+  await expect(page.getByRole('switch', { name: 'Efecto retro' })).toHaveCount(0)
   await page.getByRole('button', { name: 'Volver al menú' }).click()
   await page.getByRole('button', { name: 'Salir a la biblioteca' }).click()
 

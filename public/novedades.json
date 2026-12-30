@@ -1,5 +1,15 @@
 [
   {
+    "version": "0.205.0",
+    "fecha": "30/12/2026",
+    "cambios": [
+      "Efecto retro: un solo interruptor en Pantalla en lugar de cuatro filtros con tres intensidades.",
+      "En las consolas de sobremesa, la imagen se ve como en una tele de tubo, y en las portátiles, con la rejilla de su pantalla.",
+      "Ahora se nota también en PlayStation 2, GameCube, Nintendo 64 y Dreamcast. En la 3DS y la PS Vita no se ofrece: sus pantallas ya eran finas.",
+      "Si tenías un filtro puesto en un juego, ese juego tiene ya el efecto retro."
+    ]
+  },
+  {
     "version": "0.204.0",
     "fecha": "30/12/2026",
     "cambios": [

@@ -1,5 +1,15 @@
 # Cambios
 
+## 0.205.0 (30/12/2026)
+
+«Efecto retro», pedido por el usuario el 30/12: solo el filtro «Retro» hacía algo en los juegos que más usa, y quiere «que se vea como se veía originalmente», sin tantas opciones.
+
+- Un interruptor en Pantalla, por juego y en general, en lugar de cuatro filtros con tres intensidades. En las consolas de sobremesa, una tele de tubo: una línea por fila del juego, los puntos de color, los bordes algo más oscuros y las esquinas redondeadas. En las portátiles, la rejilla de su pantalla.
+- Se ve también en PlayStation 2, GameCube, Nintendo 64, Dreamcast y en los juegos de PlayStation y Saturn a 480 líneas: 240 líneas, como en una tele. Antes, «Consola», «LCD» y «Tele» no pintaban nada ahí. En la 3DS y la PS Vita no se ofrece.
+- Las líneas se calculan punto a punto de la pantalla del iPhone (`retro.ts`), sin rayas desiguales. Es una imagen fija que se hace una vez, al abrir o al girar, y ya no lleva mezclas ni recortes sobre la imagen del juego.
+- Quien tuviera cualquiera de los filtros tiene ahora el efecto, en general o en ese juego.
+- Con el efecto de tele, la imagen va suavizada aunque estén activados los píxeles nítidos.
+
 ## 0.204.0 (30/12/2026)
 
 PlayStation 2 y GameCube, con el registro de 22 minutos de Jak and Daxter del usuario del 30/12 (v0.202.0): 49,7 imágenes por segundo de 50, y al cerrar el juego un hilo que no moría, con los 307 MB de la consola. La app se reinició medio minuto después; que fuera por eso es probable, no seguro.
