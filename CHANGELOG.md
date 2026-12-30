@@ -1,5 +1,15 @@
 # Cambios
 
+## 0.201.0 (30/12/2026)
+
+Los pendientes de fuera de la app salen solos de su lista al añadir ese juego a la app, pedido por el usuario el 30/12.
+
+- Al añadir un juego que estaba pendiente fuera de la app, sale de esa lista sin preguntar si se llama igual y estaba apuntado en la misma consola o sin plataforma. Los nombres se comparan sin región, artículos, acentos ni signos, y «VII» es «7». El aviso lo dice y lleva «Devolver».
+- Si estaba apuntado en otra plataforma (un «Resident Evil 4» de PlayStation 5 y el de GameCube) o con el nombre a medias (sin el subtítulo o sin el principio), se pregunta antes. Con varios, se quitan todos o se decide uno a uno.
+- Su comentario y su nota de la crítica pasan al juego de la app si allí no los hay. Nunca pisan lo que ya estaba.
+- Lo que se está jugando, se ha terminado o se ha dejado fuera de la app no se toca.
+- «Mis juegos», Fuera de la app, ofrece quitar los que ya estaban en los dos sitios.
+
 ## 0.200.0 (30/12/2026)
 
 Nintendo 3DS con menos trabajo para el procesador y menos parones en los menús, con el registro y los estados de Super Smash Bros. del usuario del 30/12 (v0.199.0: a 60 imágenes por segundo en combate a x1,25 y x1,5, y a 53 en los menús, con 106 fotogramas perdidos). Es el primer juego comercial de esa consola que se ha podido ejecutar aquí. Núcleo de Nintendo 3DS recompilado.

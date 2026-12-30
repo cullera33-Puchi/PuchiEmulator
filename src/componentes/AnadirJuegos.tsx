@@ -18,6 +18,7 @@ import { CONSOLAS_APP, consolaDe, type Consola } from '../lib/sistemas'
 import { deOtraVersion, juegosParaElPack } from '../lib/texturasPsp'
 import { leerBlob } from '../lib/zipFichero'
 import { useInterfaz } from './Interfaz'
+import { useQuitarPendientes } from './QuitarPendientes'
 import { datosDelPack, motivoDelFallo, prepararParaElPack } from './TexturasHd'
 
 /** «2», «2 y 3», «2, 3 y 4» */
@@ -32,7 +33,8 @@ const discosTexto = (n: number[]) => `${n.length === 1 ? 'el disco' : 'los disco
 const primeros = (lista: string[]) => (lista.length > 3 ? [...lista.slice(0, 3), `y ${lista.length - 3} más`] : lista)
 
 export function useAnadirJuegos(alTerminar: () => void | Promise<void>, desde?: Consola) {
-  const { avisar, confirmar, elegir } = useInterfaz()
+  const { avisar, confirmar, elegir, hayAvisoConBoton } = useInterfaz()
+  const quitarPendientes = useQuitarPendientes()
   const selector = useRef<HTMLInputElement>(null)
   const [anadiendo, setAnadiendo] = useState<string | null>(null)
   /** A la biblioteca sin copiar los juegos, que se quedan en iCloud (v0.125.0) */
@@ -72,7 +74,10 @@ export function useAnadirJuegos(alTerminar: () => void | Promise<void>, desde?: 
     const necesitan: string[] = []
     /** Los que vuelven de iCloud */
     const vuelven: Juego[] = []
+    /** Para quitarlos de los pendientes de fuera (v0.201.0): también uno que ya estaba y se vuelve a elegir */
+    const enLaApp: Juego[] = []
     const contar = (r: ResultadoAnadir, nombre: string) => {
+      if ('juego' in r) enLaApp.push(r.juego)
       if (r.tipo === 'bios') biosNeoGeo = true
       else if (r.tipo === 'no-reconocido' && r.motivo) motivos.push(`«${nombre}» no se ha añadido: ${r.motivo}`)
       else if (r.tipo === 'nuevo') {
@@ -338,6 +343,7 @@ export function useAnadirJuegos(alTerminar: () => void | Promise<void>, desde?: 
     if (selector.current) selector.current.value = ''
     registrar('info', 'Juegos añadidos', { ...(sinDescargar ? { sinDescargar } : {}), nuevos, repetidos, fallidos: fallidos.length, discos: discos.length, juntados: juntados.length })
     await alTerminar()
+    const quitados = await quitarPendientes(enLaApp)
     const partes: string[] = []
     if (nuevos) {
       // Se dice a qué consola han ido si no es la que se está viendo
@@ -349,6 +355,7 @@ export function useAnadirJuegos(alTerminar: () => void | Promise<void>, desde?: 
     if (vuelven.length) partes.push(vuelven.length < 3 ? vuelven.map((j) => `«${j.nombre}» vuelve a estar en el iPhone`).join(', ') : `${vuelven.length} juegos vuelven a estar en el iPhone`)
     const sinTraer = estos ? (await listarJuegos()).filter((j) => estos.has(j.id) && j.enNube) : []
     if (sinTraer.length) partes.push(`${sinTraer.length === 1 ? `«${sinTraer[0].nombre}» no está` : `${sinTraer.length} de los marcados no están`} en ${cuantos === 1 ? 'ese fichero' : 'esos ficheros'}`)
+    if (quitados) partes.push(quitados.texto)
     partes.push(...primeros(juntados), ...primeros(deTexturas))
     if (biosNeoGeo) partes.push('BIOS de Neo Geo guardada: ya puedes jugar a sus juegos')
     partes.push(...primeros(necesitan), ...primeros(motivos))
@@ -362,12 +369,14 @@ export function useAnadirJuegos(alTerminar: () => void | Promise<void>, desde?: 
       return
     }
     // Con discos que faltan, el aviso dura más (12 s) y se cierra con «Vale»
-    avisar(texto.charAt(0).toUpperCase() + texto.slice(1), faltan.length || necesitan.length || motivos.length || deTexturas.length || sinTraer.length ? { texto: 'Vale', fn: () => undefined } : undefined)
+    avisar(texto.charAt(0).toUpperCase() + texto.slice(1), quitados ? { texto: 'Devolver', fn: () => void quitados.deshacer().catch(() => avisar('No se ha podido devolver')) } : faltan.length || necesitan.length || motivos.length || deTexturas.length || sinTraer.length ? { texto: 'Vale', fn: () => undefined } : undefined)
     // Carátulas de los nuevos, por detrás
     if (nuevos && leerAjustes().caratulasAuto) {
       const r = await buscarCaratulasPendientes()
       if (r.puestas) {
         await alTerminar()
+        // Que no se lleve el «Devolver» de los pendientes
+        while (quitados && hayAvisoConBoton()) await new Promise((s) => setTimeout(s, 300))
         avisar(r.puestas === 1 ? 'Carátula puesta' : plural(r.puestas, 'carátula puesta', 'carátulas puestas'))
       }
     }

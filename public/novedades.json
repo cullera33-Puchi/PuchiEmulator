@@ -1,5 +1,15 @@
 [
   {
+    "version": "0.201.0",
+    "fecha": "30/12/2026",
+    "cambios": [
+      "Cuando añades a la app un juego que tenías pendiente fuera, sale solo de esa lista. El aviso te lo dice, y con «Devolver» lo dejas como estaba.",
+      "Si lo tenías apuntado en otra plataforma, por ejemplo la versión de PlayStation 5, o con el nombre a medias, te pregunta antes.",
+      "El comentario que le hubieras puesto, su nota de Metacritic y su duración pasan al juego de la app.",
+      "En Estadísticas, «Mis juegos», tienes un botón para quitar de golpe los que ya estaban en los dos sitios."
+    ]
+  },
+  {
     "version": "0.200.0",
     "fecha": "30/12/2026",
     "cambios": [

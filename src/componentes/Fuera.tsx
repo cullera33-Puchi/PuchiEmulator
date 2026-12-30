@@ -11,6 +11,7 @@ import { ajustarNota, esFinal } from '../lib/notaJuego'
 import { claveDia } from '../lib/estadisticas'
 import { plural } from '../lib/formato'
 import { ESTADOS_FUERA, idNuevo, leerListaFuera, lugarDe, MAXIMO_HORAS, MAXIMO_NOMBRE, MAXIMO_PLATAFORMA, PLATAFORMAS_APP, PLATAFORMAS_FUERA, PLATAFORMAS_HABITUALES, plataformaDe, repartirFuera, textoFecha } from '../lib/fuera'
+import { pasarALaApp, pendientesEnLaApp } from '../lib/pendientes'
 import { ponerPortadas, quitarPortadas } from '../lib/portadas'
 import { registrar } from '../lib/registro'
 import { DatosCortos, PanelCritica } from './Critica'
@@ -425,6 +426,18 @@ export function FueraDeLaApp({ juegos, fuera, diario, critica, caratulas, alAbri
     return () => void (montado.current = false)
   }, [])
   const { pendientes, sinPlataforma } = useMemo(() => repartirFuera(fuera), [fuera])
+  // Los que ya estaban en los dos sitios antes de la v0.201.0, o han vuelto con una copia: los nuevos salen solos al añadirlos
+  const enLaApp = useMemo(() => pendientesEnLaApp(fuera, juegos).seguros, [fuera, juegos])
+  const quitarRepetidos = async () => {
+    try {
+      const deshacer = await pasarALaApp(enLaApp)
+      await alCambiar()
+      avisar(plural(enLaApp.length, 'quitado de pendientes', 'quitados de pendientes'), { fn: () => void deshacer().then(alCambiar) })
+    } catch (e) {
+      registrar('error', 'No se han podido quitar los pendientes que ya están en la app', (e as Error)?.message)
+      avisar('No se han podido quitar')
+    }
+  }
   const sinCaratula = fuera.filter((j) => !caratulas.has(j.id))
   const visibles = todos ? pendientes : pendientes.slice(0, A_LA_VISTA)
 
@@ -480,6 +493,15 @@ export function FueraDeLaApp({ juegos, fuera, diario, critica, caratulas, alAbri
         </div>
       )}
       <div className="lista">
+        {enLaApp.length > 0 && (
+          <>
+            <button className="fila justify-between gap-3" onClick={() => void quitarRepetidos()}>
+              <span className="text-acento dark:text-acento-oscuro">Quitar de pendientes los que ya tienes en la app</span>
+              <span className="text-zinc-500">{enLaApp.length}</span>
+            </button>
+            <div className="separador" />
+          </>
+        )}
         <button className="fila text-acento dark:text-acento-oscuro" onClick={() => alAbrir('nuevo')}>
           Añadir un juego
         </button>

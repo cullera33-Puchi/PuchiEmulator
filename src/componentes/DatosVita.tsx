@@ -7,6 +7,7 @@
 import { useRef, useState } from 'react'
 import { PartesChat, PeticionChat } from './DatosChat'
 import { useInterfaz } from './Interfaz'
+import { useQuitarPendientes } from './QuitarPendientes'
 import { anadirJuegoVita, type ResultadoAnadir } from '../lib/biblioteca'
 import { sellarFecha } from '../lib/copias'
 import programaDePrueba from '../../tests/fixtures/prueba-vita.zip?url'
@@ -18,6 +19,7 @@ const mensajeDe = (e: unknown) => (e instanceof ErrorJuegoVita ? e.message : 'No
 
 export function DatosVita() {
   const { avisar, confirmar } = useInterfaz()
+  const quitarPendientes = useQuitarPendientes()
   const selector = useRef<HTMLInputElement>(null)
   const selectorCarpeta = useRef<HTMLInputElement>(null)
   const [juego, setJuego] = useState<JuegoVita | null>(null)
@@ -86,7 +88,9 @@ export function DatosVita() {
         (j) => confirmar({ titulo: `«${j.nombre}» ya está en la biblioteca`, mensaje: '¿Cambiar su copia por esta? Tu partida se conserva.', aceptar: 'Cambiar la copia' }),
       )
       if (r.tipo === 'no-reconocido' && r.motivo) setError(`No se ha añadido: ${r.motivo}.`)
-      avisar(r.tipo === 'sustituido' ? `Copia cambiada${r.sinTraduccion ? '. Vuelve a añadir su traducción, que era para la de antes' : ''}` : r.tipo === 'repetido' ? 'Ya estaba en la biblioteca de PS Vita' : r.tipo === 'nuevo' ? 'Añadido a la biblioteca de PS Vita' : 'No se ha podido añadir')
+      const quitados = 'juego' in r ? await quitarPendientes([r.juego]) : null
+      const texto = r.tipo === 'sustituido' ? `Copia cambiada${r.sinTraduccion ? '. Vuelve a añadir su traducción, que era para la de antes' : ''}` : r.tipo === 'repetido' ? 'Ya estaba en la biblioteca de PS Vita' : r.tipo === 'nuevo' ? 'Añadido a la biblioteca de PS Vita' : 'No se ha podido añadir'
+      avisar(quitados ? `${texto}. ${quitados.texto}` : texto, quitados ? { texto: 'Devolver', fn: () => void quitados.deshacer().catch(() => avisar('No se ha podido devolver')) } : undefined)
     } catch (e) {
       const mensaje = (e as Error).message
       setError(e instanceof ErrorJuegoVita || /no cabe|incompleto/i.test(mensaje) ? mensaje : 'No se ha podido copiar el juego.')

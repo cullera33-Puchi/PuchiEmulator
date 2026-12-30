@@ -1423,6 +1423,55 @@ test('«Explorar» en Estadísticas: todos los juegos por impacto, las dos notas
   await expect(page.getByTestId('pantalla-juego').or(page.locator('.juego'))).toBeVisible()
 })
 
+test('un juego que se añade a la app sale solo de los pendientes de fuera; en otra plataforma, se pregunta (v0.201.0)', async ({ page }, info) => {
+  await page.goto('/')
+  await page.getByRole('button', { name: /Estadísticas/ }).click()
+  await page.getByRole('radio', { name: 'Mis juegos' }).click()
+  const fuera = page.getByTestId('fuera-de-la-app')
+  const pendientes = fuera.getByTestId('fila-pendiente-fuera')
+  await fuera.getByRole('button', { name: 'Pegar una lista de juegos' }).click()
+  await page.getByRole('textbox', { name: 'Lista de juegos' }).fill('Prueba | Game Boy Advance | pendiente | - | - | - | Para el verano\nPrueba 2 | PC | pendiente\nHades | PC | pendiente')
+  await page.getByRole('button', { name: 'Añadir 3 juegos' }).click()
+  await expect(pendientes).toHaveCount(3)
+  const mias = async () => {
+    await page.getByRole('button', { name: /Estadísticas/ }).click()
+    await page.getByRole('radio', { name: 'Mis juegos' }).click()
+  }
+  const volver = () => page.locator('[data-volver]').last().click()
+  await volver()
+
+  // El mismo, en la misma consola: sale solo y se dice
+  const gba = readFileSync(rom('prueba.gba'))
+  await selector(page).setInputFiles({ name: 'Prueba (Europe).gba', mimeType: 'application/octet-stream', buffer: gba })
+  const aviso = page.getByText(/«Prueba» ya no está en tus pendientes/)
+  await expect(aviso).toBeVisible()
+  await page.screenshot({ path: info.outputPath('aviso.png') })
+  // «Devolver» lo deja como estaba, y en «Mis juegos» se ofrece quitarlo
+  await page.getByRole('button', { name: 'Devolver' }).click()
+  await expect(aviso).toHaveCount(0)
+  await mias()
+  await expect(pendientes).toHaveCount(3)
+  await page.waitForTimeout(500)
+  await page.screenshot({ path: info.outputPath('fila.png') })
+  await fuera.getByRole('button', { name: /Quitar de pendientes los que ya tienes en la app/ }).click()
+  await expect(pendientes).toHaveCount(2)
+  await expect(fuera.getByRole('button', { name: /Quitar de pendientes/ })).toHaveCount(0)
+  await volver()
+
+  // Apuntado en otra plataforma: se pregunta, y sin quitarlo se queda
+  const otra = Buffer.from(gba)
+  otra[otra.length - 1] ^= 1
+  await selector(page).setInputFiles({ name: 'Prueba 2.gba', mimeType: 'application/octet-stream', buffer: otra })
+  await expect(page.getByText('¿Quitar «Prueba 2» de tus pendientes?')).toBeVisible()
+  await page.waitForTimeout(600)
+  await page.screenshot({ path: info.outputPath('pregunta.png') })
+  await page.getByRole('button', { name: 'Quitar de pendientes' }).click()
+  await expect(page.getByText(/«Prueba 2» ya no está en tus pendientes/)).toBeVisible()
+  await mias()
+  await expect(pendientes).toHaveCount(1)
+  await expect(pendientes).toContainText('Hades')
+})
+
 test('juegos de fuera de la app: se añaden, se pega una lista de otros años y nada de lo puesto cambia; van en la copia de toda la app (v0.192.0)', async ({ page }, info) => {
   const punto = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==', 'base64')
   const buscadas: string[] = []
