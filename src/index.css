@@ -16,6 +16,9 @@
   --font-sans: ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
   --color-acento: #007aff;
   --color-acento-oscuro: #0a84ff;
+  /* Mi nota (v0.196.0): distinta del verde, el ámbar y el rojo de la crítica y del azul de los botones */
+  --color-mia: #5e5ce6;
+  --color-mia-oscuro: #7d7aff;
 }
 
 @layer base {

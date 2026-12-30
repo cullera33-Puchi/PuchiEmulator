@@ -12,7 +12,6 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { DatosCortos } from '../componentes/Critica'
 import { useAnadirJuegos } from '../componentes/AnadirJuegos'
-import { EtiquetaNota } from '../componentes/Diario'
 import { useFavoritoConMando } from '../componentes/favoritoMando'
 import { usePulsacionLarga, useVolverDeslizando } from '../componentes/gestos'
 import { Hoja, Segmentado, useInterfaz } from '../componentes/Interfaz'
@@ -56,7 +55,7 @@ interface Tiempo {
 /** Estos órdenes necesitan los datos que se pegan desde el chat */
 const DE_CRITICA: OrdenBiblioteca[] = ['critica', 'duracion', 'impacto']
 
-function Ficha({ juego, caratula, tiempo, critica, conConsola, alJugar, alOpciones, sinBoton }: { juego: Juego; caratula?: string; tiempo?: Tiempo; critica?: DatosCritica; conConsola: boolean; alJugar: () => void; alOpciones: () => void; sinBoton?: boolean }) {
+function Ficha({ juego, caratula, tiempo, nota, critica, conConsola, alJugar, alOpciones, sinBoton }: { juego: Juego; caratula?: string; tiempo?: Tiempo; nota?: number; critica?: DatosCritica; conConsola: boolean; alJugar: () => void; alOpciones: () => void; sinBoton?: boolean }) {
   const s = SISTEMAS[juego.sistema]
   const larga = usePulsacionLarga(alOpciones)
   const { fueLarga, ...gestos } = larga
@@ -106,7 +105,7 @@ function Ficha({ juego, caratula, tiempo, critica, conConsola, alJugar, alOpcion
             </button>
           )}
         </div>
-        <DatosCortos critica={critica} className="my-1 gap-1.5" />
+        <DatosCortos critica={critica} mia={nota} className="my-1 !gap-x-1.5" />
         <p className="truncate texto-11 text-zinc-500">{conConsola ? `${s.corto}, ` : ''}{tiempo?.ms ? `${duracion(tiempo.ms)}${juego.ultimaVez ? `, ${cuandoCorto(juego.ultimaVez)}` : ''}` : juego.ultimaVez ? `Jugado ${cuandoCorto(juego.ultimaVez)}` : 'Sin jugar'}</p>
       </div>
     </div>
@@ -143,9 +142,8 @@ function FilaJuego({ juego, caratula, tiempo, nota, critica, conConsola, conTama
           <span className="mt-0.5 block truncate texto-13 text-zinc-500">
             {[conConsola ? s.corto : '', NOMBRE_ESTADO[estado], tiempo?.ms ? duracionCorta(tiempo.ms) : '', juego.ultimaVez ? cuandoCorto(juego.ultimaVez) : '', conTamano ? tamano(juego.tam) : ''].filter(Boolean).join(', ')}
           </span>
-          <DatosCortos critica={critica} className="mt-1" />
+          <DatosCortos critica={critica} mia={nota} className="mt-1" />
         </span>
-        {nota !== undefined && <EtiquetaNota nota={nota} />}
         <NubeJuego juego={juego} suelta />
       </button>
       {sinBoton ? (
@@ -261,13 +259,15 @@ export function Biblioteca({ consola, alJugar, alVolver, alCambiarConsola }: Pro
   }
   // Sin ningún dato en esta biblioteca no se enseñan sus filtros, y uno que quedara puesto no puede dejarla vacía
   const hayCritica = !!juegos?.some((j) => conAlgo(critica.get(j.id)))
-  const filtroPuesto = hayCritica ? deCritica : {}
-  const textoFiltro = [filtroPuesto.minima ? `Metacritic ${filtroPuesto.minima} o más` : '', filtroPuesto.impacto ? `impacto ${filtroPuesto.impacto}${filtroPuesto.impacto < 5 ? ' o más' : ''}` : '', TRAMOS.find((t) => t.tramo === filtroPuesto.tramo)?.nombre ?? ''].filter(Boolean).join(', ')
+  // Mi nota, aparte: la hay sin haber pasado la lista a Claude (v0.196.0)
+  const hayMias = !!juegos?.some((j) => notas.has(j.id))
+  const filtroPuesto: FiltroCritica = { ...(hayCritica ? { ...deCritica, mia: undefined } : {}), ...(hayMias && deCritica.mia ? { mia: deCritica.mia } : {}) }
+  const textoFiltro = [filtroPuesto.mia ? `mi nota ${filtroPuesto.mia} o más` : '', filtroPuesto.minima ? `Metacritic ${filtroPuesto.minima} o más` : '', filtroPuesto.impacto ? `impacto ${filtroPuesto.impacto}${filtroPuesto.impacto < 5 ? ' o más' : ''}` : '', TRAMOS.find((t) => t.tramo === filtroPuesto.tramo)?.nombre ?? ''].filter(Boolean).join(', ')
   const preparada = juegos ? prepararBiblioteca(juegos, { critica, filtro: filtroPuesto, texto: busqueda, orden, inverso: ordenInverso, estado: filtro, notas, tiempos: new Map([...tiempos].map(([id, t]) => [id, t.ms])) }) : null
   // En la vista de consola, los favoritos van los primeros sin apartado propio: en horizontal ocupaba media pantalla (v0.95.0)
   const vista = preparada && vistaMando ? { favoritos: [], resto: [...preparada.favoritos, ...preparada.resto] } : preparada
   const ficha = (j: Juego) => (
-    <Ficha key={j.id} juego={j} caratula={caratulas.get(j.id)} tiempo={tiempos.get(j.id)} critica={critica.get(j.id)} conConsola={todas} alJugar={() => jugar(j, conEstado.has(j.id))} alOpciones={() => void opciones.abrir(j)} sinBoton={vistaMando} />
+    <Ficha key={j.id} juego={j} caratula={caratulas.get(j.id)} tiempo={tiempos.get(j.id)} nota={notas.get(j.id)} critica={critica.get(j.id)} conConsola={todas} alJugar={() => jugar(j, conEstado.has(j.id))} alOpciones={() => void opciones.abrir(j)} sinBoton={vistaMando} />
   )
 
   const grupo = (l: Juego[], conMargen = false) =>
@@ -462,7 +462,13 @@ export function Biblioteca({ consola, alJugar, alVolver, alCambiarConsola }: Pro
         </>
       )}
 
-      <Hoja abierta={ordenando} alCerrar={() => setOrdenando(false)} titulo={hayCritica ? 'Ordenar y filtrar' : 'Ordenar los juegos'}>
+      <Hoja abierta={ordenando} alCerrar={() => setOrdenando(false)} titulo={hayCritica || hayMias ? 'Ordenar y filtrar' : 'Ordenar los juegos'}>
+        {hayMias && (
+          <div className="mb-5">
+            <p className="cabecera-grupo">Mi nota</p>
+            <Segmentado etiqueta="Mi nota" valor={filtroPuesto.mia ?? 0} opciones={[[0, 'Todas'], ...[...NOTAS_MINIMAS].reverse().map((n) => [n, `${n} o más`] as [number, string])]} alCambiar={(n) => filtrar({ ...filtroPuesto, mia: n || undefined })} />
+          </div>
+        )}
         {hayCritica && (
           <div className="mb-5">
             <p className="cabecera-grupo">Nota de Metacritic</p>
@@ -474,7 +480,7 @@ export function Biblioteca({ consola, alJugar, alVolver, alCambiarConsola }: Pro
             <p className="pie-grupo">Un juego sin el dato no sale al filtrar por él. La duración es la de la historia principal.</p>
           </div>
         )}
-        {hayCritica && <p className="cabecera-grupo">Orden</p>}
+        {(hayCritica || hayMias) && <p className="cabecera-grupo">Orden</p>}
         <div className="lista" role="radiogroup" aria-label="Ordenar los juegos">
           {ORDENES.filter((o) => hayCritica || !DE_CRITICA.includes(o.orden)).map((o, i) => (
             <div key={o.orden}>

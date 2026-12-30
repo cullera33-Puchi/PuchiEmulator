@@ -14,6 +14,7 @@ import {
   type Juego,
 } from './almacen'
 import { anadirFichero, estadoDe, quitarDeLaBiblioteca } from './biblioteca'
+import { dePuntos, puntos } from './notaJuego'
 import { crearArchivo, importarArchivo, importarCopia, prepararCopia } from './copias'
 import {
   ajustarNota,
@@ -51,21 +52,20 @@ const anadir = async (nombre = 'prueba.gba'): Promise<Juego> => {
 }
 
 describe('la nota', () => {
-  it('va de 0 a 10, de cuarto en cuarto de punto', () => {
-    expect(ajustarNota(7.3)).toBe(7.25)
-    expect(ajustarNota(7.38)).toBe(7.5)
+  it('se guarda de 0 a 10, y una de las de antes no cambia', () => {
+    expect(ajustarNota(7.3)).toBe(7.3)
+    expect(ajustarNota(8.25)).toBe(8.25)
     expect(ajustarNota(-2)).toBe(0)
     expect(ajustarNota(11)).toBe(10)
     expect(ajustarNota(Number.NaN)).toBe(0)
   })
 
-  it('se escribe con coma y sin ceros de más', () => {
-    expect(textoNota(8)).toBe('8')
-    expect(textoNota(8.5)).toBe('8,5')
-    expect(textoNota(8.25)).toBe('8,25')
-    expect(textoNota(0)).toBe('0')
-    expect(textoMedia(8.125)).toBe('8,13')
-    expect(textoMedia(7.5)).toBe('7,5')
+  it('se enseña de 0 a 100, como la de Metacritic (v0.196.0)', () => {
+    expect([0, 0.7, 8, 8.5, 8.25, 7.75, 10].map(textoNota)).toEqual(['0', '7', '80', '85', '83', '78', '100'])
+    expect(textoMedia(8.125)).toBe('81,3')
+    expect(textoMedia(7.5)).toBe('75')
+    // Cada punto, de ida y vuelta, da el mismo
+    for (let p = 0; p <= 100; p++) expect(puntos(dePuntos(p))).toBe(p)
   })
 })
 
@@ -108,7 +108,7 @@ describe('el estado de un juego y el diario van juntos', () => {
     const r = await cambiarEstado(j.id, 'terminado', 1000)
     expect(r.juego).toMatchObject({ estado: 'terminado', terminado: 1000 })
     expect(r.entrada).toEqual({ id: j.id, nombre: j.nombre, sistema: 'gba', estado: 'terminado', fecha: 1000, cambiado: expect.any(Number) as number })
-    expect((await ponerNota(j.id, 8.3))?.nota).toBe(8.25)
+    expect((await ponerNota(j.id, 8.25))?.nota).toBe(8.25)
 
     const a = await cambiarEstado(j.id, 'abandonado', 2000)
     expect(a.juego?.estado).toBe('abandonado')

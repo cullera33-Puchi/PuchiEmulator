@@ -2,10 +2,11 @@
  * La nota de la crítica, lo que dura y el impacto histórico de un juego, dibujados (v0.194.0, petición del usuario: antes eran un
  * texto seguido). En pequeño para las bibliotecas y en un panel para la ficha de cada juego.
  */
-import { Clock } from 'lucide-react'
+import { Clock, Star } from 'lucide-react'
 import type { DatosCritica } from '../lib/almacen'
 import { conAlgo, horasDe, textoCritica, textoHoras } from '../lib/critica'
 import { NOMBRE_IMPACTO } from '../lib/explorar'
+import { puntos, textoNota } from '../lib/notaJuego'
 
 /** Verde, bueno; ámbar, regular; rojo, malo. El número va siempre escrito */
 const colorDe = (nota: number) => (nota >= 75 ? 'bg-[#1b7f3b] text-white' : nota >= 50 ? 'bg-[#f5b301] text-black' : 'bg-[#c9302c] text-white')
@@ -25,6 +26,31 @@ export function InsigniaNota({ critica: d, grande }: { critica: DatosCritica; gr
   )
 }
 
+/** Mi nota, siempre del mismo color y con su estrella, para que no se confunda con la de la crítica (v0.196.0, petición del usuario) */
+export function InsigniaMia({ nota, grande }: { nota: number; grande?: boolean }) {
+  return (
+    <span
+      className={`inline-flex shrink-0 items-center justify-center bg-mia font-bold text-white tabular-nums ${grande ? 'h-11 min-w-11 gap-1 rounded-xl px-2 texto-20' : 'h-[1.45em] gap-[2px] rounded-[5px] px-1 texto-12'}`}
+      role="img"
+      aria-label={`Mi nota ${textoNota(nota)}`}
+    >
+      <Star size={grande ? 15 : 9} fill="currentColor" strokeWidth={0} aria-hidden />
+      {textoNota(nota)}
+    </span>
+  )
+}
+
+/** Las dos notas, una al lado de la otra: la de la crítica y la mía */
+export function LasNotas({ critica: d, mia }: { critica?: DatosCritica; mia?: number }) {
+  if (d?.nota === undefined && mia === undefined) return null
+  return (
+    <span className="flex shrink-0 items-center gap-1 texto-12">
+      {d && <InsigniaNota critica={d} />}
+      {mia !== undefined && <InsigniaMia nota={mia} />}
+    </span>
+  )
+}
+
 /** El impacto, de 1 a 5, en cinco barras que crecen */
 export function BarrasImpacto({ impacto, grande }: { impacto: number; grande?: boolean }) {
   return (
@@ -36,29 +62,38 @@ export function BarrasImpacto({ impacto, grande }: { impacto: number; grande?: b
   )
 }
 
-/** Los tres datos en una línea, para las listas y las carátulas */
-export function DatosCortos({ critica: d, className = '' }: { critica?: DatosCritica; className?: string }) {
-  if (!d || !conAlgo(d)) return null
+/** Las dos notas, la duración y el impacto en una línea, para las listas y las carátulas. En una carátula estrecha, en dos */
+export function DatosCortos({ critica: d, mia, className = '' }: { critica?: DatosCritica; mia?: number; className?: string }) {
+  if (!conAlgo(d) && mia === undefined) return null
   const horas = horasDe(d)
   return (
-    <span className={`flex min-w-0 items-center gap-2 overflow-hidden texto-12 text-zinc-500 ${className}`} data-testid="critica">
-      <InsigniaNota critica={d} />
-      {horas !== undefined && (
-        <span className="flex shrink-0 items-center gap-0.5 whitespace-nowrap tabular-nums" role="img" aria-label={`Dura ${textoHoras(horas)}`}>
-          <Clock size={11} strokeWidth={2.5} aria-hidden />
-          {textoHoras(horas)}
+    <span className={`flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 overflow-hidden texto-12 text-zinc-500 ${className}`} data-testid="critica">
+      <LasNotas critica={d} mia={mia} />
+      {/* Juntos: si no caben con las notas, bajan los dos */}
+      {(horas !== undefined || d?.impacto !== undefined) && (
+        <span className="flex shrink-0 items-center gap-1.5">
+          {horas !== undefined && (
+            <span className="flex shrink-0 items-center gap-0.5 whitespace-nowrap tabular-nums" role="img" aria-label={`Dura ${textoHoras(horas)}`}>
+              <Clock size={11} strokeWidth={2.5} aria-hidden />
+              {textoHoras(horas)}
+            </span>
+          )}
+          {d?.impacto !== undefined && <BarrasImpacto impacto={d.impacto} />}
         </span>
       )}
-      {d.impacto !== undefined && <BarrasImpacto impacto={d.impacto} />}
     </span>
   )
 }
 
 /** Todo lo que se sabe, en un panel, para la ficha de un juego */
-export function PanelCritica({ critica: d }: { critica?: DatosCritica }) {
-  if (!d || !conAlgo(d)) return null
+export function PanelCritica({ critica, mia }: { critica?: DatosCritica; mia?: number }) {
+  if (!conAlgo(critica) && mia === undefined) return null
+  const d: DatosCritica = critica ?? { id: '', fecha: 0 }
+  // Lo que va de la mía a la de la crítica
+  const van = mia === undefined || d.nota === undefined ? null : puntos(mia) - d.nota
   const columnas = [
-    d.nota !== undefined && { titulo: d.estimada ? 'Nota aproximada' : 'Metacritic', dibujo: <InsigniaNota critica={d} grande />, pie: d.nota >= 90 ? 'Sobresaliente' : d.nota >= 75 ? 'Muy bien recibido' : d.nota >= 50 ? 'Recepción desigual' : 'Mal recibido' },
+    d.nota !== undefined && { titulo: d.estimada ? 'Nota aproximada' : 'Metacritic', dibujo: <InsigniaNota critica={critica!} grande />, pie: d.nota >= 90 ? 'Sobresaliente' : d.nota >= 75 ? 'Muy bien recibido' : d.nota >= 50 ? 'Recepción desigual' : 'Mal recibido' },
+    mia !== undefined && { titulo: 'Mi nota', dibujo: <InsigniaMia nota={mia} grande />, pie: van === null ? 'de 0 a 100' : van === 0 ? 'Igual que la crítica' : `${Math.abs(van)} ${van > 0 ? 'más' : 'menos'} que la crítica` },
     horasDe(d) !== undefined && {
       titulo: 'Duración',
       dibujo: <span className="texto-22 font-bold tabular-nums">{textoHoras(horasDe(d)!)}</span>,

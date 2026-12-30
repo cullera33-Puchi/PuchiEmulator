@@ -87,7 +87,7 @@ export function textoParaRecomendar({ juegos, sesiones, diario, notas, critica =
   const lineas: string[] = [
     '# Mi biblioteca de juegos (PuchiEmulator)',
     '',
-    `Recomiéndame a qué jugar ahora de los juegos que tengo en la biblioteca. Mira lo que he jugado últimamente, mis notas (de 0 a 10), lo que he terminado y lo que he abandonado, la nota de Metacritic, la duración y el impacto histórico de los que los tengan, y lo que ya sepas de mis gustos.${deFuera.length ? ' Los de «Fuera de la app» los juego en otras plataformas: cuentan para mis gustos, y los pendientes también valen.' : ''} Dame tres opciones por orden, con el porqué y cuánto duran más o menos, y no me cuentes la trama.`,
+    `Recomiéndame a qué jugar ahora de los juegos que tengo en la biblioteca. Mira lo que he jugado últimamente, mis notas (de 0 a 100), lo que he terminado y lo que he abandonado, la nota de Metacritic, la duración y el impacto histórico de los que los tengan, y lo que ya sepas de mis gustos.${deFuera.length ? ' Los de «Fuera de la app» los juego en otras plataformas: cuentan para mis gustos, y los pendientes también valen.' : ''} Dame tres opciones por orden, con el porqué y cuánto duran más o menos, y no me cuentes la trama.`,
     '',
     `Datos del ${fecha(ahora)}, versión ${version} de la app. Los juegos «en iCloud» también se pueden jugar: hay que elegir su fichero.`,
   ]

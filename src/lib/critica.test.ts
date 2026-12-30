@@ -106,6 +106,11 @@ describe('ordenar y filtrar', () => {
     expect(pasaFiltro({ id: '', fecha: 1, impacto: 4 }, { impacto: 4 })).toBe(true)
     expect(pasaFiltro({ id: '', fecha: 1, impacto: 4 }, { impacto: 5 })).toBe(false)
     expect(pasaFiltro(undefined, { minima: 70 })).toBe(false)
+    // Mi nota (v0.196.0), con la de la crítica o sin ella
+    const notas = new Map([[id('a1b2c3d'), 9], [id('ffff'), 7.95]])
+    expect(nombres(prepararBiblioteca(JUEGOS, { orden: 'nota', notas, filtro: { mia: 80 } }).resto)).toEqual(['Chrono | Trigger', 'Golden Sun'].reverse())
+    expect(pasaFiltro(undefined, { mia: 70 })).toBe(false)
+    expect(pasaFiltro({ id: '', fecha: 1, nota: 95 }, { mia: 90, minima: 90 }, 8.9)).toBe(false)
   })
 
   it('el resumen de un juego', () => {

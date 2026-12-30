@@ -1,5 +1,15 @@
 [
   {
+    "version": "0.196.0",
+    "fecha": "30/12/2026",
+    "cambios": [
+      "Tu nota va ahora de 0 a 100, como la de Metacritic. Las que ya tenías se conservan: un 8,5 es un 85.",
+      "Las dos notas, una al lado de la otra: la de Metacritic en verde, ámbar o rojo, y la tuya en morado con una estrella.",
+      "Filtra por tu nota en «Explorar», en cada biblioteca y en «Todos los juegos», y combínala con las demás.",
+      "En la ficha de cada juego, cuántos puntos te separan de la crítica."
+    ]
+  },
+  {
     "version": "0.195.0",
     "fecha": "30/12/2026",
     "cambios": [

@@ -37,7 +37,7 @@ describe('el texto para que Claude recomiende', () => {
     expect(texto).toContain('## Biblioteca: 4 juegos')
     expect(linea(texto, 'última vez 28/12/2026')[0]).toBe('- Golden Sun | Game Boy Advance | favorito | 6 h en 3 partidas, 3 h los últimos 30 días, última vez 28/12/2026')
     expect(linea(texto, 'Metroid')).toEqual(['- Metroid / Fusion | Game Boy Advance | en iCloud'])
-    expect(linea(texto, 'Chrono')).toEqual(['- Chrono | Super Nintendo | terminado el 20/12/2026 | mi nota 9,25 | Metacritic 92, 23 h, 41 h al completo'])
+    expect(linea(texto, 'Chrono')).toEqual(['- Chrono | Super Nintendo | terminado el 20/12/2026 | mi nota 93 | Metacritic 92, 23 h, 41 h al completo'])
     expect(texto).toMatch(/### Jugando ahora: 1\n- Golden Sun[^\n]*\n\n### Terminados: 1\n- Chrono[^\n]*\n\n### Probados[^\n]*: 1\n- Zelda \| Game Boy Color\n\n### Pendientes[^\n]*: 1\n- Metroid/)
   })
 

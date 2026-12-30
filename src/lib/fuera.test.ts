@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 import type { JuegoFuera } from './almacen'
 import { textoParaRellenar, leerRespuesta } from './critica'
 import { ordenarDiario, resumenDiario } from './diario'
-import { conFuera, idNuevo, leerFecha, leerListaFuera, lugarDe, plataformaDe, PLATAFORMAS_FUERA, repartirFuera, siglas, textoFecha } from './fuera'
+import { conFuera, idNuevo, leerFecha, leerListaFuera, leerNota, lugarDe, plataformaDe, PLATAFORMAS_FUERA, repartirFuera, siglas, textoFecha } from './fuera'
 import { textoParaRecomendar } from './paraRecomendar'
 import { leerBusqueda, portadaSegura, urlBusqueda } from './portadas'
 import { primerTramo, resumir } from './resumen'
@@ -50,7 +50,7 @@ Mario Kart World | switch 2 | jugando
     expect(r).toMatchObject({ iguales: 0, sinPlataforma: 1, dudosas: 0, malas: 0, enApp: [], completados: [] })
     expect(r.nuevos.map(({ id: _i, anadido: _a, cambiado: _c, fecha: _f, ...j }) => j)).toEqual([
       { nombre: 'Hades', plataforma: 'PC', estado: 'terminado', nota: 9.5, precision: 'ano', horas: 60 },
-      { nombre: 'Elden Ring', estado: 'abandonado', nota: 7.25, precision: 'mes' },
+      { nombre: 'Elden Ring', estado: 'abandonado', nota: 7.3, precision: 'mes' },
       { nombre: 'Mario Kart World', plataforma: 'Nintendo Switch 2', estado: 'jugando' },
       { nombre: 'Silksong', plataforma: 'PlayStation 5', estado: 'pendiente' },
     ])
@@ -88,10 +88,13 @@ Mario Kart World | switch 2 | jugando
   })
 
   it('cuenta lo que no se entiende sin inventarlo', () => {
-    const r = leer('Hades | PC | terminado | 11 | mañana | muchas\n? | PC | terminado\nOtro | PC | quizá\nuna línea normal\nuno | dos')
+    const r = leer('Hades | PC | terminado | 110 | mañana | muchas\n? | PC | terminado\nOtro | PC | quizá\nuna línea normal\nuno | dos')
     expect(r).toMatchObject({ dudosas: 1, malas: 3 })
     expect(r.nuevos).toHaveLength(1)
     expect(Object.keys(r.nuevos[0]).sort()).toEqual(['anadido', 'cambiado', 'estado', 'id', 'nombre', 'plataforma'])
+  })
+  it('la nota, de 0 a 100 o, hasta 10, sobre 10 (v0.196.0)', () => {
+    expect(['85', '85/100', '8,5', '8.5/10', '10', '9/100', '100', '0', '11/10', 'ocho', '8 h'].map(leerNota)).toEqual([8.5, 8.5, 8.5, 8.5, 10, 0.9, 10, 0, null, null, null])
   })
   it('las horas con el punto de los millares', () => {
     expect(leer('A | PC | terminado | - | - | 1.200\nB | PC | terminado | - | - | 1.25\nC | PC | terminado | - | - | 12,5 h').nuevos.map((j) => j.horas)).toEqual([1200, 1.25, 12.5])
@@ -140,7 +143,7 @@ describe('para el chat', () => {
   it('van todos, también sin plataforma, con su nota y sus horas', () => {
     const t = textoParaRecomendar({ juegos: [], sesiones: [], diario: [], notas: [{ id: fuera[0].id, texto: 'Muy bueno', fecha: 1 }], critica: [{ id: fuera[0].id, fecha: 1, nota: 93 }], fuera }, AHORA, '1')
     expect(t).toContain('## Fuera de la app: 3 juegos')
-    expect(t).toContain('### Terminados: 1\n- Hades | PlayStation 5 | terminado en 2021 | mi nota 9,25 | Metacritic 93 | 60,5 h jugadas')
+    expect(t).toContain('### Terminados: 1\n- Hades | PlayStation 5 | terminado en 2021 | mi nota 93 | Metacritic 93 | 60,5 h jugadas')
     expect(t).toContain('### Pendientes: 1\n- Silksong | sin plataforma')
     expect(t).toContain('### Jugando ahora: 1\n- Balatro | PC')
     expect(t).toContain('- Hades: Muy bueno')

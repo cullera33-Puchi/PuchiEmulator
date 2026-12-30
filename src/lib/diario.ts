@@ -8,7 +8,7 @@ import { conEstado, estadoDe } from './biblioteca'
 import type { EntradaVista } from './fuera'
 import { ajustarNota, esFinal, type Final } from './notaJuego'
 
-export { ajustarNota, esFinal, NOTA_MAXIMA, PASO_NOTA, textoNota, type Final } from './notaJuego'
+export { ajustarNota, esFinal, textoNota, type Final } from './notaJuego'
 
 /** El estado al que vuelve un juego que deja de estar marcado, terminado o abandonado */
 const sinMarcar = (j: Juego): EstadoJuego => (j.ultimaVez ? 'probando' : 'pendiente')
@@ -115,9 +115,9 @@ export function resumenDiario(entradas: EntradaVista[], ahora = Date.now()): Res
   }
 }
 
-/** La media con dos decimales como mucho: «7,5», «8,13» */
+/** La media, de 0 a 100 y con un decimal como mucho: «75», «81,3» */
 export function textoMedia(media: number): string {
-  return String(Math.round(media * 100) / 100).replace('.', ',')
+  return String(Math.round(Number((media * 100).toFixed(4))) / 10).replace('.', ',')
 }
 
 /**

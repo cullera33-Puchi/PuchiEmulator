@@ -1,11 +1,11 @@
 /**
  * «Mis juegos» de Estadísticas (v0.153.0, pedido por el usuario): los juegos que juega de verdad, que marca él; el
- * diario de terminados y abandonados con su nota de 0 a 10, que se conserva aunque el juego se quite; y la colección
+ * diario de terminados y abandonados con su nota de 0 a 100, que se conserva aunque el juego se quite; y la colección
  * por estado. La hoja de la nota se usa también desde las opciones de cada juego.
  */
-import { ChevronRight, Star } from 'lucide-react'
+import { ChevronRight } from 'lucide-react'
 import { useEffect, useMemo, useRef, useState } from 'react'
-import type { EntradaDiario, Juego, JuegoFuera } from '../lib/almacen'
+import type { DatosCritica, EntradaDiario, Juego, JuegoFuera } from '../lib/almacen'
 import { ESTADOS, NOMBRE_ESTADO, resumenEstados } from '../lib/biblioteca'
 import {
   añoDe,
@@ -20,7 +20,6 @@ import {
   quitarDelDiario,
   resumenDiario,
   textoMedia,
-  textoNota,
   type FiltroDiario,
   type Final,
 } from '../lib/diario'
@@ -29,6 +28,7 @@ import { cuandoCorto, plural } from '../lib/formato'
 import { conFuera, esDeFuera, lugarDe, repartirFuera, siglas, type EntradaVista } from '../lib/fuera'
 import { registrar } from '../lib/registro'
 import { CONSOLAS_APP, consolaDe, SISTEMAS, type Sistema } from '../lib/sistemas'
+import { LasNotas } from './Critica'
 import { FueraDeLaApp, HojaFuera } from './Fuera'
 import { Hoja, Interruptor, Segmentado, useInterfaz } from './Interfaz'
 import { SelectorNota } from './SelectorNota'
@@ -37,16 +37,6 @@ const FINALES: [Final, string][] = [
   ['terminado', 'Terminado'],
   ['abandonado', 'Abandonado'],
 ]
-
-/** La nota como se enseña en las listas: una estrella y el número */
-export function EtiquetaNota({ nota }: { nota: number }) {
-  return (
-    <span className="flex shrink-0 items-center gap-1 texto-15 font-semibold tabular-nums" aria-label={`Nota: ${textoNota(nota)}`}>
-      <Star size={15} fill="currentColor" className="text-acento dark:text-acento-oscuro" aria-hidden />
-      {textoNota(nota)}
-    </span>
-  )
-}
 
 /** Lo que tarda en guardarse la nota mientras se arrastra: una escritura al soltar, no una por paso */
 const MS_GUARDAR = 300
@@ -170,8 +160,8 @@ function cuandoFue(e: EntradaVista, ahora: number): string {
   return cuandoCorto(e.fecha, ahora)
 }
 
-/** Un juego terminado o abandonado, con su nota o «Poner nota»; al tocarlo se abre su hoja */
-export function FilaAcabado({ entrada: e, imagen, detalle, alTocar }: { entrada: EntradaVista; imagen?: string; detalle: string[]; alTocar: () => void }) {
+/** Un juego terminado o abandonado, con la nota de la crítica y la mía o «Poner nota»; al tocarlo se abre su hoja */
+export function FilaAcabado({ entrada: e, imagen, critica, detalle, alTocar }: { entrada: EntradaVista; imagen?: string; critica?: DatosCritica; detalle: string[]; alTocar: () => void }) {
   return (
     <button className="flex w-full items-center gap-3 py-2 text-left" data-testid="fila-diario" onClick={alTocar}>
       <Caratula sistema={e.sistema} plataforma={e.plataforma} imagen={imagen} />
@@ -179,7 +169,8 @@ export function FilaAcabado({ entrada: e, imagen, detalle, alTocar }: { entrada:
         <span className="block truncate texto-15">{e.nombre || 'Juego sin nombre'}</span>
         <span className="block truncate texto-12 text-zinc-500">{detalle.filter(Boolean).join(', ')}</span>
       </span>
-      {e.nota === undefined ? <span className="shrink-0 texto-15 text-acento dark:text-acento-oscuro">Poner nota</span> : <EtiquetaNota nota={e.nota} />}
+      <LasNotas critica={critica} mia={e.nota} />
+      {e.nota === undefined && <span className="shrink-0 texto-15 text-acento dark:text-acento-oscuro">Poner nota</span>}
     </button>
   )
 }
@@ -193,6 +184,8 @@ interface Props {
   /** Los que juega fuera de la app (v0.192.0) */
   fuera: JuegoFuera[]
   caratulas: Map<string, string>
+  /** Nota de la crítica de cada juego (v0.196.0) */
+  critica: Map<string, DatosCritica>
   /** Tiempo jugado de cada juego, en ms */
   tiempos: Map<string, number>
   ahora: number
@@ -202,7 +195,7 @@ interface Props {
   alCambiarCaratulas: () => void | Promise<void>
 }
 
-function JugandoAhora({ juegos, fuera, caratulas, tiempos, ahora, alCambiar, alAbrir }: Omit<Props, 'diario' | 'alCambiarCaratulas'> & { alAbrir: (id: string) => void }) {
+function JugandoAhora({ juegos, fuera, caratulas, tiempos, ahora, alCambiar, alAbrir }: Omit<Props, 'diario' | 'critica' | 'alCambiarCaratulas'> & { alAbrir: (id: string) => void }) {
   const deFuera = useMemo(() => repartirFuera(fuera).jugando, [fuera])
   const { jugando, probando } = useMemo(() => jugandoAhora(juegos), [juegos])
   const [todos, setTodos] = useState(false)
@@ -264,7 +257,7 @@ const FILTROS: [FiltroDiario, string][] = [
   ['abandonado', 'Abandonados'],
 ]
 
-function DiarioJuegos({ juegos, diario: deLaApp, fuera, caratulas, tiempos, ahora, alCambiar, alAbrir }: Omit<Props, 'alCambiarCaratulas'> & { alAbrir: (id: string) => void }) {
+function DiarioJuegos({ juegos, diario: deLaApp, fuera, critica, caratulas, tiempos, ahora, alCambiar, alAbrir }: Omit<Props, 'alCambiarCaratulas'> & { alAbrir: (id: string) => void }) {
   const diario = useMemo(() => conFuera(deLaApp, fuera), [deLaApp, fuera])
   const [filtro, setFiltro] = useState<FiltroDiario>('todos')
   const [todos, setTodos] = useState(false)
@@ -326,6 +319,7 @@ function DiarioJuegos({ juegos, diario: deLaApp, fuera, caratulas, tiempos, ahor
                 key={e.id}
                 entrada={e}
                 imagen={caratulas.get(e.id)}
+                critica={critica.get(e.id)}
                 detalle={[`${NOMBRE_ESTADO[e.estado]} ${cuandoFue(e, ahora)}`, tiempo(tiempos.get(e.id) ?? e.ms), lugarDe(e), esDeFuera(e) || enBiblioteca.has(e.id) ? '' : 'ya no está en la biblioteca']}
                 alTocar={() => (esDeFuera(e) ? alAbrir(e.id) : setAbierta(e.id))}
               />

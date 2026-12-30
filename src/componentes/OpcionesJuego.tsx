@@ -44,11 +44,11 @@ import { crearCopia } from '../lib/seguridad'
 import { SISTEMAS } from '../lib/sistemas'
 import { BorrarEstados, elegibles, nombreDeRanura } from './BorrarEstados'
 import { CapturaEstado } from './CapturaEstado'
-import { PanelCritica } from './Critica'
+import { InsigniaMia, PanelCritica } from './Critica'
 import { HojaCaratula } from './HojaCaratula'
 import { HojaPasar } from './JuegosEnNube'
 import { Hoja, Interruptor, useInterfaz } from './Interfaz'
-import { EtiquetaNota, HojaNota } from './Diario'
+import { HojaNota } from './Diario'
 import { EditorNotas } from './Notas'
 import { useTexturasHd } from './TexturasHd'
 import { useTraduccion } from './Traduccion'
@@ -270,9 +270,9 @@ export function useOpcionesJuego({ alJugar, alCambiar }: Opciones): { abrir: (ju
         {detalle && (
           <>
             <CabeceraFicha detalle={detalle} />
-            {conAlgo(detalle.critica) && (
+            {(conAlgo(detalle.critica) || detalle.diario?.nota !== undefined) && (
               <div className="mb-5">
-                <PanelCritica critica={detalle.critica} />
+                <PanelCritica critica={detalle.critica} mia={detalle.diario?.nota} />
               </div>
             )}
             <div className="lista">
@@ -357,8 +357,8 @@ export function useOpcionesJuego({ alJugar, alCambiar }: Opciones): { abrir: (ju
                   }}
                 >
                   <Star size={20} className="text-acento dark:text-acento-oscuro" />
-                  <span className="flex-1 text-acento dark:text-acento-oscuro">Nota</span>
-                  {detalle.diario.nota === undefined ? <span className="texto-15 text-zinc-500">Sin nota</span> : <EtiquetaNota nota={detalle.diario.nota} />}
+                  <span className="flex-1 text-acento dark:text-acento-oscuro">Mi nota</span>
+                  {detalle.diario.nota === undefined ? <span className="texto-15 text-zinc-500">Sin nota</span> : <InsigniaMia nota={detalle.diario.nota} />}
                   <ChevronRight size={18} className="text-zinc-400" />
                 </button>
               </div>
@@ -617,11 +617,6 @@ function CabeceraFicha({ detalle: d }: { detalle: Detalle }) {
             {l}
           </p>
         ))}
-        {d.diario?.nota !== undefined && (
-          <p className="mt-1.5">
-            <EtiquetaNota nota={d.diario.nota} />
-          </p>
-        )}
       </div>
     </div>
   )

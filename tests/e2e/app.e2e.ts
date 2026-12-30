@@ -1234,7 +1234,7 @@ test('«A qué jugar ahora»: la biblioteca y las notas en un texto para el chat
   await page.screenshot({ path: test.info().outputPath('a-que-jugar.png') })
   await page.getByRole('button', { name: /Ver lo que lleva/ }).click()
   const texto = page.getByTestId('texto-recomendar')
-  await expect(texto).toContainText(/Terminados: 1\s+- prueba \| Game Boy Advance \| terminado el .* \| mi nota 8,5 \| 1 h en 1 partida/)
+  await expect(texto).toContainText(/Terminados: 1\s+- prueba \| Game Boy Advance \| terminado el .* \| mi nota 85 \| 1 h en 1 partida/)
   await expect(texto).toContainText('prueba: Me encantó')
   await page.waitForTimeout(500)
   await page.screenshot({ path: test.info().outputPath('lo-que-lleva.png') })
@@ -1249,7 +1249,7 @@ test('«A qué jugar ahora»: la biblioteca y las notas en un texto para el chat
   await page.getByRole('button', { name: 'Copiar para el chat' }).click()
   await expect(page.getByText('Copiado. Pégalo en el chat')).toBeVisible()
   const copiado = await page.evaluate(() => (window as unknown as { __copiado: string }).__copiado)
-  expect(copiado).toContain('nota 8,5')
+  expect(copiado).toContain('nota 85')
   expect(copiado).not.toContain('Me encantó')
   const [d] = await Promise.all([page.waitForEvent('download'), page.getByRole('button', { name: 'Enviar o guardar como fichero' }).click()])
   expect(d.suggestedFilename()).toMatch(/^Biblioteca-\d{4}-\d\d-\d\d\.txt$/)
@@ -1341,7 +1341,7 @@ test('la nota de Metacritic y las horas se pegan desde el chat, y con ellas se o
   await expect(biblioteca.locator('[data-juego]')).toHaveCount(3)
 })
 
-test('«Explorar» en Estadísticas: todos los juegos por impacto, nota y duración, con los de fuera (v0.194.0)', async ({ page }, info) => {
+test('«Explorar» en Estadísticas: todos los juegos por impacto, las dos notas y duración, con los de fuera (v0.194.0 y v0.196.0)', async ({ page }, info) => {
   await page.goto('/')
   await selector(page).setInputFiles(['prueba.gba', 'prueba.gb', 'prueba.sfc'].map(rom))
   await expect(page.getByText(/3 juegos añadidos/)).toBeVisible()
@@ -1357,11 +1357,12 @@ test('«Explorar» en Estadísticas: todos los juegos por impacto, nota y duraci
   await page.evaluate(async () => {
     const abrir = indexedDB.open('puchiemulator')
     const bd = await new Promise<IDBDatabase>((r) => (abrir.onsuccess = () => r(abrir.result)))
-    const tx = bd.transaction(['juegos', 'critica', 'fuera'], 'readwrite')
+    const tx = bd.transaction(['juegos', 'critica', 'fuera', 'diario'], 'readwrite')
     const juegos = await new Promise<{ id: string; sistema: string }[]>((r) => { const q = tx.objectStore('juegos').getAll(); q.onsuccess = () => r(q.result) })
     const de = (s: string) => juegos.find((j) => j.sistema === s)!.id
     const pc = 'd'.repeat(40)
-    tx.objectStore('fuera').put({ id: pc, nombre: 'Hades', plataforma: 'PC', estado: 'terminado', anadido: 1, cambiado: 1 })
+    tx.objectStore('fuera').put({ id: pc, nombre: 'Hades', plataforma: 'PC', estado: 'terminado', nota: 8.25, anadido: 1, cambiado: 1 })
+    tx.objectStore('diario').put({ id: 'e'.repeat(40), nombre: 'Golden Sun', sistema: 'gba', estado: 'terminado', fecha: Date.now(), nota: 9.6 })
     tx.objectStore('critica').put({ id: de('gba'), fecha: 1, nota: 91, historia: 22, impacto: 5, porque: 'Abrió camino.' })
     tx.objectStore('critica').put({ id: de('snes'), fecha: 1, nota: 80, historia: 8, impacto: 5 })
     tx.objectStore('critica').put({ id: pc, fecha: 1, nota: 93, historia: 21, impacto: 4 })
@@ -1372,8 +1373,27 @@ test('«Explorar» en Estadísticas: todos los juegos por impacto, nota y duraci
   await expect(explorar.getByTestId('grupo-explorar')).toHaveCount(2)
   await expect(filas).toHaveCount(3)
   await expect(filas.first()).toContainText('Abrió camino.')
-  await expect(explorar).toContainText('1 juego no tiene este dato y no sale')
+  await expect(explorar).toContainText('2 juegos no tienen este dato y no salen')
+  // Las dos notas, una al lado de la otra (v0.196.0)
+  const deHades = filas.filter({ hasText: 'Hades' })
+  await expect(deHades.getByLabel('Metacritic 93')).toBeVisible()
+  await expect(deHades.getByLabel('Mi nota 83')).toBeVisible()
   await page.screenshot({ path: info.outputPath('explorar.png') })
+  // Por mi nota: el de fuera y el que ya no está en la biblioteca, que abre la hoja de su nota
+  await explorar.getByRole('radio', { name: 'Mi nota' }).click()
+  await expect(filas).toHaveCount(2)
+  await expect(filas.first()).toContainText('Golden Sun')
+  await page.screenshot({ path: info.outputPath('mi-nota.png') })
+  await explorar.getByRole('button', { name: 'De 80 a 89: 1 juego' }).click()
+  await explorar.getByRole('radio', { name: 'Metacritic' }).click()
+  await expect(filas).toHaveCount(1)
+  await expect(filas).toContainText('Hades')
+  await explorar.getByRole('button', { name: 'Quitar Mi nota: de 80 a 89' }).click()
+  await explorar.getByRole('radio', { name: 'Mi nota' }).click()
+  await filas.first().click()
+  await expect(page.getByTestId('nota-elegida')).toHaveText('96')
+  await cerrarHoja(page)
+  await explorar.getByRole('radio', { name: 'Impacto' }).click()
   // Solo los de impacto 5, y de esos, los de hasta 10 horas
   await explorar.getByRole('button', { name: 'Cambió la industria: 2 juegos' }).click()
   await expect(filas).toHaveCount(2)
@@ -1390,6 +1410,7 @@ test('«Explorar» en Estadísticas: todos los juegos por impacto, nota y duraci
   await expect(filas).toHaveCount(1)
   await filas.click()
   await expect(page.getByTestId('editor-fuera').getByTestId('critica-juego')).toContainText('Muy influyente')
+  await expect(page.getByTestId('critica-juego')).toContainText('10 menos que la crítica')
   await cerrarHoja(page)
   await explorar.getByRole('button', { name: /^Plataforma/ }).click()
   await page.waitForTimeout(500)
@@ -1469,7 +1490,7 @@ test('juegos de fuera de la app: se añaden, se pega una lista de otros años y 
   // La ficha se guarda sola: terminar el pendiente y ponerle nota
   await fuera.getByTestId('fila-pendiente-fuera').click()
   await editor.getByRole('radio', { name: 'Terminado' }).click()
-  await editor.getByRole('slider').fill('8.5')
+  await editor.getByRole('slider').fill('85')
   await editor.getByRole('button', { name: /^Carátula/ }).click()
   await expect(page.getByText('No hay carátulas con ese nombre')).toBeVisible()
   // Al cerrar las carátulas se vuelve a la ficha
@@ -1479,14 +1500,14 @@ test('juegos de fuera de la app: se añaden, se pega una lista de otros años y 
   await cerrarHoja(page)
   await expect(enDiario).toHaveCount(2)
   await expect(enDiario.first()).toContainText('hoy, PC')
-  await expect(enDiario.first()).toContainText('8,5')
-  await expect(page.getByTestId('resumen-diario')).toHaveText('2 terminados (1 este año), nota media 8,88')
+  await expect(enDiario.first()).toContainText('85')
+  await expect(page.getByTestId('resumen-diario')).toHaveText('2 terminados (1 este año), nota media 88,8')
   // Por año (v0.193.0): la lista y el resumen, los de ese año
   const años = page.getByRole('radiogroup', { name: 'Año del diario' })
   await años.getByRole('radio', { name: '2021 1' }).click()
   await expect(enDiario).toHaveCount(1)
   await expect(enDiario).toContainText('Hades')
-  await expect(page.getByTestId('resumen-diario')).toHaveText('1 terminado, nota media 9,25')
+  await expect(page.getByTestId('resumen-diario')).toHaveText('1 terminado, nota media 92,5')
   await page.getByTestId('diario').scrollIntoViewIfNeeded()
   await page.screenshot({ path: info.outputPath('por-ano.png') })
   await años.getByRole('radio', { name: 'Todos 2' }).click()
@@ -3450,7 +3471,7 @@ test('estado de cada juego: se cambia en sus opciones, filtra la biblioteca y sa
   await expect(page.getByTestId('resumen-diario')).toHaveText('1 terminado (1 este año)')
 })
 
-test('diario y «Jugando ahora» (v0.153.0): nota de cuarto en cuarto, el juego quitado sigue con su carátula y «Seguir jugando» enseña solo los marcados', async ({ page }) => {
+test('diario y «Jugando ahora» (v0.153.0): nota de 0 a 100, el juego quitado sigue con su carátula y «Seguir jugando» enseña solo los marcados', async ({ page }) => {
   await page.goto('/')
   const otra = Buffer.from(readFileSync(rom('prueba.gba')))
   otra[otra.length - 1] ^= 0xff
@@ -3503,13 +3524,13 @@ test('diario y «Jugando ahora» (v0.153.0): nota de cuarto en cuarto, el juego 
   await page.getByTestId('poner-nota').click()
   const editor = page.getByTestId('editor-nota')
   await expect(page.getByTestId('nota-elegida')).toHaveText('Sin nota')
-  await editor.getByRole('slider').fill('8.25')
-  await expect(page.getByTestId('nota-elegida')).toHaveText('8,25')
-  await editor.getByRole('button', { name: 'Un cuarto de punto más' }).click()
-  await expect(page.getByTestId('nota-elegida')).toHaveText('8,5')
+  await editor.getByRole('slider').fill('84')
+  await expect(page.getByTestId('nota-elegida')).toHaveText('84')
+  await editor.getByRole('button', { name: 'Un punto más' }).click()
+  await expect(page.getByTestId('nota-elegida')).toHaveText('85')
   await cerrarHoja(page)
   await page.getByRole('button', { name: 'Opciones de Otro', exact: true }).click()
-  await expect(page.getByTestId('poner-nota')).toContainText('8,5')
+  await expect(page.getByTestId('poner-nota')).toContainText('85')
 
   // Se quita de la biblioteca: en el diario sigue con su nota y su carátula
   await page.getByRole('button', { name: 'Quitar de la biblioteca' }).click()
@@ -3521,18 +3542,18 @@ test('diario y «Jugando ahora» (v0.153.0): nota de cuarto en cuarto, el juego 
   await expect(fila).toHaveCount(1)
   await expect(fila).toContainText('Otro')
   await expect(fila).toContainText('ya no está en la biblioteca')
-  await expect(fila).toContainText('8,5')
+  await expect(fila).toContainText('85')
   await expect(fila.locator('img')).toHaveCount(1)
-  await expect(page.getByTestId('resumen-diario')).toHaveText('1 terminado (1 este año), nota media 8,5')
+  await expect(page.getByTestId('resumen-diario')).toHaveText('1 terminado (1 este año), nota media 85')
 
   // Desde el diario se cambia la nota y se pasa a abandonado, aunque el juego ya no esté
   await fila.click()
-  await page.getByTestId('editor-nota').getByRole('button', { name: 'Un cuarto de punto menos' }).click()
-  await expect(page.getByTestId('nota-elegida')).toHaveText('8,25')
+  await page.getByTestId('editor-nota').getByRole('button', { name: 'Un punto menos' }).click()
+  await expect(page.getByTestId('nota-elegida')).toHaveText('84')
   await page.getByRole('radiogroup', { name: 'Cómo lo dejaste' }).getByRole('radio', { name: 'Abandonado' }).click()
   await cerrarHoja(page)
-  await expect(fila).toContainText('8,25')
-  await expect(page.getByTestId('resumen-diario')).toHaveText('1 abandonado, nota media 8,25')
+  await expect(fila).toContainText('84')
+  await expect(page.getByTestId('resumen-diario')).toHaveText('1 abandonado, nota media 84')
 
   // Quitarlo del diario se puede deshacer
   await fila.click()
@@ -3540,7 +3561,7 @@ test('diario y «Jugando ahora» (v0.153.0): nota de cuarto en cuarto, el juego 
   await expect(fila).toHaveCount(0)
   await page.getByRole('button', { name: 'Deshacer' }).click()
   await expect(fila).toHaveCount(1)
-  await expect(fila).toContainText('8,25')
+  await expect(fila).toContainText('84')
 })
 
 test('resumen de un mes y de un año (v0.178.0): horas, terminados y abandonados con su nota, y la fecha se puede cambiar', async ({ page }) => {
@@ -3575,7 +3596,7 @@ test('resumen de un mes y de un año (v0.178.0): horas, terminados y abandonados
   await expect(tramo).not.toHaveText(ahora!)
   await expect(page.getByTestId('horas-resumen')).toContainText('11 h 01 min')
   await expect(page.getByTestId('cifras-resumen')).toContainText('2juegos jugados')
-  await expect(page.getByTestId('cifras-resumen')).toContainText('9nota media de 1 juego')
+  await expect(page.getByTestId('cifras-resumen')).toContainText('90nota media de 1 juego')
   await expect(page.getByTestId('terminados-resumen')).toContainText('9 h en total')
   await expect(page.getByTestId('abandonados-resumen')).toContainText('Poner nota')
   await expect(page.getByTestId('jugados-resumen')).toContainText('Y 1 juego que solo abriste unos minutos')

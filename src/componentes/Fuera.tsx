@@ -176,9 +176,9 @@ function EditorFuera({ juego, nuevo, imagen, alCambiar, alAnadir, alCerrar, alCa
 
   return (
     <div className="pb-2" data-testid="editor-fuera">
-      {conAlgo(critica) && (
+      {(conAlgo(critica) || (j.nota !== undefined && j.estado !== 'pendiente')) && (
         <div className="mb-5">
-          <PanelCritica critica={critica} />
+          <PanelCritica critica={critica} mia={j.estado === 'pendiente' ? undefined : j.nota} />
         </div>
       )}
       <div className="lista">

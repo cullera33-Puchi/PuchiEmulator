@@ -827,7 +827,7 @@ export function prepararBiblioteca(
   const palabras = normalizar(texto).split(/\s+/).filter(Boolean)
   const coinciden = juegos.filter((j) => {
     if (estado !== 'todos' && estadoDe(j) !== estado) return false
-    if (!pasaFiltro(como.critica?.get(j.id), filtro)) return false
+    if (!pasaFiltro(como.critica?.get(j.id), filtro, como.notas?.get(j.id))) return false
     const donde = normalizar(`${j.nombre} ${j.titulo}`)
     return palabras.every((p) => donde.includes(p))
   })

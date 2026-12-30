@@ -1,5 +1,16 @@
 # Cambios
 
+## 0.196.0 (30/12/2026)
+
+Mi nota de 0 a 100 y al lado de la de Metacritic, pedido por el usuario el 30/12 («quiero también poder filtrar por mi nota», «pongamos la nota de 0 a 100 en lugar de 0 a 10», «la de Metacritic de un color y la mía de otra, uno al lado del otro»).
+
+- La nota se pone y se enseña de 0 a 100, de punto en punto. Por dentro se sigue guardando de 0 a 10 (`puntos` y `dePuntos` en `src/lib/notaJuego.ts`): lo guardado no se toca y las copias de antes y de ahora dicen lo mismo. Un 8,25 de antes se enseña como 83.
+- `InsigniaMia` y `LasNotas` en `Critica.tsx`: la mía, morada y con una estrella, junto a la de la crítica en carátulas, listas, diario, resumen y fichas. En la ficha, además, cuánto se separa de la de la crítica.
+- «Explorar»: un eje más, «Mi nota», que se combina con los otros tres. Salen también los juegos terminados que ya no están en la biblioteca, con su nota.
+- Bibliotecas y «Todos los juegos»: filtro por mi nota (70, 80 o 90 o más), aunque no haya datos de la crítica.
+- Lista de juegos de fuera: la nota puede venir de 0 a 100 o de 0 a 10 (`leerNota`); sin decirlo, hasta 10 es sobre 10.
+- El texto para recomendar dice las notas de 0 a 100.
+
 ## 0.195.0 (30/12/2026)
 
 Revisión independiente de la v0.182.0 a la v0.194.0, pedida por el usuario el 30/12: cuatro revisores de solo lectura. Ningún fallo grave; corregidos los siguientes.

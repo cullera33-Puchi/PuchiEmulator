@@ -13,10 +13,12 @@ const nombres = (r: ReturnType<typeof explorar>) => r.grupos.map((g) => [g.clave
 
 describe('explorar todos los juegos (v0.194.0)', () => {
   it('cada uno en su tramo; los límites, como en el filtro de la biblioteca', () => {
-    expect([90, 89, 60, 59, 0].map((nota) => tramoDe('critica', d('x', { nota })))).toEqual([90, 80, 60, 0, 0])
-    expect([0.5, 10, 10.5, 30, 60, 61].map((historia) => tramoDe('duracion', d('x', { historia })))).toEqual([0, 0, 10, 10, 30, 60])
-    expect(tramoDe('duracion', d('x', { completo: 40 }))).toBe(30)
-    expect([tramoDe('impacto', undefined), tramoDe('critica', d('x', {})), tramoDe('duracion', d('x', {}))]).toEqual([null, null, null])
+    expect([90, 89, 60, 59, 0].map((nota) => tramoDe('critica', { critica: d('x', { nota }) }))).toEqual([90, 80, 60, 0, 0])
+    expect([0.5, 10, 10.5, 30, 60, 61].map((historia) => tramoDe('duracion', { critica: d('x', { historia }) }))).toEqual([0, 0, 10, 10, 30, 60])
+    expect(tramoDe('duracion', { critica: d('x', { completo: 40 }) })).toBe(30)
+    expect([tramoDe('impacto', {}), tramoDe('critica', { critica: d('x', {}) }), tramoDe('duracion', { critica: d('x', {}) }), tramoDe('mia', {})]).toEqual([null, null, null, null])
+    // La mía se guarda de 0 a 10 y se mira como se enseña: 8,95 es 90
+    expect([9, 8.95, 8.9, 5.9, 0].map((mia) => tramoDe('mia', { mia }))).toEqual([90, 90, 80, 0, 0])
   })
 
   it('por impacto: del mayor al menor y dentro los mejores primero, con los de fuera', () => {
@@ -37,6 +39,15 @@ describe('explorar todos los juegos (v0.194.0)', () => {
     const dos = explorar(lista, 'critica', { tramos: { impacto: 4, duracion: 10 } })
     expect(nombres(dos)).toEqual([[90, 'Hades']])
     expect(dos.barras[0].cuantos).toBe(1)
+  })
+
+  it('por mi nota (v0.196.0): los de la app, los de fuera y los que ya no están, y se suma a lo demás', () => {
+    const e = (id: string, nota?: number) => ({ id, nombre: id === 'q' ? 'Golden Sun' : '', sistema: 'gba' as const, estado: 'terminado' as const, fecha: 1, nota })
+    const con = juntarJuegos([juego('a', 'Zelda', 'gb', 'terminado'), juego('b', 'Metroid', 'gbc')], [{ id: 'f', nombre: 'Hades', plataforma: 'PC', estado: 'terminado', nota: 9.2, anadido: 1, cambiado: 1 }, { id: 'g', nombre: 'Elden Ring', estado: 'pendiente', nota: 9, anadido: 1, cambiado: 1 }] as JuegoFuera[], [d('a', { nota: 95 }), d('f', { nota: 70 })], [e('a', 9.6), e('q', 8.5)])
+    expect(nombres(explorar(con, 'mia', { tramos: {} }))).toEqual([[90, 'Zelda', 'Hades'], [80, 'Golden Sun']])
+    expect(nombres(explorar(con, 'critica', { tramos: { mia: 90 } }))).toEqual([[90, 'Zelda'], [70, 'Hades']])
+    expect(con.find((j) => j.id === 'q')).toMatchObject({ quitado: true, estado: 'terminado' })
+    expect(con.filter((j) => j.id === 'a')).toHaveLength(1)
   })
 
   it('se busca por nombre o plataforma, y se filtra por plataforma y por estado', () => {

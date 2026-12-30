@@ -5,22 +5,23 @@
  */
 import { Check, ChevronDown, Search, X } from 'lucide-react'
 import { useMemo, useState } from 'react'
-import type { DatosCritica, EstadoJuego, Juego, JuegoFuera, Ranura } from '../lib/almacen'
+import type { DatosCritica, EntradaDiario, EstadoJuego, Juego, JuegoFuera, Ranura } from '../lib/almacen'
 import { ESTADOS, NOMBRE_ESTADO } from '../lib/biblioteca'
 import { explorar, hayDatos, juntarJuegos, lugaresDe, TRAMOS_DE, type Eje, type JuegoExplorado } from '../lib/explorar'
 import { plural } from '../lib/formato'
 import { BarrasImpacto, DatosCortos } from './Critica'
-import { Caratula } from './Diario'
+import { Caratula, HojaNota } from './Diario'
 import { HojaFuera } from './Fuera'
 import { Hoja, Segmentado } from './Interfaz'
 import { useOpcionesJuego } from './OpcionesJuego'
 
 const EJES: [Eje, string][] = [
   ['impacto', 'Impacto'],
-  ['critica', 'Nota'],
+  ['critica', 'Metacritic'],
+  ['mia', 'Mi nota'],
   ['duracion', 'Duración'],
 ]
-const NOMBRE_EJE: Record<Eje, string> = { impacto: 'Impacto histórico', critica: 'Nota de la crítica', duracion: 'Lo que duran' }
+const NOMBRE_EJE: Record<Eje, string> = { impacto: 'Impacto histórico', critica: 'Nota de Metacritic', mia: 'Mi nota', duracion: 'Lo que duran' }
 /** Cuántos de cada grupo se ven antes de «Ver los N» */
 const A_LA_VISTA = 6
 
@@ -28,6 +29,8 @@ interface Props {
   juegos: Juego[]
   fuera: JuegoFuera[]
   critica: DatosCritica[]
+  /** Mis notas, también las de los juegos que ya no están */
+  diario: EntradaDiario[]
   caratulas: Map<string, string>
   alJugar: (juego: Juego, reanudar: boolean, cargar?: Ranura) => void
   alCambiar: () => Promise<void>
@@ -78,14 +81,14 @@ function Fila({ juego: j, eje, imagen, alTocar }: { juego: JuegoExplorado; eje: 
         <span className="mt-0.5 block truncate texto-12 text-zinc-500">
           {j.lugar}, {NOMBRE_ESTADO[j.estado].toLowerCase()}
         </span>
-        <DatosCortos critica={j.critica} className="mt-1" />
+        <DatosCortos critica={j.critica} mia={j.mia} className="mt-1" />
         {eje === 'impacto' && j.critica?.porque && <span className="mt-1 line-clamp-2 texto-13 leading-snug text-zinc-600 dark:text-zinc-400">{j.critica.porque}</span>}
       </span>
     </button>
   )
 }
 
-export function Explorar({ juegos, fuera, critica, caratulas, alJugar, alCambiar, alCambiarCaratulas }: Props) {
+export function Explorar({ juegos, fuera, critica, diario, caratulas, alJugar, alCambiar, alCambiarCaratulas }: Props) {
   const [eje, setEje] = useState<Eje>('impacto')
   const [tramos, setTramos] = useState<Partial<Record<Eje, number>>>({})
   const [texto, setTexto] = useState('')
@@ -93,9 +96,10 @@ export function Explorar({ juegos, fuera, critica, caratulas, alJugar, alCambiar
   const [estado, setEstado] = useState('')
   const [enteros, setEnteros] = useState<Set<string>>(new Set())
   const [ficha, setFicha] = useState<string | null>(null)
+  const [quitado, setQuitado] = useState<string | null>(null)
   const opciones = useOpcionesJuego({ alJugar, alCambiar: alCambiarCaratulas })
 
-  const todos = useMemo(() => juntarJuegos(juegos, fuera, critica), [juegos, fuera, critica])
+  const todos = useMemo(() => juntarJuegos(juegos, fuera, critica, diario), [juegos, fuera, critica, diario])
   const lugares = useMemo(() => lugaresDe(todos), [todos])
   const r = useMemo(() => explorar(todos, eje, { texto, lugar: lugar || undefined, estado: (estado || undefined) as EstadoJuego | undefined, tramos }), [todos, eje, texto, lugar, estado, tramos])
   const mayor = Math.max(1, ...r.barras.map((b) => b.cuantos))
@@ -105,6 +109,7 @@ export function Explorar({ juegos, fuera, critica, caratulas, alJugar, alCambiar
   const abrir = (j: JuegoExplorado) => {
     const suyo = j.sistema && juegos.find((x) => x.id === j.id)
     if (suyo) void opciones.abrir(suyo)
+    else if (j.quitado) setQuitado(j.id)
     else setFicha(j.id)
   }
 
@@ -113,7 +118,7 @@ export function Explorar({ juegos, fuera, critica, caratulas, alJugar, alCambiar
       <div className="mt-16 flex flex-col items-center px-6 text-center" data-testid="explorar-vacio">
         <BarrasImpacto impacto={3} grande />
         <p className="mt-4 texto-20 font-semibold">Aún no hay datos</p>
-        <p className="mt-2 texto-15 text-zinc-500">Pon la nota, la duración y el impacto histórico de tus juegos en Ajustes, «Tu biblioteca y Claude», y aquí podrás buscar entre todos.</p>
+        <p className="mt-2 texto-15 text-zinc-500">Pon tu nota a los juegos que termines, y la de Metacritic, la duración y el impacto histórico en Ajustes, «Tu biblioteca y Claude». Aquí podrás buscar entre todos.</p>
       </div>
     )
 
@@ -159,7 +164,7 @@ export function Explorar({ juegos, fuera, critica, caratulas, alJugar, alCambiar
               <span className="min-w-0 flex-1">
                 <span className="block truncate texto-14">{b.nombre}</span>
                 <span className="mt-1 block h-1.5 overflow-hidden rounded-full bg-zinc-100 dark:bg-zinc-800">
-                  <span className={`block h-full rounded-full bg-acento dark:bg-acento-oscuro ${apagado ? 'opacity-35' : ''}`} style={{ width: `${(100 * b.cuantos) / mayor}%` }} />
+                  <span className={`block h-full rounded-full ${eje === 'mia' ? 'bg-mia dark:bg-mia-oscuro' : 'bg-acento dark:bg-acento-oscuro'} ${apagado ? 'opacity-35' : ''}`} style={{ width: `${(100 * b.cuantos) / mayor}%` }} />
                 </span>
               </span>
               <span className={`w-8 shrink-0 text-right texto-15 tabular-nums ${puesto ? 'font-semibold' : 'text-zinc-500'}`}>{b.cuantos}</span>
@@ -168,7 +173,7 @@ export function Explorar({ juegos, fuera, critica, caratulas, alJugar, alCambiar
         })}
       </div>
       <p className="pie-grupo mb-4">
-        Toca una línea para ver solo esos juegos, y se suma a lo que elijas en las otras dos.
+        Toca una línea para ver solo esos juegos, y se suma a lo que elijas en las otras tres.
         {r.sinDato ? ` ${plural(r.sinDato, 'juego no tiene este dato y no sale', 'juegos no tienen este dato y no salen')}.` : ''}
       </p>
 
@@ -220,6 +225,7 @@ export function Explorar({ juegos, fuera, critica, caratulas, alJugar, alCambiar
       {!r.total && <p className="mt-8 text-center texto-15 text-zinc-500">Ningún juego cumple todo a la vez</p>}
 
       {opciones.elementos}
+      <HojaNota entrada={diario.find((e) => e.id === quitado) ?? null} enBiblioteca={false} alCerrar={() => setQuitado(null)} alCambiar={alCambiar} />
       <HojaFuera id={ficha} fuera={fuera} caratulas={caratulas} alCerrar={() => setFicha(null)} alCambiar={alCambiar} alCambiarCaratulas={alCambiarCaratulas} />
     </div>
   )

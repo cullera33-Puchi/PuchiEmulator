@@ -130,7 +130,7 @@ export interface EntradaDiario {
   estado: 'terminado' | 'abandonado'
   /** Cuándo se terminó o se dejó */
   fecha: number
-  /** De 0 a 10, de 0,25 en 0,25; sin ella, sin puntuar */
+  /** De 0 a 10, con décimas; se enseña de 0 a 100 (`puntos` en `notaJuego.ts`). Sin ella, sin puntuar */
   nota?: number
   /** El último cambio (v0.192.0): al recuperar una copia manda lo más nuevo */
   cambiado?: number
@@ -154,7 +154,7 @@ export interface JuegoFuera {
   fecha?: number
   /** Solo se sabe el mes o el año: `fecha` es un día de en medio */
   precision?: 'mes' | 'ano'
-  /** De 0 a 10, de 0,25 en 0,25 */
+  /** De 0 a 10, con décimas, como la del diario */
   nota?: number
   /** Horas jugadas, puestas a mano */
   horas?: number

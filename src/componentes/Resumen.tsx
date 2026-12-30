@@ -4,7 +4,7 @@
  */
 import { ChevronLeft, ChevronRight, CircleOff, Gamepad2, Star, Trophy } from 'lucide-react'
 import { useMemo, useState } from 'react'
-import type { EntradaDiario, Juego, JuegoFuera } from '../lib/almacen'
+import type { DatosCritica, EntradaDiario, Juego, JuegoFuera } from '../lib/almacen'
 import { NOMBRE_ESTADO } from '../lib/biblioteca'
 import { textoMedia, textoNota } from '../lib/diario'
 import { duracion, duracionCorta, juegosDeColumna, type SesionJuego } from '../lib/estadisticas'
@@ -45,13 +45,15 @@ interface Props {
   /** Los que juega fuera de la app (v0.192.0): los terminados y los abandonados cuentan en su mes y en su año */
   fuera: JuegoFuera[]
   caratulas: Map<string, string>
+  /** Nota de la crítica de cada juego (v0.196.0) */
+  critica: Map<string, DatosCritica>
   ahora: number
   /** Vuelve a leer los juegos y el diario */
   alCambiar: () => void | Promise<void>
   alCambiarCaratulas: () => void | Promise<void>
 }
 
-export function Resumen({ sesiones, juegos, diario: deLaApp, fuera, caratulas, ahora, alCambiar, alCambiarCaratulas }: Props) {
+export function Resumen({ sesiones, juegos, diario: deLaApp, fuera, critica, caratulas, ahora, alCambiar, alCambiarCaratulas }: Props) {
   const diario = useMemo(() => conFuera(deLaApp, fuera), [deLaApp, fuera])
   const [ficha, setFicha] = useState<string | null>(null)
   const [tramo, setTramo] = useState<Tramo>(() => tramoDe(ahora, 'mes'))
@@ -85,7 +87,7 @@ export function Resumen({ sesiones, juegos, diario: deLaApp, fuera, caratulas, a
     lista.length > 0 && (
       <Tarjeta titulo={titulo} testid={testid}>
         {lista.map((j) => (
-          <FilaAcabado key={j.entrada.id} entrada={j.entrada} imagen={caratulas.get(j.entrada.id)} detalle={[diaDe(j.entrada), tiempo(j.ms) && `${tiempo(j.ms)} en total`, lugarDe(j.entrada)]} alTocar={() => (esDeFuera(j.entrada) ? setFicha : setAbierta)(j.entrada.id)} />
+          <FilaAcabado key={j.entrada.id} entrada={j.entrada} imagen={caratulas.get(j.entrada.id)} critica={critica.get(j.entrada.id)} detalle={[diaDe(j.entrada), tiempo(j.ms) && `${tiempo(j.ms)} en total`, lugarDe(j.entrada)]} alTocar={() => (esDeFuera(j.entrada) ? setFicha : setAbierta)(j.entrada.id)} />
         ))}
       </Tarjeta>
     )

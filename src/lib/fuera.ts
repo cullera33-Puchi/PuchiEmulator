@@ -193,9 +193,21 @@ const ESTADOS_TEXTO: Record<string, EstadoFuera> = {
 
 const numero = (t: string, maximo: number): number | null => {
   // «1.200» son mil doscientas
-  const m = /^(\d{1,5}(?:[.,]\d+)?)\s*(?:h|horas?|\/\s*10)?$/i.exec(t.trim().replace(/^(\d{1,2})\.(\d{3})(?!\d)/, '$1$2'))
+  const m = /^(\d{1,5}(?:[.,]\d+)?)\s*(?:h|horas?)?$/i.exec(t.trim().replace(/^(\d{1,2})\.(\d{3})(?!\d)/, '$1$2'))
   const n = m ? Number(m[1].replace(',', '.')) : NaN
   return n >= 0 && n <= maximo ? n : null
+}
+
+/**
+ * Una nota escrita, como se guarda (de 0 a 10). Desde la v0.196.0 van de 0 a 100, pero una lista puede traerlas de 0 a 10: manda lo
+ * que diga («8,5/10», «85/100») y, si no dice nada, hasta 10 es sobre 10.
+ */
+export function leerNota(t: string): number | null {
+  const m = /^(\d{1,3}(?:[.,]\d+)?)\s*(?:\/\s*(100?))?$/.exec(t.trim())
+  if (!m) return null
+  const n = Number(m[1].replace(',', '.'))
+  const sobre = m[2] ? Number(m[2]) : n <= 10 ? 10 : 100
+  return n <= sobre ? ajustarNota((n * 10) / sobre) : null
 }
 
 export interface ListaFuera {
@@ -255,14 +267,14 @@ export function leerListaFuera(texto: string, fuera: JuegoFuera[], enLaApp: Pick
       continue
     }
     const plataforma = plataformaDe(donde)
-    const nota = SIN_DATO.test(laNota) ? undefined : numero(laNota, 10)
+    const nota = SIN_DATO.test(laNota) ? undefined : leerNota(laNota)
     const fecha = SIN_DATO.test(cuando) ? undefined : leerFecha(cuando, ahora)
     const horas = SIN_DATO.test(lasHoras) ? undefined : numero(lasHoras, MAXIMO_HORAS)
     if (nota === null || fecha === null || horas === null) r.dudosas++
     const comentario = resto.filter((c) => !SIN_DATO.test(c)).join(' / ').trim()
     const datos = {
       ...(plataforma ? { plataforma } : {}),
-      ...(typeof nota === 'number' ? { nota: ajustarNota(nota) } : {}),
+      ...(typeof nota === 'number' ? { nota } : {}),
       // La fecha es la de terminarlo o dejarlo: en los demás no dice nada
       ...(fecha && esFinal(estado) ? fecha : {}),
       ...(horas ? { horas } : {}),

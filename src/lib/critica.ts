@@ -4,6 +4,7 @@
  */
 import type { DatosCritica, Juego } from './almacen'
 import { normalizar } from './biblioteca'
+import { puntos } from './notaJuego'
 import { SISTEMAS } from './sistemas'
 
 /** Lo que se tarda en acabarlo: la historia o, si no se sabe, lo que haya */
@@ -23,13 +24,16 @@ export const MAXIMO_PORQUE = 200
 
 export interface FiltroCritica {
   minima?: number
+  /** Mi nota desde esta, de 0 a 100 (v0.196.0) */
+  mia?: number
   /** Impacto histórico desde este */
   impacto?: number
   tramo?: TramoHoras
 }
 
 /** Un juego sin el dato que se filtra no sale: no se sabe si cumple */
-export function pasaFiltro(d: DatosCritica | undefined, { minima, tramo, impacto }: FiltroCritica): boolean {
+export function pasaFiltro(d: DatosCritica | undefined, { minima, mia, tramo, impacto }: FiltroCritica, nota?: number): boolean {
+  if (mia !== undefined && !(nota !== undefined && puntos(nota) >= mia)) return false
   if (impacto !== undefined && !(d?.impacto !== undefined && d.impacto >= impacto)) return false
   if (minima !== undefined && !(d?.nota !== undefined && d.nota >= minima)) return false
   if (tramo) {
