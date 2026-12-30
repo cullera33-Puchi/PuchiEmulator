@@ -233,7 +233,9 @@ describe('claveImagen (v0.51.2)', () => {
     expect(claveImagen({ ...a, mandos: { j: { texturasHd: 'no' } } }, 'j', 'ps2')).not.toBe(claveImagen(a, 'j', 'ps2'))
     expect(claveImagen({ ...a, mandos: { j: { resolucionPs2: '1.5' } } }, 'j', 'ps2')).toBe(claveImagen(a, 'j', 'ps2'))
     // La 3DS cambia la resolución y las pantallas con el juego en marcha: no se reabre
-    expect(claveImagen({ ...a, mandos: { j: { resolucion3ds: '3', pantallas3ds: 'una' } } }, 'j', 'n3ds')).toBe('')
+    expect(claveImagen({ ...a, mandos: { j: { resolucion3ds: '3', pantallas3ds: 'una' } } }, 'j', 'n3ds')).toBe(claveImagen(a, 'j', 'n3ds'))
+    // El hilo de dibujo, activado desde la v0.203.0, sí
+    expect(claveImagen({ ...a, mandos: { j: { hiloDibujo3ds: false } } }, 'j', 'n3ds')).not.toBe(claveImagen(a, 'j', 'n3ds'))
     // GameCube: la resolución se cambia en marcha (v0.129.0) y no cuenta
     expect(claveImagen(a, 'j', 'gc')).toBe('si|no|si|auto|normal|no|ajustadas')
     expect(claveImagen({ ...a, mandos: { j: { resolucionGc: '2' } } }, 'j', 'gc')).toBe('si|no|si|auto|normal|no|ajustadas')

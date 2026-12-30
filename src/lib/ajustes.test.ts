@@ -37,4 +37,11 @@ describe('ajustes guardados de versiones anteriores', () => {
     expect(a.resolucionN64).toBe('2')
     expect(a.dibujoN64).toBe('rapido')
   })
+
+  it('el dibujo de la 3DS en otro hilo pasa a activado una vez (v0.203.0); lo de cada juego y lo elegido después, no', async () => {
+    const a = await cargarCon({ hiloDibujo3ds: false, mandos: { j: { hiloDibujo3ds: false } } })
+    expect(a.hiloDibujo3ds).toBe(true)
+    expect(a.mandos.j.hiloDibujo3ds).toBe(false)
+    expect((await cargarCon({ hiloDibujo3ds: false, migradoHilo3ds: true })).hiloDibujo3ds).toBe(false)
+  })
 })

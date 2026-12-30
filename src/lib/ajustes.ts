@@ -102,8 +102,13 @@ export interface Ajustes {
   segunda3ds: Segunda3ds
   /** Nintendo 3DS (v0.198.0): dibujar también la imagen del ojo derecho, que no se ve; solo por si un juego falla sin ella */
   dosOjos3ds: boolean
-  /** Nintendo 3DS (v0.202.0, en pruebas): el dibujo en su propio hilo, para que el juego no espere a la tarjeta gráfica. Al volver a abrir */
+  /**
+   * Nintendo 3DS (v0.202.0): el dibujo en su propio hilo, para que el juego no espere a la tarjeta gráfica. Al volver a abrir. Activado
+   * desde la v0.203.0: en el iPhone del usuario, Super Smash Bros. pasa de unos 15 ms por imagen a unos 6
+   */
   hiloDibujo3ds: boolean
+  /** v0.203.0: sin esta marca, el general guardado (apagado en la v0.202.0) se pasa una vez a activado; lo de cada juego se respeta */
+  migradoHilo3ds?: boolean
   /** Nintendo 3DS (v0.89.0): cómo se colocan sus dos pantallas; en cada consola, lo suyo */
   pantallas3ds: Pantallas3ds
   /**
@@ -361,7 +366,8 @@ export const POR_DEFECTO: Ajustes = {
   resolucion3ds: '2',
   segunda3ds: 'igual',
   dosOjos3ds: false,
-  hiloDibujo3ds: false,
+  hiloDibujo3ds: true,
+  migradoHilo3ds: true,
   pantallas3ds: 'apiladas',
   traductorGc: true,
   traductorVita: true,
@@ -418,6 +424,7 @@ function cargar(): Ajustes {
         if (leidos.resolucionN64 === undefined || leidos.resolucionN64 === '2' || leidos.resolucionN64 === 'alta') leidos.resolucionN64 = '1.5'
         leidos.migradoResolucion = true
       }
+      if (!leidos.migradoHilo3ds) Object.assign(leidos, { hiloDibujo3ds: true, migradoHilo3ds: true })
       return { ...POR_DEFECTO, ...leidos }
     }
   } catch {

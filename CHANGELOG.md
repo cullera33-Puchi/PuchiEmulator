@@ -1,5 +1,18 @@
 # Cambios
 
+## 0.203.0 (30/12/2026)
+
+Nintendo 3DS, con el registro de Super Smash Bros. del usuario del 30/12 (v0.202.0, con y sin «Dibujar en otro hilo»). En combate, a x1,5 con «FSR 720»: sin el hilo, unos 15 ms por imagen de los 16,7 que hay, entre el juego y mandar la imagen; con él, unos 6 y ninguna imagen perdida.
+
+- «Dibujar en otro hilo» viene activado y deja de estar en pruebas. Lo guardado en general se pasa una vez a activado; lo elegido en un juego se respeta.
+- Sombreadores nuevos con el dibujo en otro hilo: en Safari, preguntar por uno recién acabado espera también a los que se están compilando, y el hilo lo hacía en cuanto acababa el primero (paradas de 447, 131 y 104 ms en el registro). Ahora espera a que no quede ninguno en marcha, 1,2 s como mucho, y saca 6 ms de fichas por imagen. Es la causa que cuadra con el registro; aquí no se puede reproducir.
+- Cuando uno tarda más de la cuenta, los demás ya no esperan otra vuelta entera a que acabe (con y sin el hilo).
+- La ficha de un programa que el núcleo ya ha pedido, como los de la lista del juego al abrir, no se le vuelve a mandar.
+
+Registro:
+
+- Las imágenes que el juego hace volver a la memoria (`leidas`) dicen quién las pide: un dibujo de color o de profundidad, una textura o el propio juego. En los menús de Super Smash Bros. son cuatro por imagen, a unos 11 ms cada una, y son los tirones que quedan: 42 imágenes perdidas en 30 segundos. Sin corregir en esta versión: los cuatro estados que hay aquí no hacen ninguna.
+
 ## 0.202.0 (30/12/2026)
 
 Nintendo 3DS: cuatro mejoras aprobadas por el usuario el 30/12 («aplica los 4 puntos!»). Medidas aquí con sus estados de Super Smash Bros.; sin medir en el iPhone.

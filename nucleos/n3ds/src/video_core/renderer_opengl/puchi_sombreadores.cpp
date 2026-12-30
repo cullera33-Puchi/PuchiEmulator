@@ -13,6 +13,7 @@
 #include <emscripten/html5_webgl.h>
 #include <sys/stat.h>
 #include <utility>
+#include "common/puchi_motivo.h"
 #include "common/puchi_reloj.h"
 #include "common/puchi_pantallas.h"
 #include "video_core/puchi_ahorro.h"
@@ -171,10 +172,20 @@ void RevisarPendientes() {
                 break;
             vistos++;
         }
-        const bool todos = vistos == pendientes.size();
-        if (!todos && ++esperadas < 90) {
-            puchiGl.msSombreadores += emscripten_get_now() - t0;
-            return;
+        if (vistos < pendientes.size()) {
+            if (++esperadas < 90) {
+                puchiGl.msSombreadores += emscripten_get_now() - t0;
+                return;
+            }
+            // Los que ya están, delante, aunque haya otro que tarda (v0.203.0)
+            const auto resto = std::stable_partition(pendientes.begin(), pendientes.end(), [](u64 c) {
+                GLint hecho = GL_FALSE;
+                const auto& p = programas[c];
+                if (!p.listo)
+                    glGetProgramiv(p.id, TERMINADO, &hecho);
+                return p.listo || hecho;
+            });
+            vistos = static_cast<std::size_t>(resto - pendientes.begin());
         }
         while (vistos > 0 && emscripten_get_now() - t0 < 6) {
             auto& p = programas[pendientes.front()];
@@ -183,14 +194,8 @@ void RevisarPendientes() {
             pendientes.pop_front();
             vistos--;
         }
-        if (vistos == 0) {
-            // El primero sigue sin acabar: pasa al final, que los de detrás pueden estar listos
-            if (!todos && !pendientes.empty()) {
-                pendientes.push_back(pendientes.front());
-                pendientes.pop_front();
-            }
+        if (vistos == 0)
             esperadas = 0;
-        }
     }
     if (!hayParalelo)
         pendientes.clear();
@@ -307,8 +312,11 @@ extern "C" EMSCRIPTEN_KEEPALIVE int puchi_guardar_sombreadores() {
 // Qué imágenes pide el juego de vuelta, para el registro (v0.200.0): cada una hace esperar a la tarjeta gráfica
 static std::map<std::string, int> leidas;
 void ApuntarLectura(unsigned ancho, unsigned alto, std::string_view formato, unsigned dir) {
-    if (leidas.size() < 200)
-        leidas[fmt::format("{}x{} {} {:08x}", ancho, alto, formato, dir)]++;
+    if (leidas.size() >= 200)
+        return;
+    const auto& m = Common::puchi_motivo;
+    leidas[m.quien == 'm' || m.quien == 'e' ? fmt::format("{}x{} {} {:08x} {} {:x}", ancho, alto, formato, dir, m.quien, m.bytes)
+                                            : fmt::format("{}x{} {} {:08x} {} {}x{} {} {:x}", ancho, alto, formato, dir, m.quien, m.ancho, m.alto, m.formato, m.bytes)]++;
 }
 /// Las tres que más, desde la última vez
 extern "C" EMSCRIPTEN_KEEPALIVE const char* puchi_lecturas() {

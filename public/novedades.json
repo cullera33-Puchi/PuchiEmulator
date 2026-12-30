@@ -1,5 +1,14 @@
 [
   {
+    "version": "0.203.0",
+    "fecha": "30/12/2026",
+    "cambios": [
+      "Nintendo 3DS: «Dibujar en otro hilo» viene ya activado. Super Smash Bros. va más estable, porque el juego ya no espera a que la tarjeta gráfica acabe cada imagen.",
+      "Nintendo 3DS: menos tirones la primera vez que sale un efecto o un escenario nuevo.",
+      "Si en algún juego de 3DS ves algo raro, puedes desactivarlo en Menú, Pantalla. Lo que hubieras elegido en un juego se respeta."
+    ]
+  },
+  {
     "version": "0.202.0",
     "fecha": "30/12/2026",
     "cambios": [

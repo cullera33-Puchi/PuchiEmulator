@@ -23,6 +23,11 @@ const PARAMETROS = [
   0x80e9, 0x84fd, 0x8d6b, 0x9122, 0x9125, 0x8b4b, 0x846d, 0x846e, 0x0d3a, 0x9111, 0x8905, 0x8904, 0x84ff, 0x86a3,
 ]
 
+/** Lo que se espera a que no quede ningún programa compilándose. Menos que el tope del núcleo, que después pregunta y para el juego */
+const MS_COMPILANDO = 1200
+/** En cada imagen, sacando fichas */
+const MS_FICHAS = 6
+
 /** Las órdenes, en un contexto. Aparte del bucle, para probarlo sin hilo */
 export class HiloGl {
   private gl: Gl | null = null
@@ -30,6 +35,9 @@ export class HiloGl {
   private readonly numeros = new Map<object, number>()
   private readonly hacer: ((p: number, n: number) => void)[] = []
   private porAcabar: { n: number; p: WebGLProgram }[] = []
+  /** Cuántos de ellos, desde el primero, ya están, y desde cuándo se espera a los demás */
+  private acabados = 0
+  private esperandoDesde = 0
   private paralelo = false
   private readonly c: Int32Array
   private readonly m: Float64Array
@@ -59,6 +67,7 @@ export class HiloGl {
     const enlaza = this.hacer[orden('linkProgram')]
     this.hacer[orden('linkProgram')] = (p, n) => {
       enlaza(p, n)
+      if (!this.porAcabar.length) this.esperandoDesde = performance.now()
       this.porAcabar.push({ n: this.i[p], p: this.objetos[this.i[p]] as WebGLProgram })
     }
   }
@@ -129,7 +138,13 @@ export class HiloGl {
       CONTEXTO: (p) => this.contesta(this.contexto(JSON.parse(this.texto(p)) as WebGLContextAttributes)),
       PRESENTA: (p) => this.presenta(i[p], i[p + 1], i[p + 2], i[p + 3]),
       LLAMA: (p) => this.contesta(this.pregunta(JSON.parse(this.texto(p)) as { m: string; a: unknown[] })),
-      FICHA: (p) => this.contesta(this.ficha(this.objetos[i[p]] as WebGLProgram)),
+      FICHA: (p) => {
+        const o = this.objetos[i[p]] as WebGLProgram
+        // El núcleo ya la tiene: que no se le vuelva a mandar (al abrir, con la lista del juego, son cientos)
+        this.quita(o)
+        Atomics.store(this.estados, i[p], this.gl!.getProgramParameter(o, ENLAZADO) ? 1 : 2)
+        this.contesta(this.ficha(o))
+      },
       LEE: (p) => {
         const T = i[p + 5] === 0x1406 ? Float32Array : i[p + 5] === 0x1405 ? Uint32Array : i[p + 5] === 0x1404 ? Int32Array : i[p + 5] === 0x1401 || i[p + 5] === 0x1400 ? (i[p + 5] === 0x1401 ? Uint8Array : Int8Array) : Uint16Array
         const d = new T(this.r.buffer as unknown as ArrayBuffer, 0, Math.floor(BYTES_RESPUESTA / T.BYTES_PER_ELEMENT)) as unknown as Uint8Array<ArrayBuffer>
@@ -165,7 +180,7 @@ export class HiloGl {
         const o = this.objetos[i[p]]
         const clase = CLASES[i[p + 1]]
         if (!o) return
-        if (clase === 'Program') this.porAcabar = this.porAcabar.filter((x) => x.p !== o)
+        if (clase === 'Program') this.quita(o)
         this.numeros.delete(o)
         this.objetos[i[p]] = null
         if (clase) this.llama(`delete${clase}`, [o])
@@ -173,6 +188,11 @@ export class HiloGl {
     }
     if (FIRMAS_PROPIAS.length !== PROPIAS.length) throw new Error('Órdenes propias sin firma')
     for (const n of PROPIAS) this.hacer.push(F[n])
+  }
+
+  private quita(o: object): void {
+    this.porAcabar = this.porAcabar.filter((x) => x.p !== o)
+    this.acabados = 0
   }
 
   private pon(n: number, o: object | null): void {
@@ -252,18 +272,32 @@ export class HiloGl {
     Atomics.notify(this.c, C.enviadas)
   }
 
-  /** Los programas que ya se han acabado de compilar: preguntarlo no espera */
+  /**
+   * Los programas que ya se han acabado de compilar: preguntarlo no espera. Todo lo demás que se le pide a uno nuevo, en Safari,
+   * espera también a los que se estén compilando (paradas de casi medio segundo en Super Smash Bros., v0.203.0): su ficha no se
+   * saca hasta que no queda ninguno en marcha, con un plazo
+   */
   private revisar(): void {
     if (!this.porAcabar.length || !this.paralelo) return
     const gl = this.gl!
-    this.porAcabar = this.porAcabar.filter(({ n, p }) => {
-      if (!gl.getProgramParameter(p, COMPLETO)) return true
+    const t0 = performance.now()
+    while (this.acabados < this.porAcabar.length && gl.getProgramParameter(this.porAcabar[this.acabados].p, COMPLETO)) this.acabados++
+    if (this.acabados < this.porAcabar.length) {
+      if (t0 - this.esperandoDesde < MS_COMPILANDO) return
+      // Los que ya están, delante, aunque haya otro que tarda
+      const [hechos, resto] = [true, false].map((v) => this.porAcabar.filter(({ p }) => !!gl.getProgramParameter(p, COMPLETO) === v))
+      this.porAcabar = [...hechos, ...resto]
+      this.acabados = hechos.length
+    }
+    while (this.acabados > 0 && performance.now() - t0 < MS_FICHAS) {
+      const { n, p } = this.porAcabar.shift()!
+      this.acabados--
       const bien = gl.getProgramParameter(p, ENLAZADO)
       // Su ficha va sola, antes de que el núcleo sepa que está: así no la tiene que pedir y esperar
       if (bien) this.mandar({ ficha: this.ficha(p), de: n })
       Atomics.store(this.estados, n, bien ? 1 : 2)
-      return false
-    })
+    }
+    if (!this.acabados) this.esperandoDesde = t0
   }
 
   /** Lo que haya apuntado, hasta `hasta`. Dice por dónde va */

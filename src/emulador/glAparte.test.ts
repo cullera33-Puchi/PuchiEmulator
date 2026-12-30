@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import { HiloDibujo } from './glAparte'
 import { HiloGl, type AvisoGl } from './glAparte.worker'
 import { BYTES_CONTROL, BYTES_RESPUESTA, bytesImagen, C, CLASES, DE_WEBGL, FIRMAS_PROPIAS, orden, PALABRAS, PROPIAS } from './glOrdenes'
@@ -8,6 +8,8 @@ function falso() {
   const visto: string[] = []
   let n = 0
   let completo = false
+  /** Los que ya están, por su número */
+  const hechos = new Set<number>()
   const uniformes = ['color', 'luces[0]', 'Bloque.a']
   const nombre = (x: unknown): unknown =>
     x && typeof x === 'object' && 'yo' in x ? `#${(x as { yo: number }).yo}` : ArrayBuffer.isView(x) ? `${x.constructor.name}(${x.byteLength > 999 ? `${x.byteLength}…${(x as Uint8Array).at(-1)}` : Array.from(x as unknown as number[]).join(' ')})` : Array.isArray(x) ? `[${x.join(' ')}]` : typeof x === 'number' ? Math.fround(x) : x
@@ -16,7 +18,7 @@ function falso() {
     getError: () => 0,
     isContextLost: () => false,
     getParameter: (p: number) => (p === 0x0d33 ? 4096 : p === 0x0d3a ? new Int32Array([1, 2]) : p === 0x8069 ? base.puesta : null),
-    getProgramParameter: (_: unknown, q: number) => (q === 0x91b1 ? completo : q === 0x8b82 ? true : q === 0x8b86 ? uniformes.length : q === 0x8a36 || q === 0x8b89 ? 1 : 0),
+    getProgramParameter: (o: unknown, q: number) => (q === 0x91b1 ? completo || hechos.has((o as { yo: number }).yo) : q === 0x8b82 ? true : q === 0x8b86 ? uniformes.length : q === 0x8a36 || q === 0x8b89 ? 1 : 0),
     getActiveUniform: (_: unknown, k: number) => ({ name: uniformes[k], size: k === 1 ? 4 : 1, type: 5126 }),
     getUniformLocation: (_: unknown, u: string) => (u === 'Bloque.a' ? null : { yo: `u:${u}` }),
     getActiveUniforms: (_: unknown, l: number[]) => l.map((k) => (k === 2 ? 0 : -1)),
@@ -41,7 +43,7 @@ function falso() {
       if (k === 'bindTexture') base.puesta = a[1]
       visto.push(`${k}(${a.map(nombre).join(', ')})`)
     }
-  return { gl: base, visto, acabar: () => (completo = true) }
+  return { gl: base, visto, hechos, acabar: () => (completo = true) }
 }
 
 function abrir() {
@@ -141,6 +143,47 @@ describe('el dibujo en otro hilo (v0.202.0)', () => {
     expect(gl.getUniformBlockIndex(p, 'Bloque')).toBe(0)
     expect(gl.getAttribLocation(p, 'pos')).toBe(3)
     expect(d.esperas.respuestas).toBe(antes + 1)
+  })
+
+  it('de un programa nuevo no se pregunta nada más mientras haya otro compilándose, con un plazo (v0.203.0)', () => {
+    let hora = 1000
+    const reloj = vi.spyOn(performance, 'now').mockImplementation(() => hora)
+    const { gl, d, hechos, turno, avisos } = abrir()
+    const [a, b] = [gl.createProgram()!, gl.createProgram()!]
+    for (const p of [a, b]) gl.linkProgram(p)
+    const imagen = () => {
+      d.presenta(10, 20, { ancho: 5, alto: 10 })
+      turno()
+    }
+    const esta = (p: WebGLProgram) => gl.getProgramParameter(p, 0x91b1)
+    const fichas = () => avisos.filter((x) => 'ficha' in x).length
+    hechos.add(1)
+    imagen()
+    expect([esta(a), esta(b), fichas()]).toEqual([false, false, 0])
+    // El segundo tarda demasiado: el primero sale ya
+    hora += 2000
+    imagen()
+    expect([esta(a), esta(b), fichas()]).toEqual([true, false, 1])
+    // Uno nuevo listo detrás del que sigue a medias: también sale, cuando se acaba el plazo
+    const c = gl.createProgram()!
+    gl.linkProgram(c)
+    hechos.add(3)
+    imagen()
+    expect([esta(b), esta(c), fichas()]).toEqual([false, false, 1])
+    hora += 2000
+    imagen()
+    expect([esta(b), esta(c), fichas()]).toEqual([false, true, 2])
+    hechos.add(2)
+    imagen()
+    expect([esta(b), fichas()]).toEqual([true, 3])
+    // Lo que el núcleo ya ha pedido por su cuenta no se le vuelve a mandar
+    const e = gl.createProgram()!
+    gl.linkProgram(e)
+    expect(gl.getProgramParameter(e, 0x8b86)).toBe(3)
+    hechos.add(4)
+    imagen()
+    expect([esta(e), fichas()]).toEqual([true, 3])
+    reloj.mockRestore()
   })
 
   it('lee una imagen por franjas, y sabe qué hay puesto', () => {

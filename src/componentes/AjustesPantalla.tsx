@@ -380,10 +380,10 @@ export function AjustesPantalla({ juego }: { juego?: { id: string; sistema: Sist
             <div className="separador" />
             <div className="fila flex-col items-stretch gap-1 py-3">
               <div className="flex items-center justify-between">
-                <span>{juego ? 'Dibujar en otro hilo (en pruebas)' : 'Nintendo 3DS: dibujar en otro hilo (en pruebas)'}</span>
+                <span>{juego ? 'Dibujar en otro hilo' : 'Nintendo 3DS: dibujar en otro hilo'}</span>
                 <Interruptor etiqueta="Dibujar en otro hilo" activo={a.hiloDibujo3ds === true} alCambiar={(v) => cambiar({ hiloDibujo3ds: v })} />
               </div>
-              <span className="texto-13 text-zinc-500">El juego no espera a que la tarjeta gráfica acabe cada imagen. Para los juegos que no llegan a su velocidad: no gasta menos batería. Si algo se ve mal, desactívalo. Se aplica al cerrar el menú.</span>
+              <span className="texto-13 text-zinc-500">El juego no espera a que la tarjeta gráfica acabe cada imagen y va más estable. Si algo se ve mal, desactívalo. Se aplica al cerrar el menú.</span>
             </div>
           </>
         )}

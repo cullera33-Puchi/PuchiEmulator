@@ -1712,18 +1712,20 @@ index fa159d1..1c5dc17 100644
          // x2, y2 have +1 added to cover the entire pixel area, otherwise you might get cracks when
          // scaling or doing multisampling.
 diff --git a/src/video_core/rasterizer_cache/rasterizer_cache.h b/src/video_core/rasterizer_cache/rasterizer_cache.h
-index 49efaff..9aa6b39 100644
+index 49efaff..bf54752 100644
 --- a/src/video_core/rasterizer_cache/rasterizer_cache.h
 +++ b/src/video_core/rasterizer_cache/rasterizer_cache.h
-@@ -8,6 +8,7 @@
+@@ -8,6 +8,9 @@
  #include <unordered_map>
  #include <boost/container/small_vector.hpp>
  #include <boost/range/iterator_range.hpp>
++#include <cstdio>
++#include "common/puchi_motivo.h"
 +#include "common/puchi_pantallas.h"
  #include "common/alignment.h"
  #include "common/logging/log.h"
  #include "common/microprofile.h"
-@@ -119,7 +120,7 @@ void RasterizerCache<T>::TickFrame() {
+@@ -119,7 +122,7 @@ void RasterizerCache<T>::TickFrame() {
          UnregisterAll();
      }
  
@@ -1732,7 +1734,7 @@ index 49efaff..9aa6b39 100644
      const u32 samples = renderer.GetSampleCount();
      const bool resolution_scale_changed = resolution_scale_factor != scale_factor;
      const bool sample_count_changed = sample_count != samples;
-@@ -225,8 +226,10 @@ void RasterizerCache<T>::RemoveTextureCubeFace(SurfaceId surface_id) {
+@@ -225,8 +228,10 @@ void RasterizerCache<T>::RemoveTextureCubeFace(SurfaceId surface_id) {
  
  template <class T>
  bool RasterizerCache<T>::AccelerateTextureCopy(const Pica::DisplayTransferConfig& config) {
@@ -1743,7 +1745,7 @@ index 49efaff..9aa6b39 100644
      DebugOpScope op_scope(*this, SurfaceOp::TextureCopy, config.GetPhysicalInputAddress(),
                            config.GetPhysicalInputAddress() + config.texture_copy.size, nullptr,
                            nullptr, {.output_addr = config.GetPhysicalOutputAddress()});
-@@ -279,7 +282,7 @@ bool RasterizerCache<T>::AccelerateTextureCopy(const Pica::DisplayTransferConfig
+@@ -279,7 +284,7 @@ bool RasterizerCache<T>::AccelerateTextureCopy(const Pica::DisplayTransferConfig
  
      const SurfaceParams src_info = slot_surfaces[src_surface_id];
      if (output_gap != 0 &&
@@ -1752,7 +1754,7 @@ index 49efaff..9aa6b39 100644
                               (src_info.is_tiled ? 8 : 1) ||
           output_gap % src_info.BytesInPixels(src_info.is_tiled ? 64 : 1) != 0)) {
          return false;
-@@ -287,10 +290,10 @@ bool RasterizerCache<T>::AccelerateTextureCopy(const Pica::DisplayTransferConfig
+@@ -287,10 +292,10 @@ bool RasterizerCache<T>::AccelerateTextureCopy(const Pica::DisplayTransferConfig
  
      SurfaceParams dst_params = src_info;
      dst_params.addr = config.GetPhysicalOutputAddress();
@@ -1765,7 +1767,7 @@ index 49efaff..9aa6b39 100644
      dst_params.res_scale = src_info.res_scale;
      dst_params.UpdateParams();
  
-@@ -326,6 +329,7 @@ bool RasterizerCache<T>::AccelerateTextureCopy(const Pica::DisplayTransferConfig
+@@ -326,6 +331,7 @@ bool RasterizerCache<T>::AccelerateTextureCopy(const Pica::DisplayTransferConfig
          .extent = {src_rect.GetWidth(), src_rect.GetHeight()},
      };
      runtime.CopyTextures(src_surface, dst_surface, texture_copy);
@@ -1773,7 +1775,7 @@ index 49efaff..9aa6b39 100644
      MarkDebugUsage(src_surface, SurfaceUsageBits::TransferSource);
      MarkDebugUsage(dst_surface, SurfaceUsageBits::TransferDest);
      RecordDebugOp(SurfaceOp::Copy, dst_params.addr, dst_params.end, &dst_surface, &src_surface);
-@@ -337,8 +341,10 @@ bool RasterizerCache<T>::AccelerateTextureCopy(const Pica::DisplayTransferConfig
+@@ -337,8 +343,10 @@ bool RasterizerCache<T>::AccelerateTextureCopy(const Pica::DisplayTransferConfig
  
  template <class T>
  bool RasterizerCache<T>::AccelerateDisplayTransfer(const Pica::DisplayTransferConfig& config) {
@@ -1784,7 +1786,7 @@ index 49efaff..9aa6b39 100644
      SurfaceParams src_params;
      src_params.addr = config.GetPhysicalInputAddress();
      src_params.width = config.output_width;
-@@ -405,6 +411,7 @@ bool RasterizerCache<T>::AccelerateDisplayTransfer(const Pica::DisplayTransferCo
+@@ -405,6 +413,7 @@ bool RasterizerCache<T>::AccelerateDisplayTransfer(const Pica::DisplayTransferCo
          .dst_rect = dst_rect,
      };
      runtime.BlitTextures(src_surface, dst_surface, texture_blit);
@@ -1792,7 +1794,7 @@ index 49efaff..9aa6b39 100644
      MarkDebugUsage(src_surface, SurfaceUsageBits::TransferSource);
      MarkDebugUsage(dst_surface, SurfaceUsageBits::TransferDest);
      RecordDebugOp(SurfaceOp::Blit, dst_params.addr, dst_params.end, &dst_surface, &src_surface);
-@@ -416,8 +423,10 @@ bool RasterizerCache<T>::AccelerateDisplayTransfer(const Pica::DisplayTransferCo
+@@ -416,8 +425,10 @@ bool RasterizerCache<T>::AccelerateDisplayTransfer(const Pica::DisplayTransferCo
  
  template <class T>
  bool RasterizerCache<T>::AccelerateFill(const Pica::MemoryFillConfig& config) {
@@ -1803,7 +1805,7 @@ index 49efaff..9aa6b39 100644
  
      SurfaceParams params;
      params.addr = config.GetStartAddress();
-@@ -536,14 +545,15 @@ void RasterizerCache<T>::CopySurface(Surface& src_surface, Surface& dst_surface,
+@@ -536,14 +547,15 @@ void RasterizerCache<T>::CopySurface(Surface& src_surface, Surface& dst_surface,
          return;
      }
  
@@ -1823,7 +1825,7 @@ index 49efaff..9aa6b39 100644
      }
  
      const auto src_rect = src_surface.GetScaledSubRect(subrect_params);
-@@ -676,7 +686,7 @@ SurfaceId RasterizerCache<T>::GetTextureSurface(const Pica::Texture::TextureInfo
+@@ -676,7 +688,7 @@ SurfaceId RasterizerCache<T>::GetTextureSurface(const Pica::Texture::TextureInfo
      params.levels = max_level + 1;
      params.is_tiled = true;
      params.pixel_format = PixelFormatFromTextureFormat(info.format);
@@ -1832,7 +1834,7 @@ index 49efaff..9aa6b39 100644
      SurfaceFlagBits initial_flags{};
      if (info.is_shadow_source) {
          initial_flags |= SurfaceFlagBits::ShadowSource;
-@@ -747,7 +757,7 @@ typename T::Surface& RasterizerCache<T>::GetTextureCube(const TextureCubeConfig&
+@@ -747,7 +759,7 @@ typename T::Surface& RasterizerCache<T>::GetTextureCube(const TextureCubeConfig&
          };
          info.SetDefaultStride();
  
@@ -1841,7 +1843,7 @@ index 49efaff..9aa6b39 100644
          for (u32 i = 0; i < addresses.size(); i++) {
              if (!addresses[i]) {
                  continue;
-@@ -806,7 +816,24 @@ typename T::Surface& RasterizerCache<T>::GetTextureCube(const TextureCubeConfig&
+@@ -806,7 +818,24 @@ typename T::Surface& RasterizerCache<T>::GetTextureCube(const TextureCubeConfig&
                  .extent = {width_lod, width_lod},
              });
          }
@@ -1867,7 +1869,7 @@ index 49efaff..9aa6b39 100644
          RecordDebugOp(SurfaceOp::CubeFaceCopy, surface.addr, surface.end, &cube_surface, &surface,
                        {.face = i});
      }
-@@ -848,7 +875,8 @@ FramebufferHelper<T> RasterizerCache<T>::GetFramebufferSurfaces(bool using_color
+@@ -848,7 +877,8 @@ FramebufferHelper<T> RasterizerCache<T>::GetFramebufferSurfaces(bool using_color
  
      SurfaceParams color_params;
      color_params.is_tiled = true;
@@ -1877,7 +1879,7 @@ index 49efaff..9aa6b39 100644
      color_params.sample_count = sample_count;
      color_params.width = config.GetWidth();
      color_params.height = config.GetHeight();
-@@ -902,6 +930,13 @@ FramebufferHelper<T> RasterizerCache<T>::GetFramebufferSurfaces(bool using_color
+@@ -902,6 +932,13 @@ FramebufferHelper<T> RasterizerCache<T>::GetFramebufferSurfaces(bool using_color
                                             color_id ? &slot_surfaces[color_id] : nullptr,
                                             depth_id ? &slot_surfaces[depth_id] : nullptr, {}, true);
      }
@@ -1891,7 +1893,7 @@ index 49efaff..9aa6b39 100644
  #endif
      if (color_id) {
          // Validation can grow slot_surfaces, reference lifetime should expire after validation
-@@ -937,6 +972,9 @@ FramebufferHelper<T> RasterizerCache<T>::GetFramebufferSurfaces(bool using_color
+@@ -937,6 +974,9 @@ FramebufferHelper<T> RasterizerCache<T>::GetFramebufferSurfaces(bool using_color
          Surface* depth_surface = depth_id ? &slot_surfaces[depth_id] : nullptr;
          it->second = slot_framebuffers.insert(runtime, fb_params, color_surface, depth_surface);
      }
@@ -1901,7 +1903,7 @@ index 49efaff..9aa6b39 100644
  
      return FramebufferHelper<T>{this,
                                  &slot_framebuffers[it->second],
-@@ -1024,7 +1062,7 @@ SurfaceId RasterizerCache<T>::FindMatch(const SurfaceParams& params, ScaleMatch
+@@ -1024,7 +1064,7 @@ SurfaceId RasterizerCache<T>::FindMatch(const SurfaceParams& params, ScaleMatch
                                          std::optional<SurfaceInterval> validate_interval) {
      SurfaceId match_id{};
      bool match_valid = false;
@@ -1910,7 +1912,27 @@ index 49efaff..9aa6b39 100644
      u8 match_sample_count = 0;
      SurfaceInterval match_interval{};
  
-@@ -1499,12 +1537,13 @@ bool RasterizerCache<T>::ValidateByReinterpretation(Surface& surface, SurfacePar
+@@ -1191,7 +1231,19 @@ void RasterizerCache<T>::ValidateSurface(SurfaceId surface_id, PAddr addr, u32 s
+             continue;
+         }
+ 
++        const auto antes = Common::puchi_motivo;
++        {
++            auto& motivo = Common::puchi_motivo;
++            const bool destino = True(surface.flags & SurfaceFlagBits::RenderTarget);
++            const bool fondo = surface.type == SurfaceType::Depth || surface.type == SurfaceType::DepthStencil;
++            motivo.quien = !destino ? 't' : fondo ? 'p' : 'c';
++            std::snprintf(motivo.formato, sizeof(motivo.formato), "%s", PixelFormatAsString(surface.pixel_format).data());
++            motivo.ancho = surface.width;
++            motivo.alto = surface.height;
++            motivo.bytes = params.size;
++        }
+         FlushRegion(params.addr, params.size);
++        Common::puchi_motivo = antes;
+         const bool use_custom = use_custom_textures || custom_tex_manager.HasImportedMaterials();
+         if (!use_custom || !UploadCustomSurface(surface_id, interval)) {
+             UploadSurface(slot_surfaces[surface_id], interval);
+@@ -1499,12 +1551,13 @@ bool RasterizerCache<T>::ValidateByReinterpretation(Surface& surface, SurfacePar
          if (boost::icl::is_empty(copy_interval & interval)) {
              return false;
          }
@@ -1927,7 +1949,7 @@ index 49efaff..9aa6b39 100644
          }
          const PAddr addr = boost::icl::lower(interval);
          const SurfaceParams copy_params = surface.FromInterval(copy_interval);
-@@ -1516,6 +1555,7 @@ bool RasterizerCache<T>::ValidateByReinterpretation(Surface& surface, SurfacePar
+@@ -1516,6 +1569,7 @@ bool RasterizerCache<T>::ValidateByReinterpretation(Surface& surface, SurfacePar
              .src_offset = {src_rect.left, src_rect.bottom},
              .dst_offset = {dst_rect.left, dst_rect.bottom},
              .extent = {src_rect.GetWidth(), src_rect.GetHeight()},
@@ -1935,7 +1957,17 @@ index 49efaff..9aa6b39 100644
          };
          const bool reinterpreted = runtime.Reinterpret(src_surface, surface, reinterpret);
          if (reinterpreted) {
-@@ -1722,7 +1762,8 @@ SurfaceId RasterizerCache<T>::CreateSurface(const SurfaceParams& params,
+@@ -1675,7 +1729,9 @@ void RasterizerCache<T>::InvalidateRegion(PAddr addr, u32 size, SurfaceId region
+         // If the CPU is invalidating this region we want to remove it
+         // to (likely) mark the memory pages as uncached
+         if (!region_owner_id && size <= 8) {
++            Common::puchi_motivo = {.quien = 'e', .bytes = size};
+             FlushRegion(surface.addr, surface.size, surface_id);
++            Common::puchi_motivo = {};
+             remove_surfaces.push_back(surface_id);
+             return;
+         }
+@@ -1722,7 +1778,8 @@ SurfaceId RasterizerCache<T>::CreateSurface(const SurfaceParams& params,
                  // The surface parameters match the incoming texture
                  && (surface == params)
                  // Its resolution scale is equal or less than the incoming texture
@@ -1945,7 +1977,7 @@ index 49efaff..9aa6b39 100644
                  // Its sample count is equal or less than the incoming texture
                  && (surface.sample_count <= params.sample_count);
          });
-@@ -1755,7 +1796,7 @@ SurfaceId RasterizerCache<T>::CreateSurface(const SurfaceParams& params,
+@@ -1755,7 +1812,7 @@ SurfaceId RasterizerCache<T>::CreateSurface(const SurfaceParams& params,
          RemoveFramebuffers(surface_id);
          surface.ScaleUp(params.res_scale, params.sample_count);
          RecordDebugOp(SurfaceOp::ScaleUp, surface.addr, surface.end, &surface, nullptr,
@@ -1954,7 +1986,7 @@ index 49efaff..9aa6b39 100644
      }
      surface.MarkInvalid(surface.GetInterval());
      return surface_id;
-@@ -1863,7 +1904,7 @@ SurfaceOpSurface RasterizerCache<T>::DescribeForDebugOp(Surface* surface) {
+@@ -1863,7 +1920,7 @@ SurfaceOpSurface RasterizerCache<T>::DescribeForDebugOp(Surface* surface) {
                        : static_cast<u8>(surface->pixel_format),
          .type = static_cast<u8>(surface->type),
          .texture_type = static_cast<u8>(surface->texture_type),
@@ -1963,7 +1995,7 @@ index 49efaff..9aa6b39 100644
          .levels = static_cast<u8>(surface->levels),
          .is_tiled = surface->is_tiled,
      };
-@@ -2258,7 +2299,7 @@ SurfaceDebugImage RasterizerCache<T>::ReadScaledSurfaceForDebug(Surface& surface
+@@ -2258,7 +2315,7 @@ SurfaceDebugImage RasterizerCache<T>::ReadScaledSurfaceForDebug(Surface& surface
      if (surface.is_tiled && image.error.empty()) {
          Common::FlipRGBA8Texture(image.rgba, image.width, image.height);
      }
@@ -2246,10 +2278,18 @@ index 0c02521..23849c7 100644
  
  void Driver::FindBugs() {
 diff --git a/src/video_core/renderer_opengl/gl_rasterizer.cpp b/src/video_core/renderer_opengl/gl_rasterizer.cpp
-index d6eb0bb..b935fde 100644
+index d6eb0bb..de8cad7 100644
 --- a/src/video_core/renderer_opengl/gl_rasterizer.cpp
 +++ b/src/video_core/renderer_opengl/gl_rasterizer.cpp
-@@ -10,8 +10,12 @@
+@@ -2,6 +2,7 @@
+ // Licensed under GPLv3 or any later version
+ // Refer to the LICENSE.txt file included.
+ 
++#include "common/puchi_motivo.h"
+ #include "common/alignment.h"
+ #include "common/assert.h"
+ #include "common/literals.h"
+@@ -10,8 +11,12 @@
  #include "common/microprofile.h"
  #include "core/loader/loader.h"
  #include "video_core/pica/pica_core.h"
@@ -2262,7 +2302,7 @@ index d6eb0bb..b935fde 100644
  #include "video_core/renderer_opengl/renderer_opengl.h"
  #include "video_core/shader/generator/shader_gen.h"
  #include "video_core/texture/texture_decode.h"
-@@ -65,6 +69,9 @@ GLenum MakeAttributeType(Pica::PipelineRegs::VertexAttributeFormat format) {
+@@ -65,6 +70,9 @@ GLenum MakeAttributeType(Pica::PipelineRegs::VertexAttributeFormat format) {
  }
  
  [[nodiscard]] GLsizeiptr TextureBufferSize(const Driver& driver, bool is_lf) {
@@ -2272,7 +2312,7 @@ index d6eb0bb..b935fde 100644
      // Use the smallest texel size from the texel views
      // which corresponds to GL_RG32F
      GLint max_texel_buffer_size;
-@@ -143,6 +150,11 @@ RasterizerOpenGL::RasterizerOpenGL(Memory::MemorySystem& memory, Pica::PicaCore&
+@@ -143,6 +151,11 @@ RasterizerOpenGL::RasterizerOpenGL(Memory::MemorySystem& memory, Pica::PicaCore&
                            (GLvoid*)offsetof(HardwareVertex, view));
      glEnableVertexAttribArray(ATTRIBUTE_VIEW);
  
@@ -2284,7 +2324,7 @@ index d6eb0bb..b935fde 100644
      // Allocate and bind texture buffer lut textures
      texture_buffer_lut_lf.Create();
      texture_buffer_lut_rg.Create();
-@@ -173,6 +185,10 @@ RasterizerOpenGL::RasterizerOpenGL(Memory::MemorySystem& memory, Pica::PicaCore&
+@@ -173,6 +186,10 @@ RasterizerOpenGL::RasterizerOpenGL(Memory::MemorySystem& memory, Pica::PicaCore&
  
  RasterizerOpenGL::~RasterizerOpenGL() = default;
  
@@ -2295,7 +2335,7 @@ index d6eb0bb..b935fde 100644
  void RasterizerOpenGL::TickFrame() {
      res_cache.TickFrame();
  }
-@@ -459,6 +475,11 @@ bool RasterizerOpenGL::SetupGeometryShader() {
+@@ -459,6 +476,11 @@ bool RasterizerOpenGL::SetupGeometryShader() {
          return false;
      }
  
@@ -2307,7 +2347,7 @@ index d6eb0bb..b935fde 100644
      // Enable the quaternion fix-up geometry-shader only if we are actually doing per-fragment
      // lighting and care about proper quaternions. Otherwise just use standard vertex+fragment
      // shaders
-@@ -494,7 +515,11 @@ bool RasterizerOpenGL::AccelerateDrawBatch(bool is_indexed) {
+@@ -494,7 +516,11 @@ bool RasterizerOpenGL::AccelerateDrawBatch(bool is_indexed) {
  
  bool RasterizerOpenGL::AccelerateDrawBatchInternal(bool is_indexed) {
      const GLenum primitive_mode = MakePrimitiveMode(regs.pipeline.triangle_topology);
@@ -2319,7 +2359,7 @@ index d6eb0bb..b935fde 100644
  
      if (vertex_array_info.Invalid()) {
          // Do not draw anything if the vertex array is invalid.
-@@ -507,6 +532,10 @@ bool RasterizerOpenGL::AccelerateDrawBatchInternal(bool is_indexed) {
+@@ -507,6 +533,10 @@ bool RasterizerOpenGL::AccelerateDrawBatchInternal(bool is_indexed) {
          return false;
      }
  
@@ -2330,7 +2370,7 @@ index d6eb0bb..b935fde 100644
      state.draw.vertex_buffer = vertex_buffer.GetHandle();
      state.Apply();
  
-@@ -552,6 +581,10 @@ bool RasterizerOpenGL::AccelerateDrawBatchInternal(bool is_indexed) {
+@@ -552,6 +582,10 @@ bool RasterizerOpenGL::AccelerateDrawBatchInternal(bool is_indexed) {
  void RasterizerOpenGL::DrawTriangles() {
      if (vertex_batch.empty())
          return;
@@ -2341,7 +2381,7 @@ index d6eb0bb..b935fde 100644
      Draw(false, false);
  }
  
-@@ -591,6 +624,24 @@ bool RasterizerOpenGL::Draw(bool accelerate, bool is_indexed) {
+@@ -591,6 +625,24 @@ bool RasterizerOpenGL::Draw(bool accelerate, bool is_indexed) {
          return true;
      }
  
@@ -2366,7 +2406,7 @@ index d6eb0bb..b935fde 100644
      // Bind the framebuffer surfaces
      if (shadow_rendering) {
          state.image_shadow_buffer = framebuffer->Attachment(SurfaceType::Color);
-@@ -654,6 +705,10 @@ bool RasterizerOpenGL::Draw(bool accelerate, bool is_indexed) {
+@@ -654,6 +706,10 @@ bool RasterizerOpenGL::Draw(bool accelerate, bool is_indexed) {
          curr_shader_manager->UseTrivialVertexShader();
          curr_shader_manager->UseTrivialGeometryShader();
          curr_shader_manager->ApplyTo(state, accurate_mul);
@@ -2377,7 +2417,7 @@ index d6eb0bb..b935fde 100644
          state.Apply();
  
          std::size_t max_vertices = 3 * (VERTEX_BUFFER_SIZE / (3 * sizeof(HardwareVertex)));
-@@ -666,6 +721,11 @@ bool RasterizerOpenGL::Draw(bool accelerate, bool is_indexed) {
+@@ -666,6 +722,11 @@ bool RasterizerOpenGL::Draw(bool accelerate, bool is_indexed) {
              std::memcpy(vbo, vertex_batch.data() + base_vertex, vertex_size);
              vertex_buffer.Unmap(vertex_size);
  
@@ -2389,7 +2429,7 @@ index d6eb0bb..b935fde 100644
              glDrawArrays(GL_TRIANGLES, static_cast<GLint>(offset / sizeof(HardwareVertex)),
                           static_cast<GLsizei>(vertices));
          }
-@@ -689,10 +749,12 @@ bool RasterizerOpenGL::Draw(bool accelerate, bool is_indexed) {
+@@ -689,10 +750,12 @@ bool RasterizerOpenGL::Draw(bool accelerate, bool is_indexed) {
  
      vertex_batch.clear();
  
@@ -2402,7 +2442,7 @@ index d6eb0bb..b935fde 100644
  
      return succeeded;
  }
-@@ -735,6 +797,14 @@ void RasterizerOpenGL::SyncTextureUnits(const Framebuffer* framebuffer) {
+@@ -735,6 +798,14 @@ void RasterizerOpenGL::SyncTextureUnits(const Framebuffer* framebuffer) {
                  Surface& surface = res_cache.GetTextureSurface(texture);
                  surface.flags |= VideoCore::SurfaceFlagBits::ShadowSource;
                  state.image_shadow_texture_px = surface.Handle();
@@ -2417,7 +2457,7 @@ index d6eb0bb..b935fde 100644
                  continue;
              }
              case TextureType::ShadowCube: {
-@@ -763,8 +833,17 @@ void RasterizerOpenGL::SyncTextureUnits(const Framebuffer* framebuffer) {
+@@ -763,8 +834,17 @@ void RasterizerOpenGL::SyncTextureUnits(const Framebuffer* framebuffer) {
          }
      }
  
@@ -2436,7 +2476,7 @@ index d6eb0bb..b935fde 100644
      }
  }
  
-@@ -784,6 +863,9 @@ void RasterizerOpenGL::BindShadowCube(const Pica::TexturingRegs::FullTextureConf
+@@ -784,6 +864,9 @@ void RasterizerOpenGL::BindShadowCube(const Pica::TexturingRegs::FullTextureConf
          Surface& surface = res_cache.GetSurface(surface_id);
          surface.flags |= VideoCore::SurfaceFlagBits::ShadowSource;
          state.image_shadow_texture[binding] = surface.Handle();
@@ -2446,12 +2486,13 @@ index d6eb0bb..b935fde 100644
      }
  }
  
-@@ -853,14 +935,22 @@ void RasterizerOpenGL::FlushAll() {
+@@ -853,14 +936,24 @@ void RasterizerOpenGL::FlushAll() {
  }
  
  void RasterizerOpenGL::FlushRegion(PAddr addr, u32 size) {
 +    if (VideoCore::puchi_ahorro.activo)
 +        VideoCore::puchi_ahorro.Lee(addr, size);
++    Common::puchi_motivo = {.bytes = size};
      res_cache.FlushRegion(addr, size);
  }
  
@@ -2466,10 +2507,11 @@ index d6eb0bb..b935fde 100644
 +        VideoCore::puchi_ahorro.Lee(addr, size);
 +        VideoCore::puchi_ahorro.Escribe(addr, size);
 +    }
++    Common::puchi_motivo = {.bytes = size};
      res_cache.FlushRegion(addr, size);
      res_cache.InvalidateRegion(addr, size);
  }
-@@ -952,6 +1042,8 @@ bool RasterizerOpenGL::AccelerateDisplay(const Pica::FramebufferConfig& config,
+@@ -952,6 +1045,8 @@ bool RasterizerOpenGL::AccelerateDisplay(const Pica::FramebufferConfig& config,
          (float)src_rect.top / (float)scaled_height, (float)src_rect.right / (float)scaled_width);
  
      screen_info.display_texture = src_surface.Handle();
@@ -2478,7 +2520,7 @@ index d6eb0bb..b935fde 100644
  
      return true;
  }
-@@ -964,6 +1056,10 @@ void RasterizerOpenGL::SyncAndUploadLUTsLF() {
+@@ -964,6 +1059,10 @@ void RasterizerOpenGL::SyncAndUploadLUTsLF() {
      if (!pica.lighting.lut_dirty && !pica.fog.lut_dirty) {
          return;
      }
@@ -2489,7 +2531,7 @@ index d6eb0bb..b935fde 100644
  
      std::size_t bytes_used = 0;
      glBindBuffer(GL_TEXTURE_BUFFER, texture_lf_buffer.GetHandle());
-@@ -1015,6 +1111,10 @@ void RasterizerOpenGL::SyncAndUploadLUTs() {
+@@ -1015,6 +1114,10 @@ void RasterizerOpenGL::SyncAndUploadLUTs() {
      if (!pica.proctex.table_dirty) {
          return;
      }
@@ -2500,7 +2542,7 @@ index d6eb0bb..b935fde 100644
  
      std::size_t bytes_used = 0;
      glBindBuffer(GL_TEXTURE_BUFFER, texture_buffer.GetHandle());
-@@ -1080,6 +1180,10 @@ void RasterizerOpenGL::SyncAndUploadLUTs() {
+@@ -1080,6 +1183,10 @@ void RasterizerOpenGL::SyncAndUploadLUTs() {
  }
  
  void RasterizerOpenGL::UploadUniforms(bool accelerate_draw) {
