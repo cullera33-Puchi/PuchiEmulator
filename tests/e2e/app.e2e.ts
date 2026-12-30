@@ -1480,11 +1480,31 @@ test('juegos de fuera de la app: se añaden, se pega una lista de otros años y 
   await expect(enDiario).toHaveCount(1)
   await expect(enDiario).toContainText('Terminado en 2021, 60 h, PlayStation 5')
 
+  // Los pendientes, con la nota de la crítica y lo que duran (v0.197.0)
+  await page.evaluate(async () => {
+    const bd = await new Promise<IDBDatabase>((bien, mal) => {
+      const p = indexedDB.open('puchiemulator')
+      p.onsuccess = () => bien(p.result)
+      p.onerror = () => mal(p.error)
+    })
+    const tx = bd.transaction(['fuera', 'critica'], 'readwrite')
+    const todos = await new Promise<{ id: string; nombre: string }[]>((bien) => {
+      const p = tx.objectStore('fuera').getAll()
+      p.onsuccess = () => bien(p.result)
+    })
+    tx.objectStore('critica').put({ id: todos.find((j) => j.nombre === 'Balatro')!.id, nota: 90, historia: 8, fecha: 1 })
+    await new Promise((bien) => (tx.oncomplete = bien))
+    bd.close()
+  })
+
   // Las carátulas que faltan, solo las seguras
   await fuera.getByRole('button', { name: /Buscar las carátulas/ }).click()
   await expect(page.getByText('1 carátula puesta')).toBeVisible()
   await expect(enDiario.locator('img')).toHaveCount(1)
   expect(buscadas).toContain('Hades video game')
+  const datos = fuera.getByTestId('fila-pendiente-fuera').getByTestId('critica')
+  await expect(datos.getByRole('img', { name: 'Metacritic 90' })).toBeVisible()
+  await expect(datos.getByRole('img', { name: 'Dura 8 h' })).toBeVisible()
   await page.screenshot({ path: info.outputPath('mis-juegos.png'), fullPage: true })
 
   // La ficha se guarda sola: terminar el pendiente y ponerle nota
@@ -1520,7 +1540,7 @@ test('juegos de fuera de la app: se añaden, se pega una lista de otros años y 
   await page.goto('/')
   await page.getByRole('button', { name: 'Ajustes', exact: true }).click()
   await page.getByRole('button', { name: 'Tu biblioteca y Claude' }).click()
-  await expect(page.getByTestId('juegos-buscados')).toHaveText('0 de 4')
+  await expect(page.getByTestId('juegos-buscados')).toHaveText('1 de 4')
   await page.getByRole('button', { name: 'Ajustes', exact: true }).click()
   await page.getByRole('button', { name: /^Copia de toda la app/ }).click()
   await page.waitForTimeout(500)

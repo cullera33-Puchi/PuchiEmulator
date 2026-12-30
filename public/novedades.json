@@ -1,5 +1,14 @@
 [
   {
+    "version": "0.197.0",
+    "fecha": "30/12/2026",
+    "cambios": [
+      "En «Fuera de la app», cada juego pendiente enseña su nota de Metacritic, cuánto dura y su impacto.",
+      "Si a alguno le faltan, pásalo por el chat en Ajustes, «Tu biblioteca y Claude»: la lista lleva solo los que no has buscado.",
+      "Los juegos de fuera solo llevan tu nota si los has terminado o abandonado. Las que ya tuvieras puestas se conservan."
+    ]
+  },
+  {
     "version": "0.196.0",
     "fecha": "30/12/2026",
     "cambios": [

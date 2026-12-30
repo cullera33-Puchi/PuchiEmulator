@@ -13,7 +13,7 @@ import { plural } from '../lib/formato'
 import { ESTADOS_FUERA, idNuevo, leerListaFuera, lugarDe, MAXIMO_HORAS, MAXIMO_NOMBRE, MAXIMO_PLATAFORMA, PLATAFORMAS_APP, PLATAFORMAS_FUERA, PLATAFORMAS_HABITUALES, plataformaDe, repartirFuera, textoFecha } from '../lib/fuera'
 import { ponerPortadas, quitarPortadas } from '../lib/portadas'
 import { registrar } from '../lib/registro'
-import { PanelCritica } from './Critica'
+import { DatosCortos, PanelCritica } from './Critica'
 import { Caratula } from './Diario'
 import { HojaCaratula } from './HojaCaratula'
 import { Hoja, Segmentado, useInterfaz } from './Interfaz'
@@ -404,13 +404,15 @@ interface Props {
   juegos: Juego[]
   fuera: JuegoFuera[]
   diario: EntradaDiario[]
+  /** Nota de la crítica, duración e impacto de cada juego (v0.197.0) */
+  critica: Map<string, DatosCritica>
   caratulas: Map<string, string>
   alAbrir: (id: string) => void
   alCambiar: () => void | Promise<void>
   alCambiarCaratulas: () => void | Promise<void>
 }
 
-export function FueraDeLaApp({ juegos, fuera, diario, caratulas, alAbrir, alCambiar, alCambiarCaratulas }: Props) {
+export function FueraDeLaApp({ juegos, fuera, diario, critica, caratulas, alAbrir, alCambiar, alCambiarCaratulas }: Props) {
   const { avisar } = useInterfaz()
   const [hoja, setHoja] = useState<'pegar' | 'plataformas' | null>(null)
   // Los que estaban sin plataforma al abrir la hoja: no se van de la lista al ponérsela, por si hay que cambiarla
@@ -465,6 +467,7 @@ export function FueraDeLaApp({ juegos, fuera, diario, caratulas, alAbrir, alCamb
               <span className="min-w-0 flex-1">
                 <span className="block truncate texto-15">{j.nombre}</span>
                 <span className="block truncate texto-12 text-zinc-500">{lugarDe(j)}</span>
+                <DatosCortos critica={critica.get(j.id)} className="mt-1" />
               </span>
               <ChevronRight size={18} className="shrink-0 text-zinc-400" />
             </button>

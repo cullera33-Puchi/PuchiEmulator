@@ -1,5 +1,12 @@
 # Cambios
 
+## 0.197.0 (30/12/2026)
+
+Los pendientes de «Fuera de la app», con la nota de Metacritic y lo que duran, pedido por el usuario el 30/12.
+
+- `FueraDeLaApp` recibe los datos de la crítica y cada pendiente lleva debajo de la plataforma la nota, las horas y el impacto (`DatosCortos`, las mismas piezas que «Explorar»). Un juego sin buscar sale como antes.
+- Los juegos de fuera solo llevan nota si están terminados o abandonados, como los de la app (decisión del usuario): en los demás no se enseña ni se puede poner. Las que ya hubiera se conservan y vuelven a salir al terminarlos.
+
 ## 0.196.0 (30/12/2026)
 
 Mi nota de 0 a 100 y al lado de la de Metacritic, pedido por el usuario el 30/12 («quiero también poder filtrar por mi nota», «pongamos la nota de 0 a 100 en lugar de 0 a 10», «la de Metacritic de un color y la mía de otra, uno al lado del otro»).
