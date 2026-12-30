@@ -2037,7 +2037,8 @@ test('cámara lenta desde el menú: marca, la mitad de fotogramas, el juego resp
   const r = JSON.parse(await medida())
   expect(r.juegoSeg).toBeGreaterThan(26)
   expect(r.juegoSeg).toBeLessThan(38)
-  expect(r.imagenesSeg).toBeGreaterThan(r.juegoSeg * 0.9)
+  // Con la pantalla quieta, casi todas son la que ya se ve y no se mandan (v0.206.0)
+  expect(r.imagenesSeg + r.repetidasSeg).toBeGreaterThan(r.juegoSeg * 0.9)
   await page.getByRole('button', { name: /^Cámara lenta \(x0,5\)/ }).click()
   await expect(page.getByTestId('marca-avance')).toHaveCount(0)
 })
@@ -4602,6 +4603,34 @@ test('apertura: el núcleo se prepara al abrir la app y el registro anota lo que
   await expect.poll(async () => (await registro()).filter((e) => e.m === 'Juego abierto').at(-1)?.x ?? '').toMatch(/"nucleoPreparado":true/)
 })
 
+for (const [juego, consola] of [['prueba.gba', 'Game Boy Advance'], ['prueba-psx.cue', 'PlayStation']] as const) test(`imagen quieta en ${consola}: no se vuelve a pintar ni a mandar, y al pulsar un botón cambia al momento (v0.206.0)`, async ({ page, browserName }) => {
+  const psx = juego.endsWith('.cue')
+  test.skip(psx && browserName === 'webkit', SIN_OPFS)
+  test.setTimeout(60_000)
+  // PlayStation, con el dibujo en alta resolución: ahí la imagen sale de la tarjeta gráfica
+  if (psx) await page.addInitScript(() => localStorage.getItem('puchiemulator-ajustes') ?? localStorage.setItem('puchiemulator-ajustes', JSON.stringify({ bienvenidaVista: true, ultimaCopia: Date.now(), dibujoPsx: 'grafica', escalaPsx: '2' })))
+  await page.goto('/')
+  await selector(page).setInputFiles(psx ? [rom('prueba-psx.cue'), rom('prueba-psx.bin')] : rom(juego))
+  await entrar(page, consola)
+  await page.getByRole('button', { name: new RegExp(`^prueba.*${consola}`) }).first().click()
+  await expect(page.getByText('Cargando…')).toBeHidden({ timeout: 20_000 })
+  const medidas = () => page.evaluate(() => (JSON.parse(localStorage.getItem('puchiemulator-registro') ?? '[]') as { m: string; x?: string }[]).filter((e) => e.m === 'Rendimiento').map((e) => JSON.parse(e.x ?? '{}')))
+  // La primera medida, a los 10 s: el juego a su velocidad, y solo salen las dos por segundo de seguridad
+  await expect.poll(async () => (await medidas()).length, { timeout: 25_000 }).toBeGreaterThan(0)
+  const r = (await medidas())[0]
+  expect(r.juegoSeg).toBeGreaterThan(50)
+  expect(r.repetidasSeg).toBeGreaterThan(30)
+  expect(r.imagenesSeg).toBeLessThan(20)
+  // Lo que cambia se ve al momento, una y otra vez. El disco de PlayStation se queda en el color del último botón
+  for (const b of psx ? ['Equis', 'Triángulo', 'R2', 'Equis', 'Triángulo'] : ['A', 'A', 'A']) {
+    const antes = await colorCentral(page)
+    await pulsar(page, b, 60)
+    await expect.poll(() => colorCentral(page), { timeout: 1500 }).not.toEqual(antes)
+    await page.mouse.up()
+    if (!psx) await expect.poll(() => colorCentral(page), { timeout: 1500 }).toEqual(antes)
+  }
+})
+
 test('ahorrar batería: 30 imágenes por segundo con el juego a su velocidad, por juego (v0.28.0)', async ({ page, browserName }) => {
   const registro = () => page.evaluate(() => JSON.parse(localStorage.getItem('puchiemulator-registro') ?? '[]') as { m: string; x?: string }[])
   await page.goto('/')
@@ -4629,8 +4658,9 @@ test('ahorrar batería: 30 imágenes por segundo con el juego a su velocidad, po
   await page.getByRole('button', { name: 'Salir a la biblioteca' }).click()
   await expect.poll(async () => (await registro()).filter((e) => e.m === 'Rendimiento').at(-1)?.x ?? '').toMatch(/"limite30":true/)
   const r = JSON.parse((await registro()).filter((e) => e.m === 'Rendimiento').at(-1)!.x!)
-  expect(r.imagenesSeg).toBeGreaterThan(24)
-  expect(r.imagenesSeg).toBeLessThan(36)
+  // Las que tocan con el ahorro, contando las que ya se veían (v0.206.0)
+  expect(r.imagenesSeg + r.repetidasSeg).toBeGreaterThan(24)
+  expect(r.imagenesSeg + r.repetidasSeg).toBeLessThan(36)
   expect(r.juegoSeg).toBeGreaterThan(54)
   // Los fotogramas los hace el hilo, casi todos al pulso de la pantalla
   expect(r.ritmo).toBe('propio')

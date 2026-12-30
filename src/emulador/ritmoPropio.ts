@@ -91,6 +91,8 @@ export interface MedidaRitmo {
   pulsos: number
   /** Tandas con la imagen del núcleo cambiada y con sonido (v0.43.1, para ver si el juego se para) */
   distintas: number
+  /** Las que eran la que ya se veía, y no se han pintado ni mandado (v0.206.0) */
+  repetidas: number
   conSonido: number
   /** Veces que el pulso de la pantalla no llegó a tiempo y siguió el reloj del hilo (v0.49.0) */
   relevos: number
@@ -319,7 +321,7 @@ export class SonidoHilo {
   }
 }
 
-const medidaVacia = (): MedidaRitmo => ({ ms: 0, tandas: 0, enBalde: 0, fotogramas: 0, imagenes: 0, trabajo: 0, pintar: 0, enviar: 0, retenidas: 0, enviarRetenidas: 0, maximo: 0, largos: 0, parones: 0, perdidos: 0, pulsos: 0, distintas: 0, conSonido: 0, relevos: 0, viejos: 0, cortesSonido: 0, colaMs: 0, estiradoMs: 0, anadidoMs: 0, huecoMax: 0, seguidas: 0, huecoSeguidas: 0, fuera: 0, adelantados: 0, deUno: 0 })
+const medidaVacia = (): MedidaRitmo => ({ ms: 0, tandas: 0, enBalde: 0, fotogramas: 0, imagenes: 0, trabajo: 0, pintar: 0, enviar: 0, retenidas: 0, enviarRetenidas: 0, maximo: 0, largos: 0, parones: 0, perdidos: 0, pulsos: 0, distintas: 0, repetidas: 0, conSonido: 0, relevos: 0, viejos: 0, cortesSonido: 0, colaMs: 0, estiradoMs: 0, anadidoMs: 0, huecoMax: 0, seguidas: 0, huecoSeguidas: 0, fuera: 0, adelantados: 0, deUno: 0 })
 
 /** Cada cuánto se mide el procesador del iPhone para el modo fresco (v0.134.0): menos de un milisegundo */
 const MS_CUENTA = 2000
@@ -967,6 +969,15 @@ export class RitmoPropio {
     const m = this.medida
     m.tandas++
     if (porPulso) m.pulsos++
+    if (r.repetida) {
+      m.repetidas++
+      // El botón no ha cambiado nada de lo que se ve: no hay retraso que medir
+      if (!r.imagenes) {
+        this.tomarHora()
+        // Con el ahorro, la siguiente a su hora, como si esta se hubiera mandado
+        this.inicioTandaImagen = this.inicioTanda
+      }
+    }
     if (r.distinta) {
       m.distintas++
       this.cambioPendiente = true

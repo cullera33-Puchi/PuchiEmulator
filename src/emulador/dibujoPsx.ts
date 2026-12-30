@@ -1,4 +1,5 @@
 import type { IndicePsx } from '../lib/packsPsx'
+import { MS_REPETIR } from './imagenRepetida'
 import { BYTES_BLOQUE, DETALLE, PAGINAS, TexturasPsx, type FotoTexturas, type SitiosPsx, type SumasPsx } from './texturasPsx'
 
 /**
@@ -591,7 +592,9 @@ export class DibujoPsx {
   }
 
   /** Lo que ha apuntado el núcleo en un fotograma */
-  leer(d: Uint32Array): void {
+  leer(d: Uint32Array, igual = false): void {
+    this.igual = igual
+    if (!igual) this.otraImagen = true
     // Entre un fotograma y otro el navegador se lleva la imagen: mejor no fiarse de cómo deja el contexto
     this.olvidar()
     this.hd?.empezar()
@@ -600,6 +603,7 @@ export class DibujoPsx {
       const tipo = d[i] & 255
       const n = d[i] >>> 8
       const q = d.subarray(i + 1, i + 1 + n)
+      if (tipo !== PANTALLA) this.sumar(tipo, q)
       if (tipo === LISTA) this.lista(q)
       else if (tipo === ENVIO) this.envio(q)
       else if (tipo === COPIA) this.copia(q)
@@ -613,6 +617,7 @@ export class DibujoPsx {
   // ---- La memoria de vídeo ----
 
   private todo(q: Uint32Array): void {
+    this.sinRepetir()
     this.sustos++
     this.n = this.nTramos = this.nPendientes = 0
     this.tarde = false
@@ -1517,10 +1522,68 @@ export class DibujoPsx {
     gl.drawArrays(gl.TRIANGLES, de, cuantos)
   }
 
+  // ---- Imágenes repetidas (v0.206.0, ver imagenRepetida.ts) ----
+
+  /** La pantalla que se acaba de pedir es la que ya estaba: ni se dibuja ni se manda */
+  repetida = false
+  /** La imagen por software ha cambiado desde la última que se dibujó aquí */
+  private otraImagen = true
+  private igual = false
+  private suma = 0
+  private readonly anteriores = [0, 0]
+  /** Veces seguidas que el juego ha mandado lo mismo que dos pantallas antes: dibuja por turnos en dos sitios */
+  private seguidas = 0
+  private horaPantalla = 0
+
+  /**
+   * Las órdenes de una imagen, en una cifra. Sin los registros del sitio (E3 a E5), que cambian de una a otra: los juegos
+   * dibujan por turnos en dos sitios
+   */
+  private sumar(tipo: number, q: Uint32Array): void {
+    let s = Math.imul(this.suma ^ tipo, 16777619)
+    if (tipo === LISTA) {
+      for (let i = 0; i < q.length; i++) {
+        const c = q[i] >>> 24
+        if (c < 0xe3 || c > 0xe5) s = Math.imul(s ^ q[i], 16777619)
+      }
+    } else for (let i = 0; i < q.length && i < 4; i++) s = Math.imul(s ^ q[i], 16777619)
+    this.suma = s
+  }
+
+  /**
+   * La imagen por software es idéntica punto por punto y las órdenes de las cuatro últimas también, comparadas con las del
+   * mismo sitio: lo que se enseña ahora se dibujó hace una o dos. A más resolución puede cambiar algo que en la de siempre no se ve, y por eso no
+   * basta con la primera. Las texturas del pack llegan cuando están: con una nueva, tampoco
+   */
+  private esLaMisma(q: Uint32Array): boolean {
+    const suma = this.suma ^ Math.imul(this.hd?.puestas ?? 0, 2654435761)
+    this.suma = 0
+    this.seguidas = suma === this.anteriores[0] ? this.seguidas + 1 : 0
+    this.anteriores.shift()
+    this.anteriores.push(suma)
+    const u = this.ultimaPantalla
+    const ahora = performance.now()
+    if (this.igual && !this.otraImagen && this.seguidas >= 3 && q[0] === u[0] && q[1] === u[1] && q[2] === u[2] && q[3] === u[3] && ahora - this.horaPantalla < MS_REPETIR) return true
+    this.otraImagen = false
+    this.horaPantalla = ahora
+    return false
+  }
+
+  /** La siguiente se dibuja, pase lo que pase */
+  sinRepetir(): void {
+    this.otraImagen = true
+    this.seguidas = 0
+  }
+
   // ---- La pantalla ----
 
   private pantalla(q: Uint32Array): void {
     this.vaciar()
+    if (this.esLaMisma(q)) {
+      this.ultimaPantalla.set(q.subarray(0, 5))
+      this.repetida = true
+      return
+    }
     const gl = this.gl
     const ancho0 = q[3] & 0xffff
     const alto0 = q[3] >>> 16

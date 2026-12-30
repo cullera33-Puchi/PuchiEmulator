@@ -6,6 +6,7 @@
  * guardado y el registro) lo lleva `Sesion` en el hilo principal.
  */
 import { iguales } from './iguales'
+import { ImagenRepetida, MS_REPETIR } from './imagenRepetida'
 import { Adelanto, AdelantoUnico, palancaEstable, type NucleoConFotos, type Palancas } from './adelanto'
 import type { Disco } from '../lib/discos'
 import { CARPETA_DISCOS, ficheroDelDisco, ficherosDelDisco, listaDeDiscos } from '../lib/discos'
@@ -155,6 +156,8 @@ export interface ResultadoFotogramas {
    * sonado algo. Con el juego parado de verdad, la imagen no cambia aunque se hagan fotogramas
    */
   distinta?: boolean
+  /** La imagen es la que ya se ve: ni se ha pintado ni se manda (v0.206.0) */
+  repetida?: boolean
   conSonido?: boolean
   /** Se acaba de dejar de adelantar la imagen porque los dos núcleos no caben (v0.92.0) */
   adelantoLento?: boolean
@@ -448,23 +451,24 @@ export class Motor {
    * 64 la imagen ya está dibujada en el lienzo del núcleo: se entrega tal cual, una vez por fotograma.
    */
   /**
-   * Si la imagen del núcleo es otra que la última vez (v0.43.1). Uno de cada 5 puntos, seguidos en cada
-   * fila (v0.44.1): con 64 puntos repartidos no se veía un cursor o un texto que cambia en un rincón, y
-   * un juego de DS en un menú se dio por parado. Cualquier cosa de 5 puntos de ancho cae en alguno.
+   * Si la imagen del núcleo es otra que la última vez (v0.43.1), punto por punto desde la v0.206.0: antes, uno de cada 5.
    */
   private imagenCambiada(): boolean {
     const v = this.video() ?? this.nucleo.videoDebajo?.()
-    if (!v) return true
-    const px = v.datos.length >> 2
-    if (!px) return false
-    const datos = new Uint32Array(v.datos.buffer, v.datos.byteOffset, px)
-    let firma = 2166136261 ^ px
-    for (let i = 0; i < px; i += 5) firma = Math.imul(firma ^ datos[i], 16777619)
-    const cambia = firma !== this.ultimaFirma
-    this.ultimaFirma = firma
-    return cambia
+    if (v && !this.repetida.cambia(v)) return false
+    this.version++
+    return !v || v.datos.length > 0
   }
-  private ultimaFirma = 0
+  private readonly repetida = new ImagenRepetida()
+  /** Cuántas imágenes distintas ha hecho el núcleo, cuál de ellas es la última que se ha pintado (-1: no se sabe) y cuándo */
+  private version = 0
+  private pintada = -1
+  private horaPintada = 0
+
+  /** La imagen que toca enseñar ya está en la pantalla (v0.206.0, ver imagenRepetida.ts) */
+  private yaPintada(): boolean {
+    return this.version === this.pintada && !this.nucleo.lienzoGL && !this.nucleo.imagenAparte && performance.now() - this.horaPintada < MS_REPETIR
+  }
 
   /** La imagen que se enseña: la del espejo si va por delante (v0.83.0) o la del núcleo */
   private video() {
@@ -518,6 +522,8 @@ export class Motor {
   }
 
   private pintar(): Imagenes | null {
+    // Quien pinta fuera de una tanda (un estado, otra disposición) puede enseñar otra cosa: la siguiente se pinta siempre
+    this.pintada = -1
     if (this.nucleo.imagenAparte) {
       const i = this.aparte
       this.aparte = null
@@ -693,9 +699,14 @@ export class Motor {
     // se queda pendiente para la próxima vez (v0.43.0; en N64, glNuevo): si el juego no cambia después,
     // la última que se ve sería la de antes y la pantalla parecería parada
     if (hayImagen) this.imagenPendiente = true
-    const imagenes = this.imagenPendiente && !p.sinImagen ? this.pintar() : null
-    if (imagenes) this.imagenPendiente = false
     const distinta = hayImagen ? this.imagenCambiada() : false
+    const repetida = this.imagenPendiente && !p.sinImagen && this.yaPintada()
+    const imagenes = this.imagenPendiente && !p.sinImagen && !repetida ? this.pintar() : null
+    if (imagenes || repetida) this.imagenPendiente = false
+    if (imagenes) {
+      this.pintada = this.version
+      this.horaPintada = performance.now()
+    }
     let conSonido = false
     for (let i = 0; i < muestras; i += 16) {
       if (this.audio[i] > 64 || this.audio[i] < -64) {
@@ -712,6 +723,7 @@ export class Motor {
       msTrabajo: t2 - t0,
       msPintar: t2 - t1,
       distinta,
+      ...(repetida || (hayImagen && this.nucleo.repetida === true) ? { repetida: true } : {}),
       conSonido,
       tiempos: cambio ? { fps: this.nucleo.fps, frecuencia: this.nucleo.frecuenciaAudio } : undefined,
       ...(this.nucleo.causas ? { causas: this.nucleo.causas() } : {}),

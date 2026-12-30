@@ -1333,6 +1333,7 @@ export class Sesion {
           // distinta y con sonido (en el hilo), y en la página las imágenes enseñadas, los cambios de
           // botones mandados al hilo, los cambios de tamaño de la imagen y el tamaño de ahora
           distintasSeg: Math.round((h.distintas / seg) * 10) / 10,
+          ...(h.repetidas ? { repetidasSeg: Math.round((h.repetidas / seg) * 10) / 10 } : {}),
           sonidoSeg: Math.round((h.conSonido / seg) * 10) / 10,
           mostradasSeg: Math.round((m.mostradas / (m.tiempo / 1000 || 1)) * 10) / 10,
           // v0.49.0: refrescos de la página sin pulso (la pantalla no iba sincronizada o hubo un salto),

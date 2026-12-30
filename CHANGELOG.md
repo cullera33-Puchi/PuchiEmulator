@@ -1,5 +1,15 @@
 # Cambios
 
+## 0.206.0 (31/12/2026)
+
+Imágenes repetidas, a partir del registro de Xenogears del usuario del 30/12: 60 imágenes por segundo en ratos en los que solo cambiaban 16.
+
+- La app compara cada imagen con la anterior, punto por punto (`imagenRepetida.ts`), y la idéntica no se pinta ni se manda a la página. En las consolas que dibuja el procesador: Game Boy, Color, GBA, NES, Super Nintendo, las de Sega de cartucho, Mega CD, Nintendo DS, Saturn, Neo Geo y PlayStation. Cada medio segundo sale una de todas formas, por si el iPhone hubiera perdido la de la pantalla.
+- En PlayStation en alta resolución, la imagen por software tiene que ser idéntica y las órdenes de dibujo también, durante cuatro pantallas seguidas: con solo lo primero, en una escena de Xenogears cambiaban puntos a x2 que a la resolución de la consola no se ven. En el modo tele no se aplica.
+- Comprobado con diecisiete estados de Xenogears a x2, punto por punto: ninguna imagen distinta de la que saldría sin el cambio. En los juegos en 3D casi siempre se mueve algo y se repite poco; donde se tiene que notar es en los menús y los textos de los juegos en 2D.
+- «La imagen ha cambiado», que decide si un juego parece parado, mira ahora todos los puntos y no uno de cada cinco.
+- «Rendimiento» lleva `repetidasSeg`.
+
 ## 0.205.0 (30/12/2026)
 
 «Efecto retro», pedido por el usuario el 30/12: solo el filtro «Retro» hacía algo en los juegos que más usa, y quiere «que se vea como se veía originalmente», sin tantas opciones.

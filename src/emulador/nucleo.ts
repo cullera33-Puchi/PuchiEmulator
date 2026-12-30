@@ -9,6 +9,7 @@ import { desempaquetarTarjeta, empaquetarTarjeta, entradasDeCarpeta, firmaDeCarp
 import { DibujoPsx, MUESTRA } from './dibujoPsx'
 import { candadoPuesto } from './candado'
 import { HiloDibujo } from './glAparte'
+import { ImagenRepetida } from './imagenRepetida'
 import { enviarCaptura, enviarRegistro } from './registroHilo'
 import { diferencia, enLetras, esNegra, luz, reducir, VigiaDibujo, type RemedioDibujo } from './vigiaDibujo'
 import { comprimirCaptura } from './capturaDibujo'
@@ -241,7 +242,7 @@ export type NucleoMotor = Pick<
   | 'cambiarDisco'
 > &
   // PlayStation (v0.99.1)
-  Partial<Pick<Nucleo, 'avisoDibujo' | 'imagenDebajo' | 'videoDebajo' | 'imagenVista' | 'memoriaMb' | 'conFotos' | 'sacarFoto' | 'volverAFoto' | 'soltarFotos' | 'sinVer'>> & {
+  Partial<Pick<Nucleo, 'avisoDibujo' | 'imagenDebajo' | 'videoDebajo' | 'imagenVista' | 'repetida' | 'memoriaMb' | 'conFotos' | 'sacarFoto' | 'volverAFoto' | 'soltarFotos' | 'sinVer'>> & {
   /** Una promesa en la PS Vita (v0.94.0) */
   cargarDisco(...datos: Parameters<Nucleo['cargarDisco']>): boolean | Promise<boolean>
   /** Un estado sin parar el juego (v0.165.0): copia el momento; false si no se puede. Se recoge con `seguirEstado` */
@@ -1182,6 +1183,7 @@ export class Nucleo {
 
   /** False si no hay memoria */
   sacarFoto(i: number): boolean {
+    this.sinRepetirHasta = this.hechos + 60
     if (this.llamar(() => this.m._puchi_foto_sacar!(i)) !== 1) return false
     try {
       this.dibujo?.sacarFoto(i)
@@ -1555,7 +1557,12 @@ export class Nucleo {
     if (this.captura) this.capturarAntes(d, ordenes)
     const sinVer = d.nueva
     d.nueva = false
-    d.leer(ordenes)
+    d.repetida = false
+    // En el modo tele no: hay fotogramas que no preparan su imagen, y las fotos cambian lo dibujado
+    const v = this.captura || this.hechos < this.sinRepetirHasta ? null : this.videoDebajo()
+    if (!v) d.sinRepetir()
+    d.leer(ordenes, !!v && !this.repeticion.cambia(v))
+    this.repetida = d.repetida && !d.nueva
     const esta = d.nueva
     d.nueva ||= sinVer
     if (esta) this.presentadas++
@@ -1571,6 +1578,10 @@ export class Nucleo {
     this.msDibujar += performance.now() - t0
   }
   private msDibujar = 0
+  /** La imagen de este fotograma es la que ya se ve, y no se ha vuelto a dibujar (v0.206.0) */
+  repetida = false
+  private readonly repeticion = new ImagenRepetida()
+  private sinRepetirHasta = 0
 
   /** El iPhone se ha llevado la tarjeta gráfica (memoria, segundo plano), lo haya avisado o no: se sigue con otra (v0.108.0) */
   private mirarTarjeta(d: DibujoPsx): void {

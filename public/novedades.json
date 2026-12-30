@@ -1,5 +1,14 @@
 [
   {
+    "version": "0.206.0",
+    "fecha": "31/12/2026",
+    "cambios": [
+      "Menos trabajo para el iPhone cuando la pantalla del juego está quieta: una imagen idéntica a la que ya se ve no se vuelve a dibujar.",
+      "Se aplica en Game Boy, GBA, NES, Super Nintendo, Sega, Nintendo DS, Neo Geo, Saturn y PlayStation, también en alta resolución.",
+      "En los textos y los menús, el iPhone debería calentarse menos. La imagen y la respuesta de los botones no cambian."
+    ]
+  },
+  {
     "version": "0.205.0",
     "fecha": "30/12/2026",
     "cambios": [
