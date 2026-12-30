@@ -9905,6 +9905,8 @@ test('la app se aísla con su service worker sin perder nada, y la PS2 va con do
     expect(pasos.at(-1)?.m).toBe('Juego abierto')
     expect(pasos.at(-2)?.m).toContain('Hilo del motor cerrado')
     expect(pasos.at(-2)?.x).toMatch(/"ms":\d+/)
+    // El procesador de la consola termina él solo (v0.204.0): matándolo, Chromium tarda unos 2 s
+    expect(Number(/"ms":(\d+)/.exec(pasos.at(-2)?.x ?? '')?.[1])).toBeLessThan(1000)
     expect(await abierto()).toContain('"hilos":2')
     await expect.poll(() => tono(page), { timeout: 20_000 }).toBe('verde')
     if (n === 'prueba-ps2-carga') {

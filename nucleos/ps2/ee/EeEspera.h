@@ -53,15 +53,26 @@ namespace PuchiEspera
 
 	inline u64 Suma(const u64* registros)
 	{
-		//Los 32 registros de 128 bits, de 64 en 64
-		u64 s = 0x9E3779B97F4A7C15ull;
-		for(u32 i = 0; i < 64; i++)
+		//Los 32 registros de 128 bits, de 64 en 64 y en cuatro cuentas a la vez (v0.204.0): se hace en cada porción, y en una
+		//sola cadena cada producto esperaba al anterior
+		u64 s[4] = {0x9E3779B97F4A7C15ull, 0xC2B2AE3D27D4EB4Full, 0x165667B19E3779F9ull, 0x27D4EB2F165667C5ull};
+		for(u32 i = 0; i < 64; i += 4)
 		{
-			s ^= registros[i];
-			s *= 0xFF51AFD7ED558CCDull;
-			s ^= s >> 29;
+			for(u32 j = 0; j < 4; j++)
+			{
+				s[j] ^= registros[i + j];
+				s[j] *= 0xFF51AFD7ED558CCDull;
+				s[j] ^= s[j] >> 29;
+			}
 		}
-		return s;
+		u64 r = 0;
+		for(const u64 x : s)
+		{
+			r ^= x;
+			r *= 0xFF51AFD7ED558CCDull;
+			r ^= r >> 29;
+		}
+		return r;
 	}
 
 	//Dirección de la memoria del juego, o nullptr si no lo es: la RAM y sus espejos, nada más

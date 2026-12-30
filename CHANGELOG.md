@@ -1,5 +1,16 @@
 # Cambios
 
+## 0.204.0 (30/12/2026)
+
+PlayStation 2 y GameCube, con el registro de 22 minutos de Jak and Daxter del usuario del 30/12 (v0.202.0): 49,7 imágenes por segundo de 50, y al cerrar el juego un hilo que no moría, con los 307 MB de la consola. La app se reinició medio minuto después; que fuera por eso es probable, no seguro.
+
+- Al cerrar un juego de PlayStation 2 con dos hilos, el procesador de la consola termina él solo antes de que se cierre el hilo del juego (`ps2_salir`). Con el motor de Safari en Linux, en el caso en el que el hilo no moría nunca, ahora muere en 3 ms.
+- Si el dibujo falla, el procesador ya no se queda esperando para siempre (`CMailBox::ReceiveCall`).
+- Ninguna espera de los núcleos con hilos (PlayStation 2 y GameCube) va sin plazo (`nucleos/esperas.c`).
+- PlayStation 2, menos trabajo suelto del procesador: sin avisos de la VU1 que nadie escucha, la suma de registros del detector de esperas, más rápida, y menos muestras para el registro.
+- GameCube: fuera del núcleo las cuatro claves de la Wii que lleva escritas Dolphin y que en GameCube no se usan (`nucleos/gc/sin_claves.py`).
+- Registro: `vuPasos` salía vacío.
+
 ## 0.203.0 (30/12/2026)
 
 Nintendo 3DS, con el registro de Super Smash Bros. del usuario del 30/12 (v0.202.0, con y sin «Dibujar en otro hilo»). En combate, a x1,5 con «FSR 720»: sin el hilo, unos 15 ms por imagen de los 16,7 que hay, entre el juego y mandar la imagen; con él, unos 6 y ninguna imagen perdida.

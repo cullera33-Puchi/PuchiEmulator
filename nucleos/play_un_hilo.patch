@@ -853,10 +853,10 @@ index 4a12b34..fb48ac2 100644
  	void CheckTLBExceptions(bool);
  	void CheckTrap();
 diff --git a/Source/MailBox.cpp b/Source/MailBox.cpp
-index b9c9498..d8935ff 100644
+index b9c9498..5a22360 100644
 --- a/Source/MailBox.cpp
 +++ b/Source/MailBox.cpp
-@@ -1,82 +1,154 @@
+@@ -1,82 +1,163 @@
 -#include "MailBox.h"
 -
 -bool CMailBox::IsPending() const
@@ -1087,7 +1087,16 @@ index b9c9498..d8935ff 100644
 +		message.rapida(message.datos[0], message.datos[1], message.datos[2]);
 +		return;
 +	}
-+	message.function();
++	try
++	{
++		message.function();
++	}
++	catch(...)
++	{
++		//PuchiEmulator (v0.204.0): si falla el dibujo, quien espera sigue; si no, su hilo no acabaría nunca
++		if(message.promise) message.promise->set_value();
++		throw;
++	}
 +	if(message.promise)
 +	{
 +		message.promise->set_value();
@@ -5333,7 +5342,7 @@ index 0968529..83110c3 100644
  	void Cmd_DIRECT(StreamType&, CODE);
  	void Cmd_UNPACK(StreamType&, CODE, uint32) override;
 diff --git a/Source/ee/Vpu.cpp b/Source/ee/Vpu.cpp
-index e21dc8b..3ee8892 100644
+index e21dc8b..2942eca 100644
 --- a/Source/ee/Vpu.cpp
 +++ b/Source/ee/Vpu.cpp
 @@ -11,6 +11,15 @@
@@ -5465,11 +5474,14 @@ index e21dc8b..3ee8892 100644
  	m_ctx->m_State.nPC = nAddress;
  	m_ctx->m_State.pipeTime = 0;
  	m_ctx->m_State.pipeFmacWrite[0] = {};
-@@ -208,25 +294,220 @@ void CVpu::ExecuteMicroProgram(uint32 nAddress)
+@@ -207,26 +293,222 @@ void CVpu::ExecuteMicroProgram(uint32 nAddress)
+ 
  	assert(m_vuState != VU_STATE_RUNNING);
  	m_vuState = VU_STATE_RUNNING;
- 	VuStateChanged(m_vuState);
+-	VuStateChanged(m_vuState);
 -	for(unsigned int i = 0; i < 100; i++)
++	//PuchiEmulator (v0.204.0): a la VU1 no la escucha nadie, y avisar cierra un cerrojo dos veces por programa
++	if(m_number == 0) VuStateChanged(m_vuState);
 +#ifdef PLAY_SINGLE_THREAD
 +	uint32 puchiCiclos = 0;
 +#endif
@@ -5482,7 +5494,7 @@ index e21dc8b..3ee8892 100644
 +		if(PuchiVu::Ejecuta(m_number, *m_ctx, m_microMem, m_microMemSize, nAddress, m_number ? m_vif->GetTOP() : 0, m_vif->GetITOP(), &terminado, ciclos) && terminado)
 +		{
 +			m_vuState = VU_STATE_READY;
-+			VuStateChanged(m_vuState);
++			if(m_number == 0) VuStateChanged(m_vuState);
 +		}
 +		puchiTrozo = ciclos / 5000;
 +#ifdef PLAY_SINGLE_THREAD

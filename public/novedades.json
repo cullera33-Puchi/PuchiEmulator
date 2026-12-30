@@ -1,5 +1,14 @@
 [
   {
+    "version": "0.204.0",
+    "fecha": "30/12/2026",
+    "cambios": [
+      "PlayStation 2: al cerrar un juego se libera toda su memoria. A veces quedaba ocupada y la app podía reiniciarse poco después.",
+      "PlayStation 2: algo menos de trabajo para el procesador del iPhone.",
+      "GameCube: el emulador ya no lleva dentro unas claves de Wii que no se usaban. En los juegos no cambia nada."
+    ]
+  },
+  {
     "version": "0.203.0",
     "fecha": "30/12/2026",
     "cambios": [

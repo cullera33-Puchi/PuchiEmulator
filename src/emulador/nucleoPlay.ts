@@ -102,6 +102,8 @@ interface ModuloPlay {
   /** Solo con dos hilos (v0.60.0) */
   _ps2_esperar_arranque?(maxMs: number): number
   _ps2_esperar_estado?(maxMs: number): number
+  /** Que el hilo del procesador termine (v0.204.0): 1 si ha terminado */
+  _ps2_salir?(maxMs: number): number
   _ps2_ms_procesador?(): number
   _ps2_pasos?(cual: number): number
   /** Capturar fotograma (v0.61.0): pedir el volcado de la GS; 0 mientras se hace, 1 escrito en /volcado.zip, 2 fallo */
@@ -211,6 +213,8 @@ export function juntarSombreadores(usados: Uint8Array, previos: Uint8Array, vers
 const ALTO = 480
 /** Valores de sonido (estéreo intercalado) que se recogen como mucho por fotograma */
 const MAX_SONIDO = 96_000
+/** Lo que se espera a que el procesador termine al cerrar el juego: acaba el fotograma que tenga a medias */
+const MS_SALIR = 1500
 /** Lo que mide cada trozo de un estado en la memoria del núcleo (SalidaEstado en main.cpp) */
 const TROZO_ESTADO = 1 << 20
 /** Las dos tarjetas, dentro de la carpeta de Play! */
@@ -470,7 +474,7 @@ export class NucleoPlay implements NucleoMotor {
     const l = this.m._ps2_traductor
     if (!this.traductorVu || !l) return {}
     const ahora = Array.from({ length: 7 }, (_, i) => l(12 + i))
-    ahora.push(l(31))
+    ahora.push(l(31), l(34))
     const d = (i: number) => ahora[i] - (this.traductorVuAntes[i] ?? 0)
     const medida = {
       vuNuevos: d(0),
@@ -485,7 +489,7 @@ export class NucleoPlay implements NucleoMotor {
       vuMayor: Math.round(l(33) / 1024),
       ...(l(32) ? { vuGrandes: l(32) } : {}),
       // Pasos por fotograma entre los trozos de un programa partido porque no cabía (v0.165.0)
-      ...(l(34) ? { vuPasos: Math.round(d(34) / f) } : {}),
+      ...(ahora[8] ? { vuPasos: Math.round(d(8) / f) } : {}),
       // Del IOP (v0.102.0): bloques compilados desde que se abrió el juego; el resto se interpreta
       iopCompilados: l(20),
       // Y por regiones (v0.138.0): módulos creados desde que se abrió el juego, regiones que valen, KB y ms de traducir
@@ -1312,6 +1316,13 @@ export class NucleoPlay implements NucleoMotor {
   private serie = ''
 
   descargar(): void {
+    // Antes que nada, que el procesador de la consola termine él solo (v0.204.0): en el iPhone, su hilo se quedaba a veces
+    // vivo después de cerrar el del motor, con toda la memoria del juego
+    try {
+      if (this.hilos === 2) this.m._ps2_salir?.(MS_SALIR)
+    } catch {
+      /* se termina el hilo del motor igualmente */
+    }
     this.buzon?.cerrar()
     this.buzon = undefined
     this.lienzoGL.removeEventListener('webglcontextlost', this.alPerderContexto)

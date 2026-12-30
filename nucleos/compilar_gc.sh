@@ -43,6 +43,8 @@ if [ "${SIN_PARCHE:-0}" != 1 ]; then
 	git -C "$DOLPHIN/Externals/SFML/SFML" checkout -q -- .
 	patch -s -p1 -d "$DOLPHIN" < "$RAIZ/nucleos/dolphin.patch"
 fi
+# Las claves comunes de la Wii no van en el núcleo; aparte del parche, que las llevaría como líneas borradas
+python3 "$RAIZ/nucleos/gc/sin_claves.py" "$DOLPHIN"
 
 # shellcheck disable=SC1091
 source "${EMSDK:-/opt/build/emsdk}/emsdk_env.sh" >/dev/null 2>&1

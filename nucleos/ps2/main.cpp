@@ -1088,6 +1088,8 @@ extern "C" EMSCRIPTEN_KEEPALIVE int ps2_fotograma(double, int)
 // (ps2_fotograma), con como mucho dos pedidos por delante, para que la app marque el ritmo (pausa, avance
 // rápido, ahorro de batería) y el dibujo de un fotograma vaya a la vez que el cálculo del siguiente
 static std::string rutaDisco;
+// Para acabar (v0.204.0): el motor lo pide con ps2_salir y el procesador termina entre dos fotogramas
+static std::atomic<bool> salir{false}, terminado{false};
 static std::atomic<int> estado{0}; // 0 arrancando, 1 en marcha, 2 parado por un fallo
 static std::atomic<uint32> pedidos{0};  // fotogramas pedidos (sube el hilo del motor)
 static std::atomic<uint32> hechos{0};   // fotogramas hechos (sube el hilo del procesador)
@@ -1110,7 +1112,7 @@ static void* hiloProcesador(void*)
 	{
 		crearMaquina(rutaDisco);
 		estado = 1;
-		while(true)
+		while(!salir)
 		{
 			if(int tipo = peticionEstado.load())
 			{
@@ -1148,6 +1150,7 @@ static void* hiloProcesador(void*)
 		printf("%s\n", ultimoError.c_str());
 		estado = 2;
 	}
+	terminado = true;
 	return nullptr;
 }
 
@@ -1247,6 +1250,30 @@ extern "C" EMSCRIPTEN_KEEPALIVE int ps2_esperar_arranque(double maxMs)
 {
 	esperarAtendiendo(maxMs, []() { return estado != 0; });
 	return estado;
+}
+
+// Al cerrar el juego (v0.204.0): que el procesador termine él solo, atendiendo la GS mientras acaba lo que tenga a medias.
+// Safari no siempre mata un hilo que espera dentro de otro ya terminado, y con él se quedaba toda la memoria del juego.
+// 1 si ha terminado; 0 si no llega en maxMs
+extern "C" EMSCRIPTEN_KEEPALIVE int ps2_salir(double maxMs)
+{
+	const double inicio = emscripten_get_now();
+	salir = true;
+	pedidos++;
+	despertarProcesador();
+	while(!terminado && emscripten_get_now() - inicio < maxMs)
+	{
+		try
+		{
+			atenderGs();
+		}
+		catch(...)
+		{
+			// Sin tarjeta gráfica, por ejemplo: ya no importa lo que se dibuje
+		}
+		usleep(50);
+	}
+	return terminado ? 1 : 0;
 }
 
 // Fotogramas hechos que ya ha recogido ps2_fotograma con `adelantar` (hilo del motor; v0.71.0)
@@ -1652,11 +1679,16 @@ static Muestras muestrasIop;
 
 void PuchiMuestrearBloque(uint32 dir)
 {
+	//Uno de cada 8 (v0.204.0): es solo para el registro
+	static uint32 vez = 0;
+	if(++vez & 7) return;
 	muestrasEe.Anotar(dir);
 }
 
 void PuchiMuestrearBloqueIop(uint32 dir)
 {
+	static uint32 vez = 0;
+	if(++vez & 7) return;
 	muestrasIop.Anotar(dir);
 }
 
