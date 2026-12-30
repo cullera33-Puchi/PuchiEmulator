@@ -176,9 +176,9 @@ function EditorFuera({ juego, nuevo, imagen, alCambiar, alAnadir, alCerrar, alCa
 
   return (
     <div className="pb-2" data-testid="editor-fuera">
-      {(conAlgo(critica) || (j.nota !== undefined && j.estado !== 'pendiente')) && (
+      {(conAlgo(critica) || (j.nota !== undefined && esFinal(j.estado))) && (
         <div className="mb-5">
-          <PanelCritica critica={critica} mia={j.estado === 'pendiente' ? undefined : j.nota} />
+          <PanelCritica critica={critica} mia={esFinal(j.estado) ? j.nota : undefined} />
         </div>
       )}
       <div className="lista">
@@ -209,7 +209,7 @@ function EditorFuera({ juego, nuevo, imagen, alCambiar, alAnadir, alCerrar, alCa
         <Segmentado etiqueta="Estado" valor={j.estado} opciones={ESTADOS_FUERA} alCambiar={cambiarEstado} />
       </div>
 
-      {j.estado !== 'pendiente' && <SelectorNota nota={j.nota} alCambiar={(v) => cambiar({ nota: v === undefined ? undefined : ajustarNota(v) })} />}
+      {esFinal(j.estado) && <SelectorNota nota={j.nota} alCambiar={(v) => cambiar({ nota: v === undefined ? undefined : ajustarNota(v) })} />}
 
       <div className="lista mt-6">
         {final && (
@@ -235,7 +235,7 @@ function EditorFuera({ juego, nuevo, imagen, alCambiar, alAnadir, alCerrar, alCa
             }}
           />
         </label>
-        {j.nota !== undefined && j.estado !== 'pendiente' && (
+        {j.nota !== undefined && esFinal(j.estado) && (
           <>
             <div className="separador" />
             <button className="fila text-acento dark:text-acento-oscuro" onClick={() => cambiar({ nota: undefined })}>

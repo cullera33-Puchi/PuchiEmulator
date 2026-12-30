@@ -168,7 +168,7 @@ export function textoParaRecomendar({ juegos, sesiones, diario, notas, critica =
           const f = textoFecha(j)
           campos.push(`${estado === 'terminado' ? 'terminado' : 'dejado'} ${f ? `${j.precision ? 'en' : 'el'} ${f}` : 'sin fecha'}`)
         }
-        if (j.nota !== undefined) campos.push(`mi nota ${textoNota(j.nota)}`)
+        if (j.nota !== undefined && esFinal(estado)) campos.push(`mi nota ${textoNota(j.nota)}`)
         else if (esFinal(estado)) campos.push('sin nota')
         const c = deCritica.get(j.id)
         if (c) campos.push(c)

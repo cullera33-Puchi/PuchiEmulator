@@ -43,7 +43,7 @@ describe('explorar todos los juegos (v0.194.0)', () => {
 
   it('por mi nota (v0.196.0): los de la app, los de fuera y los que ya no están, y se suma a lo demás', () => {
     const e = (id: string, nota?: number) => ({ id, nombre: id === 'q' ? 'Golden Sun' : '', sistema: 'gba' as const, estado: 'terminado' as const, fecha: 1, nota })
-    const con = juntarJuegos([juego('a', 'Zelda', 'gb', 'terminado'), juego('b', 'Metroid', 'gbc')], [{ id: 'f', nombre: 'Hades', plataforma: 'PC', estado: 'terminado', nota: 9.2, anadido: 1, cambiado: 1 }, { id: 'g', nombre: 'Elden Ring', estado: 'pendiente', nota: 9, anadido: 1, cambiado: 1 }] as JuegoFuera[], [d('a', { nota: 95 }), d('f', { nota: 70 })], [e('a', 9.6), e('q', 8.5)])
+    const con = juntarJuegos([juego('a', 'Zelda', 'gb', 'terminado'), juego('b', 'Metroid', 'gbc')], [{ id: 'f', nombre: 'Hades', plataforma: 'PC', estado: 'terminado', nota: 9.2, anadido: 1, cambiado: 1 }, { id: 'g', nombre: 'Elden Ring', estado: 'jugando', nota: 9, anadido: 1, cambiado: 1 }] as JuegoFuera[], [d('a', { nota: 95 }), d('f', { nota: 70 })], [e('a', 9.6), e('q', 8.5)])
     expect(nombres(explorar(con, 'mia', { tramos: {} }))).toEqual([[90, 'Zelda', 'Hades'], [80, 'Golden Sun']])
     expect(nombres(explorar(con, 'critica', { tramos: { mia: 90 } }))).toEqual([[90, 'Zelda'], [70, 'Hades']])
     expect(con.find((j) => j.id === 'q')).toMatchObject({ quitado: true, estado: 'terminado' })

@@ -6,7 +6,7 @@ import type { DatosCritica, EntradaDiario, EstadoJuego, Juego, JuegoFuera } from
 import { estadoDe, normalizar } from './biblioteca'
 import { conAlgo, horasDe } from './critica'
 import { lugarDe } from './fuera'
-import { puntos } from './notaJuego'
+import { esFinal, puntos } from './notaJuego'
 import type { Sistema } from './sistemas'
 
 export type Eje = 'impacto' | 'critica' | 'mia' | 'duracion'
@@ -74,7 +74,7 @@ export function juntarJuegos(juegos: Juego[], fuera: JuegoFuera[], critica: Dato
   const estan = new Set([...juegos, ...fuera].map((j) => j.id))
   return [
     ...juegos.map((j) => ({ id: j.id, nombre: j.nombre, sistema: j.sistema, lugar: lugarDe(j), estado: estadoDe(j), critica: de.get(j.id), mia: notas.get(j.id) })),
-    ...fuera.map((j) => ({ id: j.id, nombre: j.nombre, plataforma: j.plataforma, lugar: j.plataforma ?? 'Sin plataforma', estado: j.estado, critica: de.get(j.id), mia: j.estado === 'pendiente' ? undefined : j.nota })),
+    ...fuera.map((j) => ({ id: j.id, nombre: j.nombre, plataforma: j.plataforma, lugar: j.plataforma ?? 'Sin plataforma', estado: j.estado, critica: de.get(j.id), mia: esFinal(j.estado) ? j.nota : undefined })),
     // Los que se terminaron y se quitaron: su nota también cuenta
     ...diario.filter((e) => !estan.has(e.id)).map((e) => ({ id: e.id, nombre: e.nombre || 'Juego sin nombre', sistema: e.sistema, lugar: lugarDe(e), estado: e.estado, critica: de.get(e.id), mia: e.nota, quitado: true as const })),
   ]
