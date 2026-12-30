@@ -28,7 +28,7 @@
 PuchiMedidas3ds puchiMedidas;
 // 0: traducir, 1: veces, 2: bloques por región, 3: instrucciones por región, 4: tope de código (MB), 5: salir en los accesos raros,
 // 6: una comprobación por base
-int puchiAjustes[16] = {1, 60, 96, 3000, 48, 1, 1};
+int puchiAjustes[16] = {1, 60, 96, 3000, 72, 1, 1, 1};
 std::vector<u32> puchiUsos;
 u32 puchiAhora = 0;
 u32 puchiSalida = 0;
@@ -3001,6 +3001,7 @@ void PuchiEspacio::soltar(Region& r) {
 }
 
 void PuchiEspacio::vaciar() {
+    olvidar(guardadas.size());
     for (auto& r : regiones) {
         soltar(*r);
         muertas.push_back(r->casilla);
@@ -3025,7 +3026,15 @@ bool PuchiEspacio::lleno() const {
     return puchiMedidas.kb > static_cast<u32>(puchiAjustes[4]) * 1024 || regiones.size() > 12000;
 }
 
-void PuchiEspacio::aligerar() {
+bool PuchiEspacio::aligerar() {
+    // Primero lo que está en la reserva, empezando por lo que lleva más tiempo sin usarse
+    if (!guardadas.empty()) {
+        olvidar((guardadas.size() + 1) / 2);
+        if (lleno())
+            olvidar(guardadas.size());
+        if (!lleno())
+            return false;
+    }
     std::unordered_map<Modulo*, u32> usos;
     for (const auto& r : regiones) {
         u32& u = usos[r->modulo.get()];
@@ -3048,7 +3057,7 @@ void PuchiEspacio::aligerar() {
                 e->generacion++;
             }
         }
-        return;
+        return true;
     }
     std::size_t quedan = regiones.size();
     for (const auto& [u, m] : orden) {
@@ -3074,13 +3083,135 @@ void PuchiEspacio::aligerar() {
     puchiMedidas.invalidadas = invalidadas;
     puchiMedidas.vaciados++;
     std::fill(rapida.begin(), rapida.end(), Entrada{0xFFFFFFFF, 0, 0});
+    return true;
 }
 
-// Quita una región; su casilla se libera más tarde (enterrar)
-void PuchiEspacio::quitar(Region& r) {
+// ---- La reserva (v0.199.0) ----
+
+static bool leerCodigo(Memory::PageTable& tabla, const std::vector<std::pair<u32, u32>>& rangos, std::vector<u8>& s) {
+    s.clear();
+    for (const auto& [a, b] : rangos)
+        for (u32 p = a; p < b;) {
+            const u8* pagina = tabla.GetPointerArray()[p >> 12];
+            if (!pagina)
+                return false;
+            const u32 n = std::min(b - p, 0x1000 - (p & 0xFFF));
+            s.insert(s.end(), pagina + (p & 0xFFF), pagina + (p & 0xFFF) + n);
+            p += n;
+        }
+    return true;
+}
+
+static bool mismoCodigo(Memory::PageTable& tabla, const std::vector<std::pair<u32, u32>>& rangos, const std::vector<u8>& s) {
+    std::size_t i = 0;
+    for (const auto& [a, b] : rangos)
+        for (u32 p = a; p < b;) {
+            const u8* pagina = tabla.GetPointerArray()[p >> 12];
+            const u32 n = std::min(b - p, 0x1000 - (p & 0xFFF));
+            if (!pagina || std::memcmp(pagina + (p & 0xFFF), s.data() + i, n) != 0)
+                return false;
+            i += n;
+            p += n;
+        }
+    return true;
+}
+
+void PuchiEspacio::guardar(std::unique_ptr<Region> r) {
+    for (u32 k : r->entradas)
+        reserva[k].push_back(r.get());
+    const u32 k = r->primera;
+    r->sitio = static_cast<u32>(guardadas.size());
+    guardadas.push_back(std::move(r));
+    // Un sitio por el que pasa código siempre distinto no la llena: de cada principio, las cuatro últimas
+    Region* vieja = nullptr;
+    u32 iguales = 0;
+    for (Region* x : reserva[k])
+        if (x->primera == k && iguales++ == 0)
+            vieja = x;
+    if (iguales > 4) {
+        const auto suya = sacar(*vieja);
+        soltar(*suya);
+        muertas.push_back(suya->casilla);
+    }
+    if (guardadas.size() > 8000)
+        olvidar(2000);
+}
+
+std::unique_ptr<PuchiEspacio::Region> PuchiEspacio::sacar(Region& r) {
+    for (u32 k : r.entradas) {
+        const auto it = reserva.find(k);
+        if (it == reserva.end())
+            continue;
+        std::erase(it->second, &r);
+        if (it->second.empty())
+            reserva.erase(it);
+    }
+    const u32 sitio = r.sitio;
+    if (sitio + 1 != guardadas.size()) {
+        std::swap(guardadas[sitio], guardadas.back());
+        guardadas[sitio]->sitio = sitio;
+    }
+    auto suya = std::move(guardadas.back());
+    guardadas.pop_back();
+    return suya;
+}
+
+// Las que llevan más tiempo sin usarse, fuera del todo
+void PuchiEspacio::olvidar(std::size_t cuantas) {
+    if (!cuantas)
+        return;
+    std::vector<Region*> orden;
+    for (const auto& r : guardadas)
+        orden.push_back(r.get());
+    std::sort(orden.begin(), orden.end(), [](const Region* a, const Region* b) {
+        const u32 x = puchiUsos[a->casilla], y = puchiUsos[b->casilla];
+        return x != y ? x < y : a->casilla < b->casilla;
+    });
+    orden.resize(std::min(cuantas, orden.size()));
+    for (Region* r : orden) {
+        const auto suya = sacar(*r);
+        soltar(*suya);
+        muertas.push_back(suya->casilla);
+    }
+}
+
+// La memoria vuelve a tener el código de una región guardada: a su sitio, sin traducir nada
+bool PuchiEspacio::recuperar(u32 k) {
+    const auto it = reserva.find(k);
+    if (it == reserva.end() || todas.count(k))
+        return false;
+    Region* cual = nullptr;
+    for (std::size_t i = it->second.size(); i-- > 0 && !cual;)
+        if (mismoCodigo(*tablaPaginas, it->second[i]->rangos, it->second[i]->codigo))
+            cual = it->second[i];
+    if (!cual)
+        return false;
+    auto r = sacar(*cual);
+    for (std::size_t i = 0; i < r->entradas.size(); i++) {
+        const u32 e = r->entradas[i];
+        todas.try_emplace(e, Entrada{e, r->casilla, r->numeros[i]});
+        // Podía estar apuntado que no estaba
+        if (rapida[hueco(e)].clave == e)
+            rapida[hueco(e)] = Entrada{0xFFFFFFFF, 0, 0};
+        vistos[e >> 12].insert(e);
+    }
+    r->nacida = emscripten_get_now();
+    r->sitio = static_cast<u32>(regiones.size());
+    for (u32 p : r->paginas)
+        porPagina[p].push_back(r.get());
+    regiones.push_back(std::move(r));
+    puchiMedidas.vivas++;
+    puchiMedidas.vueltas++;
+    return true;
+}
+
+// Quita una región; su casilla se libera más tarde (enterrar), o sigue suya si va a la reserva
+void PuchiEspacio::quitar(Region& r, bool conReserva) {
+    conReserva = conReserva && !r.codigo.empty() && puchiAjustes[7];
     puchiMedidas.invalidadas++;
     puchiMedidas.vivas--;
-    soltar(r);
+    if (!conReserva)
+        soltar(r);
     for (u32 k : r.entradas) {
         const auto it = todas.find(k);
         if (it != todas.end() && it->second.casilla == r.casilla)
@@ -3097,13 +3228,17 @@ void PuchiEspacio::quitar(Region& r) {
         if (it->second.empty())
             porPagina.erase(it);
     }
-    muertas.push_back(r.casilla);
+    if (!conReserva)
+        muertas.push_back(r.casilla);
     const u32 sitio = r.sitio;
     if (sitio + 1 != regiones.size()) {
         std::swap(regiones[sitio], regiones.back());
         regiones[sitio]->sitio = sitio;
     }
-    regiones.pop_back(); // r ya no existe
+    auto suya = std::move(regiones.back());
+    regiones.pop_back();
+    if (conReserva)
+        guardar(std::move(suya));
 }
 
 // Una región se ha dejado en un acceso que no era a la memoria corriente. A las dieciséis veces, esa instrucción se queda con su
@@ -3182,7 +3317,7 @@ void PuchiEspacio::invalidar(u32 desde, u32 largo) {
                     } else
                         tiradas[k]++;
                 }
-                quitar(*r);
+                quitar(*r, true);
             }
         }
         const auto v = vistos.find(p);
@@ -3228,7 +3363,7 @@ void PuchiEspacio::traducir(ARM_FastInterp& cpu) {
     std::vector<u32> casillas;
     std::vector<std::unique_ptr<Region>> nuevas;
     for (u32 primera : lote) {
-        if (todas.count(primera))
+        if (todas.count(primera) || recuperar(primera))
             continue;
         const u32 intento = ++veces[primera];
         if (intento > 3)
@@ -3300,8 +3435,11 @@ void PuchiEspacio::traducir(ARM_FastInterp& cpu) {
             if (!t.entrada[i])
                 continue;
             r->entradas.push_back(b.clave);
+            r->numeros.push_back(static_cast<u32>(i));
             todas.try_emplace(b.clave, Entrada{b.clave, r->casilla, static_cast<u32>(i)});
         }
+        if (!leerCodigo(*tablaPaginas, r->rangos, r->codigo))
+            r->codigo.clear();
         puchiMedidas.bloques += static_cast<u32>(t.bloques.size());
         nuevas.push_back(std::move(r));
     }
@@ -3399,7 +3537,7 @@ extern "C" __attribute__((used, export_name("puchi_medida"))) double puchi_medid
     const double v[] = {(double)m.regiones, (double)m.vivas, (double)m.bloques, (double)m.instrucciones, (double)m.invalidadas,
                         (double)m.modulos, (double)m.kb, m.ms, (double)m.entradas, (double)m.interpretados, (double)m.vaciados,
                         (double)m.pasos, (double)m.vectores, (double)m.rechazados, m.mTicksTraducido, m.mTicksInterprete,
-                        (double)m.salidas, (double)m.rehechas};
+                        (double)m.salidas, (double)m.rehechas, (double)m.vueltas};
     return i >= 0 && i < (int)std::size(v) ? v[i] : 0;
 }
 extern "C" __attribute__((used, export_name("puchi_ajuste"))) void puchi_ajuste(int i, int v) {

@@ -24,6 +24,7 @@ import { VistasHilo } from './imagenesVistas'
 import { ControlRitmo, leerAviso, Remuestreador, type AvisoCola } from './remuestreo'
 import { crearSeguir, type Seguir } from './seguir'
 import { ModoFresco, MS_TOMA } from './fresco'
+import { Parones } from './parones'
 import { ghzDe, Termometro } from './termometro'
 
 /** Botones de ahora: lo que la página manda en cuanto cambia */
@@ -77,6 +78,9 @@ export interface MedidaRitmo {
   pintar: number
   /** ms mandando las imágenes a la página (v0.152.0): con `pintar` y `entregaPartes`, lo que cuesta enseñar cada una */
   enviar: number
+  /** Imágenes que se han mandado detrás del fotograma siguiente, por ir justo de tiempo (v0.199.0), y los ms mandándolas */
+  retenidas: number
+  enviarRetenidas: number
   maximo: number
   largos: number
   /** Tandas de más de 50 ms: parones que se notan (N64 al preparar gráficos nuevos, v0.40.0) */
@@ -132,6 +136,9 @@ export interface MedidaRitmo {
   deUno: number
   /** Imagen adelantada (v0.83.0): fotogramas, veces que se ha corregido por un botón y veces que no cuadraba */
   tele?: MedidaAdelanto
+  /** Cuántas tandas han tardado cuánto y qué ha pasado en las peores (v0.199.0) */
+  reparto?: string
+  peores?: string
   /** Medidas propias del núcleo (v0.59.3, PlayStation 2: código y gráficos nuevos y qué causa los parones) */
   nucleo?: Record<string, number | string>
 }
@@ -183,6 +190,9 @@ const MS_ESPERA_CORTA = 5
  * que hacer, y volvía a esperar: en Safari, otros 4 ms
  */
 const MS_ANTES = 0.5
+
+/** Con menos que esto hasta el fotograma siguiente, la imagen se manda detrás de él (v0.199.0) */
+const MS_JUSTO = 1
 
 /** Un pulso con más retraso que esto (frente al menor visto) es viejo y se descarta (v0.43.0) */
 export const MS_SIN_PULSO = 100
@@ -309,7 +319,7 @@ export class SonidoHilo {
   }
 }
 
-const medidaVacia = (): MedidaRitmo => ({ ms: 0, tandas: 0, enBalde: 0, fotogramas: 0, imagenes: 0, trabajo: 0, pintar: 0, enviar: 0, maximo: 0, largos: 0, parones: 0, perdidos: 0, pulsos: 0, distintas: 0, conSonido: 0, relevos: 0, viejos: 0, cortesSonido: 0, colaMs: 0, estiradoMs: 0, anadidoMs: 0, huecoMax: 0, seguidas: 0, huecoSeguidas: 0, fuera: 0, adelantados: 0, deUno: 0 })
+const medidaVacia = (): MedidaRitmo => ({ ms: 0, tandas: 0, enBalde: 0, fotogramas: 0, imagenes: 0, trabajo: 0, pintar: 0, enviar: 0, retenidas: 0, enviarRetenidas: 0, maximo: 0, largos: 0, parones: 0, perdidos: 0, pulsos: 0, distintas: 0, conSonido: 0, relevos: 0, viejos: 0, cortesSonido: 0, colaMs: 0, estiradoMs: 0, anadidoMs: 0, huecoMax: 0, seguidas: 0, huecoSeguidas: 0, fuera: 0, adelantados: 0, deUno: 0 })
 
 /** Cada cuánto se mide el procesador del iPhone para el modo fresco (v0.134.0): menos de un milisegundo */
 const MS_CUENTA = 2000
@@ -419,6 +429,7 @@ export class RitmoPropio {
   }
 
   parar(): void {
+    this.soltarRetenida()
     this.turno++
     this.finTanda = 0
     this.seguida = false
@@ -709,6 +720,7 @@ export class RitmoPropio {
       anadidoMs: sonido?.anadidoMs ?? 0,
       via: this.seguir?.via ?? 'temporizador',
       ...this.medidaTrabajo(ms),
+      ...this.paronesVistos.tomar(),
       tele: this.motor.medidaAdelanto?.(),
       nucleo: this.motor.medidaNucleo?.(),
     }
@@ -800,7 +812,10 @@ export class RitmoPropio {
         this.emitir({ evento: 'fallo', mensaje: (e as Error)?.message ?? String(e) }, [])
         return
       }
-    } else this.medida.enBalde++
+    } else {
+      this.soltarRetenida()
+      this.medida.enBalde++
+    }
     this.programar(paso, unoPorTanda)
   }
 
@@ -965,12 +980,17 @@ export class RitmoPropio {
     if (r.msTrabajo > m.maximo) m.maximo = r.msTrabajo
     if (r.msTrabajo > paso * 0.8) m.largos++
     if (r.msTrabajo > MS_PARON) m.parones++
+    const antes = performance.now()
+    this.soltarRetenida()
     if (r.imagenes) {
       this.inicioTandaImagen = this.inicioTanda
-      this.mandar(r.imagenes)
+      const entradaHora = this.tomarHora()
+      if (!porPulso && this.motor.imagenRetenible === true && this.base + ((this.hechos + 1) * paso) / this.velocidad - antes < MS_JUSTO) this.retener(r.imagenes, entradaHora)
+      else this.mandar(r.imagenes, entradaHora)
     }
     this.soltarPendiente()
     const fin = performance.now()
+    this.paronesVistos.apuntar(fin, fin - this.inicioTanda, () => ({ juego: r.msTrabajo - r.msPintar, pintar: r.msPintar, enviar: fin - antes, causas: { ...(n > 1 ? { fotogramas: n } : {}), ...r.causas } }))
     m.fuera += fin - this.inicioTanda
     this.mirarFresco(fin)
   }
@@ -983,18 +1003,51 @@ export class RitmoPropio {
   /** Fotogramas del juego hechos desde que se abrió (v0.81.18): van con cada imagen, para el contador */
   private totalHechos = 0
 
-  private mandar(imagenes: Imagenes): void {
+  private readonly paronesVistos = new Parones()
+
+  /**
+   * Con el juego justo de tiempo, la imagen se manda detrás del fotograma siguiente (v0.199.0). En Safari, mandarla a la página
+   * espera a que la tarjeta gráfica la haya terminado: unos 5 ms por imagen en Super Smash Bros. y en Super Mario 3D Land, con el
+   * juego parado mientras tanto. Así la tarjeta dibuja a la vez que el procesador hace el fotograma siguiente
+   */
+  private retenida: { imagenes: Imagenes; cambio: boolean; entradaHora?: number; juego: number } | null = null
+
+  private retener(imagenes: Imagenes, entradaHora: number | undefined): void {
+    this.retenida = { imagenes, cambio: this.cambioPendiente, entradaHora, juego: this.totalHechos }
+    this.cambioPendiente = false
+  }
+
+  private soltarRetenida(): void {
+    const r = this.retenida
+    if (!r) return
+    this.retenida = null
+    this.medida.retenidas++
+    this.medida.enviarRetenidas += this.enviarImagen(r.imagenes, r.cambio, r.entradaHora, r.juego)
+  }
+
+  /** La hora del botón que ya se nota en esta imagen, si es la primera (v0.81.14) */
+  private tomarHora(): number | undefined {
+    const hora = this.horaSinImagen ? this.horaUsada : undefined
+    this.horaSinImagen = false
+    return hora
+  }
+
+  private mandar(imagenes: Imagenes, entradaHora = this.tomarHora()): void {
+    const cambio = this.cambioPendiente
+    this.cambioPendiente = false
+    this.medida.enviar += this.enviarImagen(imagenes, cambio, entradaHora, this.totalHechos)
+  }
+
+  /** Devuelve lo que ha tardado */
+  private enviarImagen(imagenes: Imagenes, cambio: boolean, entradaHora: number | undefined, juego: number): number {
     this.ultimaImagen = performance.now()
     this.ultimaEnviada = this.ultimaImagen
     this.enVuelo++
     this.medida.imagenes++
     const transferir: Transferable[] = [imagenes.imagen]
     if (imagenes.mini) transferir.push(imagenes.mini)
-    const entradaHora = this.horaSinImagen ? this.horaUsada : undefined
-    this.horaSinImagen = false
     const antes = performance.now()
-    this.emitir({ evento: 'imagen', imagenes, cambio: this.cambioPendiente, entradaHora, juego: this.totalHechos }, transferir)
-    this.medida.enviar += performance.now() - antes
-    this.cambioPendiente = false
+    this.emitir({ evento: 'imagen', imagenes, cambio, entradaHora, juego }, transferir)
+    return performance.now() - antes
   }
 }

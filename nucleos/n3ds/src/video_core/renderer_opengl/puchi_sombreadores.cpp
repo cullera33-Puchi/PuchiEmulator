@@ -316,7 +316,8 @@ extern "C" EMSCRIPTEN_KEEPALIVE double puchi_gl(int i) {
                         Common::puchi_reloj.ms[2],  Common::puchi_reloj.ms[3], Common::puchi_reloj.ms[4],
                         Common::puchi_reloj.ms[5],  Common::puchi_reloj.ms[6], puchiGl.borrados, puchiGl.borradosJuntos,
                         static_cast<double>(VideoCore::puchi_ahorro.saltadas), static_cast<double>(VideoCore::puchi_ahorro.dibujosSaltados),
-                        static_cast<double>(VideoCore::puchi_ahorro.rehechas), static_cast<double>(VideoCore::puchi_ahorro.ojos)};
+                        static_cast<double>(VideoCore::puchi_ahorro.rehechas), static_cast<double>(VideoCore::puchi_ahorro.ojos),
+                        static_cast<double>(Common::puchi_reloj.veces)};
     if (i == 22)
         puchiGl.msSombMax = 0; // la más larga desde la medida anterior
     return i >= 0 && i < static_cast<int>(std::size(v)) ? v[i] : 0;

@@ -1,5 +1,15 @@
 [
   {
+    "version": "0.199.0",
+    "fecha": "30/12/2026",
+    "cambios": [
+      "Nintendo 3DS: más imágenes por segundo cuando el juego va justo. El iPhone prepara la siguiente mientras se dibuja la anterior.",
+      "Nintendo 3DS: menos parones al cambiar de pantalla o de escenario, porque se aprovecha lo que ya estaba preparado.",
+      "«Enviar los estados de este juego» parte los que pesan mucho, como los de 3DS, para que quepan en el chat.",
+      "El registro apunta ahora los peores parones y qué ha pasado en cada uno. No tienes que activar nada."
+    ]
+  },
+  {
     "version": "0.198.0",
     "fecha": "30/12/2026",
     "cambios": [

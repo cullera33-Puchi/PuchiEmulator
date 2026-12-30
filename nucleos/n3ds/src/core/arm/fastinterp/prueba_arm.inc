@@ -476,6 +476,7 @@ struct PuchiPrueba {
         espera(t.buscar(CODIGO), "tirada sin tocarla", 0);
         int veces = 0;
         for (int k = 0; k < 10; k++) {
+            pone(30 + k);
             cpu.InvalidateCacheRange(CODIGO + 4, 4);
             espera(!t.buscar(CODIGO) && !cpu.cache_.Lookup(CODIGO), "sigue tras cambiarla", k);
             veces += traduce();
@@ -483,6 +484,28 @@ struct PuchiPrueba {
         espera(veces > 0 && veces < 5, "sin freno", veces);
         cpu.InvalidateCacheRange(CODIGO, 0x1000);
         espera(traduce(), "el freno sigue tras cargar otro código", 0);
+        // La reserva (v0.199.0): el mismo código en el mismo sitio vuelve sin traducirse, y con otro no vale el viejo
+        for (int k = 0; k < 40; k++) {
+            const bool viejo = k >= 3;
+            pone(50 + k % 3);
+            cpu.InvalidateCacheRange(CODIGO + (k & 1 ? 0 : 4), k & 1 ? 0x1000 : 4);
+            const u32 modulos = puchiMedidas.modulos;
+            const u32 vivas = puchiMedidas.vivas;
+            espera(!t.buscar(CODIGO), "sigue puesto lo de antes", k);
+            espera(traduce() && corre() == static_cast<u32>(52 + k % 3), "código que no es", k);
+            espera(!viejo || puchiMedidas.modulos == modulos, "traducido otra vez", k);
+            espera(puchiMedidas.vivas == vivas + 1, "cuenta de vivas", k);
+            espera(t.regiones.size() == 1 && t.regiones[0]->sitio == 0 && t.guardadas.size() <= 4, "de más", static_cast<int>(t.guardadas.size()));
+            t.enterrar();
+        }
+        t.olvidar(t.guardadas.size());
+        espera(t.guardadas.empty() && t.reserva.empty() && t.buscar(CODIGO), "la reserva no se vacía", 0);
+        t.enterrar();
+        pone(19);
+        cpu.InvalidateCacheRange(CODIGO, 0x1000);
+        espera(traduce(), "sin traducir después de la reserva", 0);
+        t.olvidar(t.guardadas.size());
+        t.enterrar();
         // El tope
         const int tope = puchiAjustes[4];
         puchiMedidas.kb += 100;
@@ -516,7 +539,7 @@ struct PuchiPrueba {
             const std::size_t antesMuertas = t.muertas.size();
             // El uso va por casilla, y aquí todas tienen la misma: se quitan módulos hasta que cabe, sea cual sea
             t.aligerar();
-            espera(!t.lleno() && puchiMedidas.kb <= 48 * 1024 / 5 * 3 && puchiMedidas.kb > antesKb, "aligerar no deja lo que debe", puchiMedidas.kb);
+            espera(!t.lleno() && puchiMedidas.kb <= static_cast<u32>(puchiAjustes[4]) * 1024 / 5 * 3 && puchiMedidas.kb > antesKb, "aligerar no deja lo que debe", puchiMedidas.kb);
             u32 kb = 0;
             std::unordered_set<PuchiEspacio::Modulo*> vistosM;
             for (std::size_t i = 0; i < t.regiones.size(); i++) {

@@ -16,7 +16,7 @@ struct PageTable;
 
 struct PuchiMedidas3ds {
     u32 regiones = 0, vivas = 0, bloques = 0, instrucciones = 0, invalidadas = 0, modulos = 0, kb = 0;
-    u32 entradas = 0, interpretados = 0, vaciados = 0, pasos = 0, vectores = 0, rechazados = 0, salidas = 0, rehechas = 0;
+    u32 entradas = 0, interpretados = 0, vaciados = 0, pasos = 0, vectores = 0, rechazados = 0, salidas = 0, rehechas = 0, vueltas = 0;
     double ms = 0, mTicksTraducido = 0, mTicksInterprete = 0;
 };
 extern PuchiMedidas3ds puchiMedidas;
@@ -60,6 +60,8 @@ struct PuchiEspacio {
         u32 casilla;
         u32 primera = 0;
         std::vector<u32> entradas;             // claves
+        std::vector<u32> numeros;              // de cada entrada, el bloque de la función
+        std::vector<u8> codigo;                // lo que había en `rangos` al traducirla
         std::vector<std::pair<u32, u32>> rangos; // de código, para invalidar
         std::vector<std::unique_ptr<BasicBlock>> pasos;
         std::unique_ptr<u32[]> tabla;
@@ -81,7 +83,18 @@ struct PuchiEspacio {
     }
     void ver(u32 k) {
         vistos[k >> 12].insert(k);
+        if (!reserva.empty())
+            recuperar(k);
     }
+    // Lo que se quita porque el juego descarga o cambia ese código (v0.199.0) se guarda aquí, por cada una de sus entradas. Si
+    // la memoria vuelve a tener lo mismo cuando se ejecuta, vale otra vez: un juego que va y viene entre menús y partida
+    // carga los mismos módulos en el mismo sitio
+    std::vector<std::unique_ptr<Region>> guardadas;
+    std::unordered_map<u32, std::vector<Region*>> reserva;
+    void guardar(std::unique_ptr<Region> r);
+    bool recuperar(u32 k);
+    std::unique_ptr<Region> sacar(Region& r);
+    void olvidar(std::size_t cuantas);
     std::unordered_map<u32, u32> tiradas;
     std::unordered_map<u32, u32> veces;
     std::vector<std::unique_ptr<Region>> regiones;
@@ -90,7 +103,7 @@ struct PuchiEspacio {
     // si no, ya pasaron de la cuenta y no volverían a traducirse
     u32 generacion = 0;
     bool lleno() const;
-    void quitar(Region& r);
+    void quitar(Region& r, bool conReserva = false);
 
     PuchiEspacio();
     ~PuchiEspacio();
@@ -110,7 +123,8 @@ struct PuchiEspacio {
     void invalidar(u32 desde, u32 largo);
     void vaciar();
     // Al llenarse (v0.188.0), quita lo que lleva más tiempo sin usarse hasta dejar libre el 40 %
-    void aligerar();
+    // Dice si ha quitado algo de lo que estaba en uso
+    bool aligerar();
     static void soltar(Region& r);
     void traducir(ARM_FastInterp& cpu);
     void enterrar();

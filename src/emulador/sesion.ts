@@ -1306,10 +1306,14 @@ export class Sesion {
           mediaMs: h.tandas ? Math.round((h.trabajo / h.tandas) * 10) / 10 : 0,
           msFotograma: h.fotogramas ? Math.round((h.trabajo / h.fotogramas) * 10) / 10 : 0,
           pintarMs: h.tandas ? Math.round((h.pintar / h.tandas) * 100) / 100 : 0,
-          enviarMs: h.imagenes ? Math.round((h.enviar / h.imagenes) * 100) / 100 : 0,
+          enviarMs: h.imagenes > h.retenidas ? Math.round((h.enviar / (h.imagenes - h.retenidas)) * 100) / 100 : 0,
+          // Las que se mandan detrás del fotograma siguiente, por ir justo, y lo que cuesta entonces cada una (v0.199.0)
+          ...(h.retenidas ? { retenidas: h.retenidas, enviarRetenidasMs: Math.round((h.enviarRetenidas / h.retenidas) * 100) / 100 } : {}),
           maxMs: Math.round(h.maximo * 10) / 10,
           largos: h.largos,
           parones: h.parones,
+          ...(h.reparto ? { reparto: h.reparto } : {}),
+          ...(h.peores ? { peores: h.peores } : {}),
           // Fotogramas que tocaban y no se hicieron (el juego se frena)
           perdidos: h.perdidos,
           // Tandas al pulso de la pantalla; el resto, con el reloj del hilo (v0.41.0)

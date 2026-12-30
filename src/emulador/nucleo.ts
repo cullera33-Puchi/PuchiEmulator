@@ -294,6 +294,8 @@ export type NucleoMotor = Pick<
    * tiempo que los rápidos podían devolver (el juego a 53 campos por segundo y el sonido estirado)
    */
   readonly unoConDeuda?: boolean
+  /** Lo que ha hecho el núcleo desde la última vez, para saber qué ha pasado en una tanda lenta (v0.199.0, `parones.ts`) */
+  causas?(): Record<string, number>
   /**
    * Ahorrar batería (v0.122.0, GameCube): el núcleo deja de dibujar las imágenes que no se van a enseñar. Sin esto, el
    * ahorro solo evita llevarlas a la pantalla
@@ -539,8 +541,10 @@ const MEDIDAS_NDS = [
 /** Ciclos del ARM9 en un fotograma: 263 líneas de 355 puntos, a 12 ciclos por punto */
 const CICLOS_NDS = 263 * 355 * 12
 /** Nintendo 3DS (v0.89.0): las del traductor (nucleos/n3ds/puchi_wasm.cpp) y las del dibujo (`puchi_gl`, puchi_webgl.inc) */
-const MEDIDAS_3DS = ['regiones', 'vivas', 'bloques', 'instrucciones', 'invalidadas', 'modulos', 'kb', 'msTraducir', 'entradas', 'interpretados', 'vaciados', 'pasos', 'vectores', 'rechazados', 'mTraducido', 'mInterprete', 'salidas', 'rehechas'] as const
-const MEDIDAS_GL_3DS = ['dibujos', 'triangulos', 'kbVertices', 'programas', 'lecturas', 'tablas', 'copias', 'sinAcelerar', 'mallas', 'repetidas', 'msDibujo', 'msSombreadores', 'msLecturas', 'saltados', 'fallidos', 'sinEsperar', 'lista', 'msLista', 'pendientes', 'campo', 'sinPintar', 'compartidas', 'msSombMax', 'medidos', 'msResto', 'msProcesador', 'msTraduciendo', 'msSistema', 'msGrafica', 'msPantalla', 'msSonido', 'borrados', 'borradosJuntos', 'saltadas', 'dibujosSaltados', 'rehechas', 'ojos'] as const
+const MEDIDAS_3DS = ['regiones', 'vivas', 'bloques', 'instrucciones', 'invalidadas', 'modulos', 'kb', 'msTraducir', 'entradas', 'interpretados', 'vaciados', 'pasos', 'vectores', 'rechazados', 'mTraducido', 'mInterprete', 'salidas', 'rehechas', 'vueltas'] as const
+const CAUSAS_3DS = ['msTraducir', 'regiones', 'vueltas', 'invalidadas', 'vaciados', 'mTraducido', 'mInterprete'] as const
+const CAUSAS_GL_3DS = ['programas', 'msSombreadores', 'lecturas', 'msLecturas', 'dibujos', 'kbVertices', 'copias', 'borrados'] as const
+const MEDIDAS_GL_3DS = ['dibujos', 'triangulos', 'kbVertices', 'programas', 'lecturas', 'tablas', 'copias', 'sinAcelerar', 'mallas', 'repetidas', 'msDibujo', 'msSombreadores', 'msLecturas', 'saltados', 'fallidos', 'sinEsperar', 'lista', 'msLista', 'pendientes', 'campo', 'sinPintar', 'compartidas', 'msSombMax', 'medidos', 'msResto', 'msProcesador', 'msTraduciendo', 'msSistema', 'msGrafica', 'msPantalla', 'msSonido', 'borrados', 'borradosJuntos', 'saltadas', 'dibujosSaltados', 'rehechas', 'ojos', 'vecesReloj'] as const
 
 /**
  * Neo Geo (v0.53.0): FinalBurn Neo lleva Select del mando de la consola de casa en L3 (el Select de
@@ -1289,6 +1293,30 @@ export class Nucleo {
     return d.saltadas * 5 >= d.campos
   }
 
+  /**
+   * Nintendo 3DS, como la GameCube (v0.199.0): con unos 13 ms de media de los 16,7 que hay, un fotograma lento suelto hacía dos en
+   * la tanda siguiente con una sola imagen, y Super Smash Bros. enseñaba 46 por segundo con el juego a 59
+   */
+  get unoConDeuda(): boolean {
+    return this.nombre === 'azahar'
+  }
+
+  private causasAntes: number[] = []
+
+  /**
+   * Nintendo 3DS (v0.199.0): lo que ha hecho el núcleo desde la última vez. `mCiclos`, millones de ciclos de la consola: si suben, es
+   * el juego el que pide más
+   */
+  causas(): Record<string, number> {
+    const f = this.m._puchi_medida
+    const gl = this.m._puchi_gl
+    if (this.nombre !== 'azahar' || !f || !gl) return {}
+    const v = [...CAUSAS_3DS.map((k) => f(MEDIDAS_3DS.indexOf(k))), ...CAUSAS_GL_3DS.map((k) => gl(MEDIDAS_GL_3DS.indexOf(k)))]
+    const antes = this.causasAntes
+    this.causasAntes = v
+    return Object.fromEntries([...CAUSAS_3DS, ...CAUSAS_GL_3DS].map((k, i) => [k, v[i] - (antes[i] ?? v[i])]))
+  }
+
   private medida3ds(f: (i: number) => number): Record<string, number | string> {
     const gl = this.m._puchi_gl
     const nombres: readonly string[] = [...MEDIDAS_3DS, ...(gl ? MEDIDAS_GL_3DS.map((n) => `gl_${n}`) : [])]
@@ -1301,7 +1329,7 @@ export class Nucleo {
     const r = (x: number) => Math.round(x * 100) / 100
     const avisos = this.textoDe(this.m._puchi_avisos?.(), 1500)
     return {
-      // En qué se va cada fotograma (v0.190.0, nucleos/n3ds/src/common/puchi_reloj.h): se mide uno de cada 16. El código del juego,
+      // En qué se va cada fotograma (v0.190.0, nucleos/n3ds/src/common/puchi_reloj.h): se mide uno de cada 17. El código del juego,
       // las llamadas al sistema de la consola, las órdenes de dibujo, juntar las pantallas, el sonido y lo demás
       ...Object.fromEntries((['msProcesador', 'msSistema', 'msGrafica', 'msPantalla', 'msSonido', 'msResto', 'msTraduciendo'] as const).map((k) => [k, r(d(`gl_${k}`) / Math.max(1, d('gl_medidos')))])),
       // Millones de ciclos de la consola por fotograma: con `msProcesador`, lo que cuesta cada uno
@@ -1339,6 +1367,10 @@ export class Nucleo {
       salidas: Math.round(d('salidas') / n),
       rehechas: d('rehechas'),
       invalidadas: d('invalidadas'),
+      // Las que han vuelto de la reserva sin traducirse (v0.199.0)
+      recuperadas: d('vueltas'),
+      // Veces que se pregunta la hora en cada fotograma medido: lo que cuesta medir
+      vecesReloj: Math.round(d('gl_vecesReloj') / Math.max(1, d('gl_medidos'))),
       msTraducir: Math.round(d('msTraducir')),
       regiones: total('vivas'),
       kbCodigo: total('kb'),

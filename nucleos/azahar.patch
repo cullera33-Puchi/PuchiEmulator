@@ -724,7 +724,7 @@ index e67df42..ce8e5bb 100644
  extern char trans_cache_buf[TRANS_CACHE_SIZE];
  extern std::size_t trans_cache_buf_top;
 diff --git a/src/core/arm/fastinterp/fastinterp.cpp b/src/core/arm/fastinterp/fastinterp.cpp
-index cd24691..c0041df 100644
+index cd24691..c315c86 100644
 --- a/src/core/arm/fastinterp/fastinterp.cpp
 +++ b/src/core/arm/fastinterp/fastinterp.cpp
 @@ -6,6 +6,7 @@
@@ -763,7 +763,7 @@ index cd24691..c0041df 100644
      halted_ = false;
  
      // Run until the timer slice is exhausted, flushing ticks to the timer per block so the
-@@ -73,7 +84,53 @@ void ARM_FastInterp::Run() {
+@@ -73,7 +84,54 @@ void ARM_FastInterp::Run() {
      // "capture the budget once, flush at the end" model. The live downcount lets events that
      // are force-scheduled mid-slice (ForceExceptionCheck) stop execution promptly instead of
      // being overshot, keeping multi-threaded scheduling aligned with Dynarmic.
@@ -778,9 +778,10 @@ index cd24691..c0041df 100644
 +            if (!puchi_->calientes.empty() && (puchi_->calientes.size() >= 16 || ++puchi_espera_ >= 200)) {
 +                puchi_espera_ = 0;
 +                if (puchi_->lleno()) {
-+                    puchi_->aligerar();
++                    const bool enUso = puchi_->aligerar();
 +                    puchi_->enterrar();
-+                    puchi_->generacion++;
++                    if (enUso)
++                        puchi_->generacion++;
 +                } else
 +                    puchi_->traducir(*this);
 +            }
@@ -817,7 +818,7 @@ index cd24691..c0041df 100644
          u32 pc = state_.PC();
  
          // PC in unmapped memory: consume the slice so other threads still run
-@@ -116,6 +173,10 @@ void ARM_FastInterp::Run() {
+@@ -116,6 +174,10 @@ void ARM_FastInterp::Run() {
          // Flush this block's ticks to the timer immediately (Dynarmic-style incremental
          // accounting), keeping the downcount live for the loop condition above. SVC blocks
          // flush inside their handler and return executed==0, so they are not double-counted.
@@ -828,7 +829,7 @@ index cd24691..c0041df 100644
          if (executed > 0) {
              timer->AddTicks(executed);
          }
-@@ -549,6 +610,17 @@ u64 ARM_FastInterp::ExecuteBlock(BasicBlock* block) {
+@@ -549,6 +611,17 @@ u64 ARM_FastInterp::ExecuteBlock(BasicBlock* block) {
      // local_pc syncs back to regs[15] at chain/done (SYNC_PC) and before SVC.
      u32 local_pc = state_.regs[15];
  
@@ -846,7 +847,7 @@ index cd24691..c0041df 100644
  // Macros for PC access through local variable (synced at chain/done)
  #define GET_PC() local_pc
  #define SET_PC(val) (local_pc = (val))
-@@ -788,6 +860,16 @@ u64 ARM_FastInterp::ExecuteBlock(BasicBlock* block) {
+@@ -788,6 +861,16 @@ u64 ARM_FastInterp::ExecuteBlock(BasicBlock* block) {
  
  chain:
      SYNC_PC();
@@ -863,7 +864,7 @@ index cd24691..c0041df 100644
  
      // Try to chain to the next block instead of returning to Run()
      if (chain_count < MAX_CHAINS) {
-@@ -796,7 +878,7 @@ chain:
+@@ -796,7 +879,7 @@ chain:
          // Self-loop fast path: branch back to the same block (tight loops)
          if (next_pc == block->start_pc) {
              chain_count++;
@@ -872,7 +873,7 @@ index cd24691..c0041df 100644
              inst = block->instructions.data();
              end = inst + block->inst_count;
              if (inst < end) {
-@@ -808,7 +890,7 @@ chain:
+@@ -808,7 +891,7 @@ chain:
          BasicBlock* next = block->chain_target;
          if (next && next->start_pc == next_pc && next->IsThumb() == state_.thumb_mode) {
              chain_count++;
@@ -881,7 +882,7 @@ index cd24691..c0041df 100644
              block = next;
              inst = block->instructions.data();
              end = inst + block->inst_count;
-@@ -825,7 +907,7 @@ chain:
+@@ -825,7 +908,7 @@ chain:
                  block->chain_target = next; // Cache for next time
              }
              chain_count++;
@@ -890,7 +891,7 @@ index cd24691..c0041df 100644
              block = next;
              inst = block->instructions.data();
              end = inst + block->inst_count;
-@@ -837,7 +919,7 @@ chain:
+@@ -837,7 +920,7 @@ chain:
  
  done:
      SYNC_PC();
@@ -899,7 +900,7 @@ index cd24691..c0041df 100644
      // Track and reoptimize hot block when threshold is first reached. The chain
      // paths increment exec_count without this check, so a self-chaining block
      // strides past the exact threshold - compare with >= (IsHot() prevents
-@@ -1008,10 +1090,29 @@ u32 ARM_FastInterp::ReadMemory32(u32 addr) {
+@@ -1008,10 +1091,29 @@ u32 ARM_FastInterp::ReadMemory32(u32 addr) {
  
  void ARM_FastInterp::ClearInstructionCache() {
      cache_.Clear();
@@ -929,7 +930,7 @@ index cd24691..c0041df 100644
  }
  
  void ARM_FastInterp::ClearExclusiveState() {
-@@ -1031,7 +1132,14 @@ void ARM_FastInterp::SetPageTable(const std::shared_ptr<Memory::PageTable>& page
+@@ -1031,7 +1133,14 @@ void ARM_FastInterp::SetPageTable(const std::shared_ptr<Memory::PageTable>& page
      } else {
          state_.page_pointers = empty_page_table; // Never null
      }

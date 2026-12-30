@@ -514,6 +514,25 @@ describe('estados de un juego por partes para el chat (v0.81.9)', () => {
     expect(await leerEstado(otro, 'auto')).toBeUndefined()
   })
 
+  it('un estado que no cabe en una parte va en trozos que se vuelven a juntar (v0.199.0)', async () => {
+    await guardarPartida({ id, datos: new Uint8Array([4, 5, 6]).buffer, fecha: 1 })
+    await guardarEstado({ id, ranura: 'auto', datos: azar(230_000, 1), fecha: 2 })
+    await guardarEstado({ id, ranura: 'rapida', datos: azar(20_000, 2), fecha: 3 })
+    const c = await prepararEstadosPorPartes(id, '0.199.0', new Date(2026, 11, 30, 18, 0, 0), 100_000)
+    expect(c).toMatchObject({ partidas: 1, estados: 2 })
+    const dentro: Record<string, Uint8Array> = {}
+    for (const f of c!.ficheros) {
+      expect(f.size).toBeLessThanOrEqual(100_000)
+      Object.assign(dentro, unzipSync(new Uint8Array(await f.arrayBuffer())))
+    }
+    const base = 'PuchiEmulator-estado-auto-2026-12-30-180000.puchicopia'
+    const trozos = Object.keys(dentro).filter((n) => n.startsWith(base)).sort()
+    expect(trozos).toEqual([`${base}.001`, `${base}.002`, `${base}.003`])
+    await importarCopia(new File(trozos.map((n) => dentro[n] as Uint8Array<ArrayBuffer>), base))
+    expect(new Uint8Array((await leerEstado(id, 'auto'))!.datos)).toEqual(new Uint8Array(azar(230_000, 1)))
+    expect(dentro['PuchiEmulator-estado-rapida-2026-12-30-180000.puchicopia']).toBeDefined()
+  })
+
   it('sin estados ni partida no hay nada que enviar; con todo en el límite, un solo .zip con su nombre de siempre', async () => {
     expect(await prepararEstadosPorPartes(id, '0.81.9')).toBeNull()
     await guardarEstado({ id, ranura: 'rapida', datos: azar(10_000, 5), fecha: 1 })

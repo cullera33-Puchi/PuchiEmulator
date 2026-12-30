@@ -1,5 +1,15 @@
 # Cambios
 
+## 0.199.0 (30/12/2026)
+
+Nintendo 3DS a saltos, con los registros de Super Smash Bros. («rasca mucho») y Super Mario 3D Land del usuario del 30/12, y sus estados, que el chat no aceptaba. Núcleo de Nintendo 3DS recompilado.
+
+- La imagen se manda detrás del fotograma siguiente cuando el juego va justo de tiempo. En los dos registros, mandarla a la página costaba unos 5 ms (`enviarMs`), porque Safari espera a que la tarjeta gráfica la haya terminado, y el juego estaba parado mientras. Ahora la tarjeta dibuja a la vez que el procesador hace el fotograma siguiente. Con tiempo de sobra se manda al momento, como antes. Vale para todas las consolas que dibujan con WebGL en el hilo del juego.
+- Nintendo 3DS, como la GameCube desde la v0.81.12: siempre un fotograma por tanda, con su imagen, y hasta seis de retraso que se recuperan. Un fotograma lento hacía dos en la tanda siguiente con una sola imagen: Super Smash Bros. iba a 59 fotogramas por segundo y enseñaba 46.
+- Reserva de código traducido: lo que se quita porque el juego descarga o cambia ese código se guarda y, si la memoria vuelve a tener lo mismo, vale otra vez sin traducirlo. En Super Smash Bros. se traducían 7.600 trozos en medio minuto y se tiraban 4.000. El tope sube de 48 a 72 MB y, al llegar a él, se quita primero lo que está en la reserva.
+- Más detalle en «Rendimiento», sin ninguna opción que activar: `reparto` (cuántas tandas tardan cuánto) y `peores` (las seis más lentas, con lo que ha pasado en cada una), en todas las consolas con el reloj en el hilo; `retenidas`, `enviarRetenidasMs`, `recuperadas` y `vecesReloj`. El reparto del tiempo de la 3DS se mide en uno de cada 17 fotogramas y no de cada 16: en Super Mario 3D Land caía siempre en los ligeros y no sumaba.
+- «Enviar los estados de este juego»: un estado que no cabe en una parte de 24 MB va en trozos. Los de Nintendo 3DS pasan de 30 MB y salían enteros.
+
 ## 0.198.0 (30/12/2026)
 
 Nintendo 3DS con menos trabajo, pedido por el usuario el 30/12 («intenta revisar por dónde podemos optimizar la Nintendo 3DS, focalizados en el consumo»). Núcleo de Nintendo 3DS recompilado.

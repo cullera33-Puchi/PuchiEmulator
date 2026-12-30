@@ -383,7 +383,8 @@ describe('ritmo propio del hilo', () => {
         p.fn()
       }
     }
-    return { motor, peticiones, avanzar }
+    const gastar = (t: number) => void (reloj += t)
+    return { motor, peticiones, avanzar, gastar }
   }
 
   it('con el juego atrasado y un núcleo que adelanta un fotograma, tandas de uno (una imagen por fotograma) al mismo ritmo (v0.70.0)', () => {
@@ -414,6 +415,80 @@ describe('ritmo propio del hilo', () => {
     r.arrancar(entrada, 1, false)
     avanzar(5000)
     expect(peticiones.slice(-20).every((p) => p.n === 4 && !p.adelantar)).toBe(true)
+    r.cerrar()
+  })
+
+  /**
+   * Nintendo 3DS (v0.199.0): el juego tarda `ms()` por fotograma y la tarjeta gráfica acaba la imagen 5 ms después; mandarla antes
+   * espera a que esté, como en Safari
+   */
+  function conTarjeta(ms: () => number, imagenRetenible: boolean) {
+    const s = simulacion(ms, false, false, true)
+    let lista = 0
+    let turno = 0
+    const enviadas: number[] = []
+    const hacer = s.motor.fotogramas.bind(s.motor)
+    Object.assign(s.motor, {
+      imagenRetenible,
+      fotogramas(p: PeticionFotogramas): ResultadoFotogramas {
+        const r = hacer(p)
+        lista = performance.now() + 5
+        return { ...r, imagenes: { imagen: { n: ++turno, lista, close() {} } } as unknown as ResultadoFotogramas['imagenes'], causas: { msTraducir: 2 } }
+      },
+    })
+    const r: RitmoPropio = new RitmoPropio(s.motor, 60, 48000, (e) => {
+      if (e.evento !== 'imagen') return
+      const i = e.imagenes.imagen as unknown as { n: number; lista: number }
+      s.gastar(Math.max(0, i.lista - performance.now()))
+      enviadas.push(i.n)
+      r.imagenVista()
+    })
+    return { ...s, r, enviadas }
+  }
+
+  it('con el juego justo de tiempo, la imagen se manda detrás del fotograma siguiente y no se pierde ninguno (v0.199.0)', () => {
+    // 13 ms de juego y 5 de tarjeta gráfica: uno detrás de otro no caben en 16,7
+    const antes = conTarjeta(() => 13, false)
+    antes.r.arrancar(entrada, 1, false)
+    antes.avanzar(1000)
+    antes.r.tomarMedida()
+    antes.avanzar(4000)
+    const a = antes.r.tomarMedida()
+    expect(a.fotogramas / (a.ms / 1000)).toBeLessThan(57)
+    expect(a.perdidos).toBeGreaterThan(10)
+    expect(a.retenidas).toBe(0)
+    antes.r.cerrar()
+
+    const ahora = conTarjeta(() => 13, true)
+    ahora.r.arrancar(entrada, 1, false)
+    ahora.avanzar(1000)
+    ahora.r.tomarMedida()
+    ahora.avanzar(4000)
+    const m = ahora.r.tomarMedida()
+    expect(m.perdidos).toBe(0)
+    expect(m.fotogramas / (m.ms / 1000)).toBeGreaterThan(59.5)
+    expect(m.retenidas).toBeGreaterThan(0)
+    expect(m.imagenes).toBeGreaterThanOrEqual(m.fotogramas - 1)
+    // En su orden y sin saltarse ninguna; al parar, también la última
+    ahora.r.parar()
+    expect(ahora.enviadas).toEqual(ahora.enviadas.map((_, i) => i + 1))
+    ahora.r.cerrar()
+  })
+
+  it('con tiempo de sobra la imagen se manda al momento, y las tandas lentas quedan apuntadas con su causa (v0.199.0)', () => {
+    let k = 0
+    // Se pregunta dos veces por fotograma: el 51 es el lento
+    const { r, avanzar } = conTarjeta(() => (Math.ceil(++k / 2) === 51 ? 90 : 6), true)
+    r.arrancar(entrada, 1, false)
+    avanzar(700)
+    expect(r.tomarMedida().retenidas).toBe(0)
+    avanzar(1000)
+    const m = r.tomarMedida()
+    expect(m.peores).toMatch(/9[0-9] ms: juego 90, .*msTraducir 2/)
+    expect(m.perdidos).toBe(0)
+    // Recuperado el retraso, otra vez al momento
+    avanzar(1000)
+    expect(r.tomarMedida().retenidas).toBe(0)
     r.cerrar()
   })
 

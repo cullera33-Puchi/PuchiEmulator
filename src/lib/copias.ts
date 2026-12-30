@@ -1129,7 +1129,9 @@ export interface EstadosPorPartes {
  * «Enviar los estados de este juego» (v0.79.0; por partes desde la v0.81.9). Una copia de partidas por
  * estado y otra con la partida del juego (cada una se recupera sola en Ajustes, Copia de partidas, y no
  * borra nada), repartidas en .zip sin comprimir de `limite` bytes como mucho. Con una sola parte, el
- * nombre de siempre; con varias, «parte N de M».
+ * nombre de siempre; con varias, «parte N de M». Un estado que no cabe en una parte (los de Nintendo 3DS, de más de
+ * 30 MB) va en trozos (v0.199.0: salía entero y el chat no lo aceptaba): `<nombre>.puchicopia.001`, `.002`…, que se
+ * vuelven a juntar uno detrás de otro.
  *
  * Desde la v0.125.0, con el juego abierto van también el momento en que está (`momento`, una copia más, que
  * al recuperarla queda como el punto donde se dejó) y su registro: con un juego que se queda parado, ni el
@@ -1171,15 +1173,23 @@ export async function prepararEstadosPorPartes(
   if (captura) copias.push({ nombre: `PuchiEmulator-dibujo-${sello}.gz`, fichero: new File([captura as Uint8Array<ArrayBuffer>], 'dibujo.gz') })
   if (!copias.length || (!partidas && !estados && !captura)) return null
   if (ahora.registro) copias.push({ nombre: `PuchiEmulator-registro-${sello}.txt`, fichero: new File([ahora.registro], 'registro.txt') })
+  const maximo = Math.max(1, limite - 4096)
+  const piezas = copias.flatMap((c) => {
+    if (c.fichero.size <= limite) return [{ nombre: c.nombre, datos: c.fichero as Blob }]
+    return Array.from({ length: Math.ceil(c.fichero.size / maximo) }, (_, i) => ({
+      nombre: `${c.nombre}.${String(i + 1).padStart(3, '0')}`,
+      datos: c.fichero.slice(i * maximo, (i + 1) * maximo),
+    }))
+  })
   const grupos = repartirEnPartes(
-    copias.map((c) => c.fichero.size),
+    piezas.map((c) => c.datos.size),
     limite,
   )
   const ficheros: File[] = []
   let bytes = 0
   for (const [n, g] of grupos.entries()) {
     const contenido: Zippable = {}
-    for (const i of g) contenido[copias[i].nombre] = [new Uint8Array(await copias[i].fichero.arrayBuffer()), { level: 0 }]
+    for (const i of g) contenido[piezas[i].nombre] = [new Uint8Array(await piezas[i].datos.arrayBuffer()), { level: 0 }]
     const zip = zipSync(contenido)
     bytes += zip.length
     const parte = grupos.length > 1 ? `-parte-${n + 1}-de-${grupos.length}` : ''

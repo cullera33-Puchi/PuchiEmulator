@@ -158,6 +158,8 @@ export interface ResultadoFotogramas {
   conSonido?: boolean
   /** Se acaba de dejar de adelantar la imagen porque los dos núcleos no caben (v0.92.0) */
   adelantoLento?: boolean
+  /** Lo que ha hecho el núcleo en la tanda (v0.199.0, `parones.ts`) */
+  causas?: Record<string, number>
   /** PlayStation: la imagen en alta resolución salía negra y la del juego no (v0.107.0) */
   avisoDibujo?: 'sinPack' | 'fallido'
 }
@@ -418,6 +420,11 @@ export class Motor {
   /** Siempre un fotograma por tanda, recuperando el retraso sin esperar (v0.81.12, GameCube) */
   get unoConDeuda(): boolean {
     return this.nucleo.unoConDeuda === true
+  }
+
+  /** La imagen sale de la tarjeta gráfica en este hilo: mandarla espera a que esté dibujada (v0.199.0) */
+  get imagenRetenible(): boolean {
+    return this.nucleo.imagenAparte !== true && !!this.nucleo.lienzoGL
   }
 
   get tipoPintor(): TipoPintor {
@@ -702,6 +709,7 @@ export class Motor {
       distinta,
       conSonido,
       tiempos: cambio ? { fps: this.nucleo.fps, frecuencia: this.nucleo.frecuenciaAudio } : undefined,
+      ...(this.nucleo.causas ? { causas: this.nucleo.causas() } : {}),
       ...(this.nucleo.avisoDibujo ? { avisoDibujo: this.nucleo.avisoDibujo } : {}),
     }
   }
