@@ -1669,7 +1669,7 @@ test('copia de partidas con muchos megas de estados: se guarda, se recupera y el
   })
   await page.getByRole('switch', { name: 'Incluir los estados guardados' }).click()
   await page.getByRole('button', { name: 'Guardar una copia en iCloud' }).click()
-  await page.getByRole('button', { name: 'Guardar', exact: true }).click()
+  await page.getByRole('button', { name: /^Ya está lista, .*: toca para guardarla$/ }).click()
   await expect(page.getByText('Copia lista: 1 partida', { exact: true })).toBeVisible()
   expect(await page.evaluate(() => (window as unknown as { compartida: string }).compartida)).toMatch(/\.puchicopia \d+$/)
 
@@ -1683,6 +1683,93 @@ test('copia de partidas con muchos megas de estados: se guarda, se recupera y el
   await page.getByRole('button', { name: 'Cargar rápido' }).click()
   await expect(page.getByText('Guardado rápido cargado')).toBeVisible()
   await expect.poll(() => colorCentral(page)).toEqual([0, 0, 255])
+})
+
+test('copia de toda la app que no cabe en un fichero: va por partes, y se recuperan todas a la vez (v0.192.1)', async ({ page }, info) => {
+  await page.goto('/')
+  await anadir(page, 'prueba.gba')
+  // Si la app se cerró con la hoja abierta, al volver los ficheros son de la mitad
+  await page.evaluate(() => localStorage.setItem('puchiemulator-hoja-abierta', '80000000'))
+  await page.goto('/')
+  await expect.poll(() => page.evaluate(() => [localStorage.getItem('puchiemulator-hoja-tope'), localStorage.getItem('puchiemulator-hoja-abierta')])).toEqual(['40000000', null])
+  // Doce estados de 8 MB que no se pueden comprimir
+  await page.evaluate(async () => {
+    const bd = await new Promise<IDBDatabase>((r) => {
+      const p = indexedDB.open('puchiemulator')
+      p.onsuccess = () => r(p.result)
+    })
+    for (let i = 0; i < 12; i++) {
+      const datos = new Uint8Array(8_000_000)
+      for (let j = 0; j < datos.length; j += 65536) crypto.getRandomValues(datos.subarray(j, Math.min(j + 65536, datos.length)))
+      const id = (i + 1).toString(16).padStart(40, 'a')
+      await new Promise<void>((r) => {
+        const tx = bd.transaction('estados', 'readwrite')
+        tx.objectStore('estados').put({ clave: `${id}:auto`, id, ranura: 'auto', datos: datos.buffer, fecha: i + 1 })
+        tx.oncomplete = () => r()
+      })
+    }
+    bd.close()
+    // La hoja del iPhone: la primera vez de cada parte no se deja abrir, y ninguna puede pasar del tope
+    const w = window as unknown as { partes: File[]; pedidas: string[] }
+    w.partes = []
+    w.pedidas = []
+    Object.defineProperty(navigator, 'canShare', { configurable: true, value: () => true })
+    Object.defineProperty(navigator, 'share', {
+      configurable: true,
+      value: async (d: { files: File[] }) => {
+        if (!w.pedidas.length) {
+          w.pedidas.push(d.files[0].name)
+          throw new DOMException('Sin toque', 'NotAllowedError')
+        }
+        w.partes.push(d.files[0])
+      },
+    })
+  })
+  await page.getByRole('button', { name: 'Ajustes', exact: true }).click()
+  await page.getByRole('button', { name: /^Copia de toda la app/ }).click()
+  await page.getByRole('button', { name: 'Guardar una copia en iCloud' }).click()
+  await page.getByRole('button', { name: /^Ya está lista, .*: toca para guardarla$/ }).click()
+  await expect(page.getByText(/estados no cabían y van en otro fichero$/)).toBeVisible()
+  await expect(page.getByTestId('falta-copia')).toContainText('Lo importante ya está guardado')
+  await page.getByRole('button', { name: /^Ya está lista la parte 2, / }).click()
+  await expect(page.getByRole('button', { name: /^Ya está lista la parte 3, / })).toBeVisible()
+  await page.screenshot({ path: info.outputPath('parte.png') })
+  await page.getByRole('button', { name: /^Ya está lista la parte 3, / }).click()
+  await expect(page.getByRole('button', { name: 'Guardar una copia en iCloud' })).toBeVisible()
+  await expect(page.getByTestId('falta-copia')).toHaveCount(0)
+  const tamanos = await page.evaluate(() => (window as unknown as { partes: File[] }).partes.map((f) => f.size))
+  expect(tamanos).toHaveLength(3)
+  expect(Math.max(...tamanos)).toBeLessThan(40_100_000)
+
+  // Se borra todo y se eligen las tres, en desorden
+  const rutas: string[] = []
+  for (const i of [2, 0, 1]) {
+    const d = page.waitForEvent('download')
+    await page.evaluate((n) => {
+      const f = (window as unknown as { partes: File[] }).partes[n]
+      const a = document.createElement('a')
+      a.href = URL.createObjectURL(f)
+      a.download = f.name
+      a.click()
+    }, i)
+    const ruta = info.outputPath(`parte-${i}.puchicopia`)
+    await (await d).saveAs(ruta)
+    rutas.push(ruta)
+  }
+  await page.evaluate(async () => {
+    localStorage.clear()
+    for (const b of await indexedDB.databases()) indexedDB.deleteDatabase(b.name!)
+  })
+  await page.goto('/')
+  await page.evaluate(() => localStorage.setItem('puchiemulator-ajustes', JSON.stringify({ bienvenidaVista: true })))
+  await page.goto('/')
+  await page.getByRole('button', { name: 'Ajustes', exact: true }).click()
+  await page.getByRole('button', { name: /^Copia de toda la app/ }).click()
+  await page.getByTestId('selector-copia').setInputFiles(rutas)
+  await expect(page.getByText(/^Recuperado: .*12 estados$/)).toBeVisible({ timeout: 30_000 })
+  await page.goto('/')
+  await entrar(page, 'Game Boy Advance')
+  await expect(page.getByTestId('biblioteca').locator('[data-juego]')).toHaveCount(1)
 })
 
 test('guardar y cargar rápido, con Deshacer', async ({ page }) => {

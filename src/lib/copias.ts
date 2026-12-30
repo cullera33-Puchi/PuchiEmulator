@@ -49,6 +49,7 @@ import {
   listarPartidas,
   listarSesiones,
   ponerEstado,
+  sustituirPartidas,
   type Caratula,
   type EntradaDiario,
   type Estado,
@@ -70,6 +71,7 @@ import { MAXIMO_PORQUE } from './critica'
 import type { FormaDisco } from './discos'
 import { MAXIMO_HORAS, MAXIMO_NOMBRE, MAXIMO_PLATAFORMA } from './fuera'
 import { ajustarNota, esFinal } from './notaJuego'
+import { abrirHoja, MAXIMO_HOJA, topeHoja } from './hoja'
 import { registrar } from './registro'
 import { SISTEMAS, type Sistema } from './sistemas'
 
@@ -864,11 +866,45 @@ export async function importarCopia(f: Blob, alAvanzar?: Avance, conTodo = false
   return aplicar(partidas, estados, resto, alAvanzar, deLaApp)
 }
 
+/** Cuándo se hizo una copia; las de antes, en JSON, las primeras */
+async function fechaDeCopia(f: Blob): Promise<number> {
+  if (texto8(await f.slice(0, MAGIA.length).arrayBuffer()) !== MAGIA) return 0
+  return Number((await leerIndice(f)).indice.fecha) || 0
+}
+
+/**
+ * Recupera los ficheros de una copia guardada por partes, elegidos a la vez (v0.192.1): de la más antigua a la más nueva, para
+ * que mande la última. Si uno falla, todo queda como estaba antes del primero
+ */
+export async function importarCopias(ficheros: File[], alAvanzar?: (fichero: number, hechos: number, total: number) => void, conTodo = false): Promise<Recuperada> {
+  // Antes de tocar nada se lee el índice de todos: uno a medio bajar de iCloud se ve aquí
+  const orden = (await Promise.all(ficheros.map(async (f) => ({ f, fecha: await fechaDeCopia(f) })))).sort((a, b) => a.fecha - b.fecha)
+  const hechas: { r: Recuperada; antes: Partida[] }[] = []
+  const deshacer = () => todosLosPasos([...hechas].reverse().flatMap(({ r, antes }) => [() => sustituirPartidas(antes), r.deshacerEstadosYNotas]))
+  try {
+    for (const [i, { f }] of orden.entries()) {
+      const antes = await listarPartidas()
+      hechas.push({ antes, r: await importarCopia(f, (hechos, total) => alAvanzar?.(i, hechos, total), conTodo) })
+    }
+  } catch (e) {
+    await deshacer().catch((e2: Error) => registrar('error', 'No se pudo dejar como estaba tras fallar la copia', e2.message))
+    throw e
+  }
+  const suma = (que: 'estados' | 'sesiones' | 'juegos') => hechas.reduce((n, { r }) => n + r[que], 0)
+  const mayor = (que: 'partidas' | 'notas' | 'fuera') => Math.max(0, ...hechas.map(({ r }) => r[que]))
+  return { partidas: mayor('partidas'), estados: suma('estados'), sesiones: suma('sesiones'), notas: mayor('notas'), fuera: mayor('fuera'), juegos: suma('juegos'), deshacerEstadosYNotas: deshacer }
+}
+
 const bibliotecaDe = (i: IndiceCopia): Juego[] => (Array.isArray(i.biblioteca) ? i.biblioteca : []).filter((j) => idValido(j?.id) && typeof j.nombre === 'string' && typeof j.nombreFichero === 'string' && j.sistema in SISTEMAS).map(deCopia)
 const ajustesDe = (i: IndiceCopia): Partial<Ajustes> | undefined => (i.ajustes && typeof i.ajustes === 'object' && !Array.isArray(i.ajustes) ? i.ajustes : undefined)
 
 /** Qué trae una copia además de las partidas, para preguntar si se recupera también (v0.192.0). null, si es de antes */
-export async function mirarCopia(f: Blob): Promise<{ fecha: number; juegosQueFaltan: number } | null> {
+export async function mirarCopia(f: Blob | Blob[]): Promise<{ fecha: number; juegosQueFaltan: number } | null> {
+  if (Array.isArray(f)) {
+    // Varios ficheros (v0.192.1): el más nuevo de los que llevan todo es el que manda
+    const miradas = (await Promise.all(f.map((x) => mirarCopia(x)))).filter((m) => !!m)
+    return miradas.sort((a, b) => b.fecha - a.fecha)[0] ?? null
+  }
   if (texto8(await f.slice(0, MAGIA.length).arrayBuffer()) !== MAGIA) return null
   const { indice } = await leerIndice(f)
   if (!ajustesDe(indice)) return null
@@ -895,9 +931,10 @@ export async function compartirFichero(
   opciones: { sinPermiso?: boolean } = {},
 ): Promise<'compartido' | 'descargado' | 'cancelado' | 'sin-permiso'> {
   const fichero = contenido instanceof File && contenido.name === nombre ? contenido : new File([contenido], nombre, { type: tipo })
-  if (navigator.canShare?.({ files: [fichero] })) {
+  // Uno demasiado grande cierra la app al abrir la hoja (v0.192.1): va como descarga
+  if (fichero.size <= topeHoja() && navigator.canShare?.({ files: [fichero] })) {
     try {
-      await navigator.share({ files: [fichero], title: nombre })
+      await abrirHoja({ files: [fichero], title: nombre })
       return 'compartido'
     } catch (e) {
       const n = (e as DOMException)?.name
@@ -910,7 +947,8 @@ export async function compartirFichero(
   a.href = url
   a.download = nombre
   a.click()
-  setTimeout(() => URL.revokeObjectURL(url), 10_000)
+  // Uno grande tarda en escribirse, y el iPhone puede preguntar antes
+  if (fichero.size <= MAXIMO_HOJA) setTimeout(() => URL.revokeObjectURL(url), 10_000)
   return 'descargado'
 }
 
@@ -935,8 +973,8 @@ export function diasSinCopia(ultima: number | undefined, ahora = Date.now()): nu
 
 const mismoDia = (a: number | undefined, b: number) => !!a && new Date(a).toDateString() === new Date(b).toDateString()
 
-/** Hasta aquí llega la copia de cada día: con más, la hoja de compartir puede cerrar la app */
-export const BYTES_COPIA_DIARIA = 180_000_000
+/** Hasta aquí llega cada fichero de la copia: con más, la hoja de compartir puede cerrar la app */
+const BYTES_COPIA = 180_000_000
 
 /** Si toca ofrecer hoy la copia de todas las partidas (v0.137.0, petición del usuario): una vez al día */
 export const tocaCopiaDiaria = (a: { copiaDiaria?: boolean; ultimaCopia?: number; copiaSinEstados?: boolean; copiaOfrecida?: number }, ahora = Date.now()): boolean =>
@@ -955,7 +993,7 @@ export async function copiaDeTodas(version: string, { sigue, siempre, parte = 1,
     // Cada vez que se juega se guarda el punto donde se dejó
     if (!partidas.some((p) => p.fecha > desde) && !juegos.some((j) => (j.ultimaVez ?? 0) > desde) && !deFuera.some((j) => j.cambiado > desde)) return null
   }
-  const c = await prepararCopia(true, version, alAvanzar, undefined, { bytes: BYTES_COPIA_DIARIA, sigue, parte })
+  const c = await prepararCopia(true, version, alAvanzar, undefined, { bytes: Math.min(BYTES_COPIA, topeHoja()), sigue, parte })
   return !c || (sigue && !sigue()) ? null : c
 }
 
@@ -1112,9 +1150,9 @@ export function sellarFecha(d = new Date()): string {
  */
 export async function compartirFicheros(ficheros: File[], opciones: { sinPermiso?: boolean } = {}): Promise<'compartido' | 'descargado' | 'cancelado' | 'sin-permiso'> {
   if (ficheros.length === 1) return compartirFichero(ficheros[0], ficheros[0].name, ficheros[0].type, opciones)
-  if (navigator.canShare?.({ files: ficheros })) {
+  if (ficheros.reduce((n, f) => n + f.size, 0) <= topeHoja() && navigator.canShare?.({ files: ficheros })) {
     try {
-      await navigator.share({ files: ficheros })
+      await abrirHoja({ files: ficheros })
       return 'compartido'
     } catch (e) {
       const n = (e as DOMException)?.name

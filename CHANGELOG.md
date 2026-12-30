@@ -1,5 +1,13 @@
 # Cambios
 
+## 0.192.1 (30/12/2026)
+
+La copia de toda la app cerraba la app al guardarla (registro del usuario del 30/12: 166 estados, un fichero de 1,4 GB). Safari carga el fichero entero en la memoria antes de abrir la hoja de compartir.
+
+- «Copia de toda la app», en Ajustes, por partes de 180 MB como mucho: la primera lleva todos los datos y los estados que quepan, y las demás, el resto de los estados. Cada una se guarda con un toque, y si se deja a medias los que faltan van en la copia siguiente (`src/componentes/copiaPorPartes.ts`, común con «Juegos en iCloud»). «Guardar otra vez todos los estados», por si se han borrado los ficheros de antes.
+- «Recuperar una copia» deja elegir varios ficheros a la vez. Se recuperan del más antiguo al más nuevo, sea cual sea el orden en que se elijan. Si uno falla, todo queda como estaba, y «Deshacer» los deshace todos.
+- Ningún fichero de más de 200 MB va por la hoja de compartir, en toda la app: se guarda como descarga (`src/lib/hoja.ts`). Si la app se cierra con la hoja abierta, al volver lo dice el registro y las copias siguientes van en ficheros de la mitad, hasta 30 MB.
+
 ## 0.192.0 (30/12/2026)
 
 Juegos de fuera de la app y copia de toda la app, pedidos por el usuario el 30/12: tener en el registro lo que juega en Nintendo Switch 2, PlayStation 5 o PC, también lo de otros años y aunque no se sepa la plataforma, y una copia de todos sus datos en iCloud para no perder nada.

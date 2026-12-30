@@ -902,6 +902,15 @@ export function anotarCopiados(claves: string[]): void {
   }
 }
 
+/** Para volver a guardar todos los estados: si se han borrado los ficheros de antes (v0.192.1) */
+export function olvidarCopiados(): void {
+  try {
+    localStorage.removeItem(COPIADOS)
+  } catch {
+    // Nada apuntado
+  }
+}
+
 function olvidarCopiado(clave: string): void {
   const s = estadosCopiados()
   if (!s.delete(clave)) return

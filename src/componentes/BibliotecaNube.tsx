@@ -8,13 +8,13 @@ import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { cambiarAjustes, useAjustes } from '../lib/ajustes'
 import { listarJuegos, type Juego } from '../lib/almacen'
 import { pesoDescarga } from '../lib/biblioteca'
-import { copiaDeTodas, guardarCopia, type CopiaPreparada } from '../lib/copias'
 import { cuando, plural, tamano } from '../lib/formato'
-import { anotarGuardado, enviosDe, ficheroDeEnvio, guardarEnArchivos, MAXIMO_HOJA, sitioDe, type Envio } from '../lib/nube'
+import { anotarGuardado, enviosDe, ficheroDeEnvio, guardarEnArchivos, sitioDe, type Envio } from '../lib/nube'
+import { topeHoja } from '../lib/hoja'
 import { registrar } from '../lib/registro'
 import { CONSOLAS, CONSOLAS_APP, consolaDe, type Consola } from '../lib/sistemas'
-import { APP_VERSION } from '../lib/version'
 import { useAnadirJuegos } from './AnadirJuegos'
+import { useCopiaPorPartes } from './copiaPorPartes'
 import { Hoja, Interruptor, useInterfaz } from './Interfaz'
 import { avisarJuegosCambiados, copiaGuardada, ficheroEnArchivos, HojaPasar, nombreDeSitio, porciento, useComprobar, useQuitarComprobados } from './JuegosEnNube'
 import { LeyendaNube } from './NubeJuego'
@@ -192,7 +192,7 @@ function HojaGuardar({ abierta, juegos, alCerrar, alCambiar, comprobar }: { abie
   const nombreDe = (e: Envio) => (e.zip ? `${CONSOLAS_APP[e.zip].nombre}${e.parte ? `, parte ${e.parte[0]} de ${e.parte[1]}` : ''}` : e.juegos[0].nombre)
   const conPack = envio?.juegos.filter((j) => j.texturas).length ?? 0
   const quedan = envios?.slice(puesto) ?? []
-  const grande = !!envio && suma(envio.juegos, pesoCopia) > MAXIMO_HOJA
+  const grande = !!envio && suma(envio.juegos, pesoCopia) > topeHoja()
   const mandados = juegos.filter((j) => enviados.includes(j.id))
   const comprobados = mandados.filter((j) => j.copiaNube && !j.enNube)
   const faltan = mandados.filter((j) => !j.copiaNube && !j.enNube)
@@ -352,16 +352,12 @@ function HojaElegir({ abierta, juegos, alCerrar, alCambiar }: { abierta: boolean
 
 /** Ajustes, Almacenamiento: qué hay en iCloud, guardar lo que falte, elegir lo que se queda en el iPhone y las partidas */
 export function HojaNube({ abierta, alCerrar, alCambiar }: { abierta: boolean; alCerrar: () => void; alCambiar: () => Promise<void> }) {
-  const { avisar } = useInterfaz()
   const ajustes = useAjustes()
   const [juegos, setJuegos] = useState<Juego[]>([])
   const [encima, setEncima] = useState<'guardar' | 'elegir' | null>(null)
   const [pasar, setPasar] = useState<Juego | null>(null)
   const [verTodos, setVerTodos] = useState(false)
-  const [copia, setCopia] = useState<string | CopiaPreparada | null>(null)
-  const parte = useRef(1)
-  /** Cambia al cerrar la hoja: una copia a medias se deja, que después puede haber un juego abierto */
-  const vuelta = useRef(0)
+  const { copia, parte, guardar: guardarPartidas, dejar } = useCopiaPorPartes(copiaGuardada)
   const leer = async () => setJuegos((await listarJuegos()).sort((a, b) => a.nombre.localeCompare(b.nombre, 'es', { numeric: true })))
   const releer = async () => {
     await leer()
@@ -372,10 +368,8 @@ export function HojaNube({ abierta, alCerrar, alCambiar }: { abierta: boolean; a
   const comprobar = useComprobar(releer)
 
   useEffect(() => {
-    vuelta.current++
+    dejar()
     if (!abierta) return
-    setCopia(null)
-    parte.current = 1
     setVerTodos(false)
     void leer()
   }, [abierta])
@@ -386,46 +380,6 @@ export function HojaNube({ abierta, alCerrar, alCambiar }: { abierta: boolean; a
   const sinGuardar = en('iphone')
   const enElIphone = juegos.filter((j) => !j.enNube)
   const ocupado = comprobar.comprobando !== null
-
-  /** Prepara una parte de la copia; null si no hay nada que copiar o si la hoja se ha cerrado */
-  const prepararParte = async (): Promise<CopiaPreparada | null> => {
-    const esta = vuelta.current
-    const que = parte.current > 1 ? `la parte ${parte.current}` : 'la copia'
-    setCopia(`Preparando ${que}…`)
-    const c = await copiaDeTodas(APP_VERSION, {
-      siempre: true,
-      parte: parte.current,
-      sigue: () => vuelta.current === esta,
-      alAvanzar: (hechos, total) => vuelta.current === esta && total && setCopia(`Preparando ${que}: ${hechos} de ${plural(total, 'estado', 'estados')}`),
-    })
-    if (vuelta.current !== esta) return null
-    setCopia(c)
-    return c
-  }
-  const guardarPartidas = async () => {
-    const esta = vuelta.current
-    try {
-      const c = copia && typeof copia === 'object' ? copia : await prepararParte()
-      if (vuelta.current !== esta) return
-      if (!c) return avisar('Aún no hay partidas que copiar')
-      const r = await guardarCopia(c)
-      if (r === 'sin-permiso' || r === 'cancelado' || vuelta.current !== esta) return
-      setCopia(null)
-      if (!c.sinCopiar) {
-        parte.current = 1
-        return avisar(copiaGuardada(c))
-      }
-      // Los estados que no cabían van en otro fichero, con otro toque
-      avisar(`${copiaGuardada(c)}. ${plural(c.sinCopiar, 'estado no cabía y va', 'estados no cabían y van')} en otro fichero`)
-      parte.current++
-      await prepararParte()
-    } catch (e) {
-      if (vuelta.current !== esta) return
-      setCopia(null)
-      registrar('error', 'No se pudo guardar la copia de las partidas', (e as Error)?.message ?? String(e))
-      avisar('No se ha podido crear la copia')
-    }
-  }
 
   const fila = (texto: string, valor: string, accion: () => void, desactivado = false) => (
     <button className="fila justify-between gap-3 disabled:opacity-40" disabled={ocupado || desactivado} onClick={accion}>
@@ -483,7 +437,7 @@ export function HojaNube({ abierta, alCerrar, alCambiar }: { abierta: boolean; a
         <p className="cabecera-grupo mt-5">Partidas</p>
         <div className="lista">
           <button className="fila text-acento disabled:opacity-40 dark:text-acento-oscuro" disabled={ocupado || typeof copia === 'string'} onClick={() => void guardarPartidas()}>
-            {typeof copia === 'string' ? copia : copia ? `Ya está lista${parte.current > 1 ? ` la parte ${parte.current}` : ''}: toca para guardarla` : 'Guardar todas las partidas'}
+            {typeof copia === 'string' ? copia : copia ? `Ya está lista${parte > 1 ? ` la parte ${parte}` : ''}: toca para guardarla` : 'Guardar todas las partidas'}
           </button>
           <div className="separador" />
           <div className="fila justify-between gap-3">
@@ -492,7 +446,7 @@ export function HojaNube({ abierta, alCerrar, alCambiar }: { abierta: boolean; a
           </div>
         </div>
         <p className="pie-grupo">
-          {ajustes.ultimaCopia ? `La última copia es de ${enMinuscula(cuando(ajustes.ultimaCopia))}.` : 'Aún no has guardado ninguna.'} Las partidas y los estados están siempre en el iPhone. La copia de cada día lleva todas las partidas y los estados nuevos. Los estados que no quepan en un fichero van en otro o en el del día siguiente, así que no borres los anteriores. Se recupera en Ajustes, Copia de partidas, del más antiguo al más nuevo.
+          {ajustes.ultimaCopia ? `La última copia es de ${enMinuscula(cuando(ajustes.ultimaCopia))}.` : 'Aún no has guardado ninguna.'} Las partidas y los estados están siempre en el iPhone. La copia de cada día lleva todas las partidas y los estados nuevos. Los estados que no quepan en un fichero van en otro o en el del día siguiente, así que no borres los anteriores. Se recupera en Ajustes, Copia de toda la app, eligiendo todos los ficheros a la vez.
         </p>
 
         <p className="cabecera-grupo mt-5">Juego a juego</p>

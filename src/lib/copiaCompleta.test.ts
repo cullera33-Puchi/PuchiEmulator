@@ -1,14 +1,16 @@
 import 'fake-indexeddb/auto'
-import { beforeEach, describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import {
   _reiniciarConexion,
   guardarCaratula,
   guardarJuego,
   guardarNota,
+  guardarEstado,
   guardarPartida,
   guardarTrucos,
   leerCaratula,
   leerDiario,
+  leerEstado,
   leerJuego,
   leerNota,
   leerPartida,
@@ -21,7 +23,7 @@ import {
   type JuegoFuera,
 } from './almacen'
 import { cambiarAjustes, leerAjustes, POR_DEFECTO, volverAjustes } from './ajustes'
-import { importarCopia, mirarCopia, prepararCopia } from './copias'
+import { importarCopia, importarCopias, mirarCopia, prepararCopia } from './copias'
 import { cambiarEstado } from './diario'
 
 const borrarBase = () =>
@@ -51,6 +53,48 @@ async function llenar() {
   await ponerFuera([deFuera])
   cambiarAjustes({ volumen: 0.3, mandos: { [disco.id]: { escala: 1.3 } as never }, ultimaCopia: 77, biosPsx: { nombre: 'mia', tam: 1 } })
 }
+
+describe('varios ficheros a la vez (v0.192.1)', () => {
+  const copiaCon = async (n: number, fecha: number) => {
+    vi.setSystemTime(fecha)
+    await guardarPartida({ id: disco.id, datos: bytes(n), fecha })
+    await guardarEstado({ id: disco.id, ranura: String(n) as '1', datos: bytes(n, n), fecha })
+    await guardarEstado({ id: disco.id, ranura: 'rapida', datos: bytes(n), fecha })
+    return (await prepararCopia(true, 'x'))!.fichero
+  }
+  beforeEach(() => void vi.useFakeTimers({ toFake: ['Date'] }))
+  afterEach(() => void vi.useRealTimers())
+
+  it('en cualquier orden, manda la más nueva, y «Deshacer» deja lo que había', async () => {
+    const [vieja, nueva] = [await copiaCon(1, 1000), await copiaCon(2, 2000)]
+    await borrarBase()
+    await guardarPartida({ id: disco.id, datos: bytes(7), fecha: 1 })
+    expect((await mirarCopia([vieja, nueva]))?.fecha).toBe(2000)
+    const r = await importarCopias([nueva, vieja])
+    expect(texto((await leerPartida(disco.id))?.datos)).toEqual([2])
+    expect(texto((await leerEstado(disco.id, 'rapida'))?.datos)).toEqual([2])
+    expect(await leerEstado(disco.id, '1')).toBeTruthy()
+    expect(r.partidas).toBe(1)
+    await r.deshacerEstadosYNotas()
+    expect(texto((await leerPartida(disco.id))?.datos)).toEqual([7])
+    expect(await leerEstado(disco.id, 'rapida')).toBeUndefined()
+    expect(await leerEstado(disco.id, '1')).toBeUndefined()
+  })
+
+  it('si uno está dañado, no cambia nada', async () => {
+    const [vieja, nueva] = [await copiaCon(1, 1000), await copiaCon(2, 2000)]
+    // Los datos, con otros bytes: el índice se lee y el fallo llega al recuperar el segundo
+    const rota = new Uint8Array(await nueva.arrayBuffer())
+    rota.fill(255, 8, 60)
+    await borrarBase()
+    await guardarPartida({ id: disco.id, datos: bytes(7), fecha: 1 })
+    for (const mala of [new File([rota], 'b'), new File([rota.slice(0, 50)], 'c')]) {
+      await expect(importarCopias([vieja, mala])).rejects.toThrow()
+      expect(texto((await leerPartida(disco.id))?.datos)).toEqual([7])
+      expect(await leerEstado(disco.id, '1')).toBeUndefined()
+    }
+  })
+})
 
 describe('copia de toda la app (v0.192.0)', () => {
   it('en un iPhone nuevo, con todo: vuelve todo menos los ficheros de los juegos y las BIOS', async () => {

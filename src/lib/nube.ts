@@ -11,6 +11,7 @@ import { abrirZips, discoSinPack, ficheroParaArchivos, huellaDe, mirarElegidos, 
 import { agruparDiscos, crcDeFicheros, discoSinCopiar, ficherosDelCue, ficherosDelDisco, ficherosDelGdi, formaDelDisco, formaDelGrupo, listaDeDiscos, numeroDeDisco, numerosDeDisco, pistasDeForma, pistasDeGrupo, reescribirCue, reescribirGdi, seLeeEntero, sumaDeDisco, sumaDeFicheros, type Disco, type GrupoDisco } from './discos'
 import { Crc32 } from './crc32'
 import { plural } from './formato'
+import { abrirHoja, topeHoja } from './hoja'
 import { abrirJuegoVita } from './juegoVita'
 import { esPaqueteVita, idDeVita, PAQUETE_VITA } from './paqueteVita'
 import { carpetaPrestada, prestar } from './prestados'
@@ -171,19 +172,16 @@ function momento(d = new Date()): string {
   return `${d.getFullYear()}-${dos(d.getMonth() + 1)}-${dos(d.getDate())} ${dos(d.getHours())}.${dos(d.getMinutes())}.${dos(d.getSeconds())}`
 }
 
-/** Hasta aquí, la hoja de compartir, que deja elegir la carpeta; con más, el iPhone lo cargaría entero en la memoria */
-export const MAXIMO_HOJA = 200 * 1024 * 1024
-
 /**
  * Manda un fichero a Archivos. Los pequeños, por la hoja de compartir; los grandes, como descarga de Safari, que los
  * escribe por partes. La dirección no se suelta: el iPhone puede preguntar antes de descargar, y con gigas tarda
  */
 export async function guardarEnArchivos(f: File): Promise<'compartido' | 'descargado' | 'cancelado' | 'sin-permiso'> {
   let r: 'compartido' | 'descargado' | 'cancelado' | 'sin-permiso' = 'descargado'
-  const conHoja = f.size <= MAXIMO_HOJA && !!navigator.canShare?.({ files: [f] })
+  const conHoja = f.size <= topeHoja() && !!navigator.canShare?.({ files: [f] })
   if (conHoja) {
     try {
-      await navigator.share({ files: [f], title: f.name })
+      await abrirHoja({ files: [f], title: f.name })
       r = 'compartido'
     } catch (e) {
       const n = (e as DOMException)?.name

@@ -8,6 +8,7 @@ import { capturarErrores, modoApp, registrar } from './lib/registro'
 import { aplicarLetra, letraPuesta } from './lib/letra'
 import { revisarCierreApp } from './lib/cierreApp'
 import { revisarCierreGc } from './lib/cierreGc'
+import { revisarHoja } from './lib/hoja'
 import { limpiarRestosPruebaPs2 } from './lib/restosPrueba'
 import { copiaDiaria } from './lib/seguridad'
 import { vigilarZonaSegura } from './lib/zonaSegura'
@@ -39,6 +40,8 @@ void pedirPersistencia()
 revisarCierreGc()
 // Y con cualquier otro, que estaba abierto (v0.96.0)
 revisarCierreApp()
+// Y si fue al guardar una copia, la siguiente va en ficheros más pequeños (v0.192.1)
+revisarHoja()
 void listarJuegos()
   // Aislada (v0.60.0): con las cabeceras del service worker, que permiten los dos hilos de la PS2
   .then((j) => registrar('info', `Inicio v${APP_VERSION} (${modoApp()})`, { juegos: j.length, aislada: globalThis.crossOriginIsolated === true, letra: letraPuesta }))

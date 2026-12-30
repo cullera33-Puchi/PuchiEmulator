@@ -1,5 +1,14 @@
 [
   {
+    "version": "0.192.1",
+    "fecha": "30/12/2026",
+    "cambios": [
+      "Arreglado: la app se cerraba al guardar la copia de toda la app si tenías muchos estados guardados.",
+      "Ahora la copia va en varios ficheros. El primero lleva todo lo importante, y los demás, el resto de los estados. Cada uno se guarda con un toque.",
+      "Para recuperarla, elige todos los ficheros a la vez. El orden da igual."
+    ]
+  },
+  {
     "version": "0.192.0",
     "fecha": "30/12/2026",
     "cambios": [

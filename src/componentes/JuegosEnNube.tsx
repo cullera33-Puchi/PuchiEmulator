@@ -12,9 +12,10 @@ import { cierreDelJuego } from '../emulador/sesion'
 import { cambiarAjustes, leerAjustes, useAjustes } from '../lib/ajustes'
 import { esSinEspacio, leerJuego, pedirPersistencia, type Juego, type Ranura } from '../lib/almacen'
 import { descargarJuego, originalesNeoGeo, pesoDescarga, quitarDescarga } from '../lib/biblioteca'
+import { topeHoja } from '../lib/hoja'
 import { copiaDeTodas, guardarCopia, tocaCopiaDiaria } from '../lib/copias'
 import { cuando, plural, tamano } from '../lib/formato'
-import { anotarGuardado, comprobarCopias, ficheroParaNube, guardarEnArchivos, jugarSinCopiar, MAXIMO_HOJA, sitioDe, type Comprobacion } from '../lib/nube'
+import { anotarGuardado, comprobarCopias, ficheroParaNube, guardarEnArchivos, jugarSinCopiar, sitioDe, type Comprobacion } from '../lib/nube'
 import { registrar } from '../lib/registro'
 import { CONSOLAS_APP, consolaDe } from '../lib/sistemas'
 import { APP_VERSION } from '../lib/version'
@@ -350,7 +351,7 @@ export function HojaPasar({ juego: pedido, alCerrar, alCambiar }: { juego: Juego
             </button>
           </div>
           <p className="pie-grupo">
-            {juego.tam > MAXIMO_HOJA
+            {juego.tam > topeHoja()
               ? 'Es grande para la hoja de compartir, así que el iPhone lo descarga: suele quedar en Descargas, dentro de iCloud Drive, y desde Archivos lo puedes mover a su carpeta. '
               : 'En la hoja que sale, elige «Guardar en Archivos» y la carpeta. '}
             La app no puede subirlo ella sola ni ver tu iCloud.
