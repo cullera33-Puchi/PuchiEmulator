@@ -281,7 +281,7 @@ function Pantallas() {
       case 'biblioteca':
         return <Biblioteca consola={p.consola} alJugar={jugar} alVolver={() => volver({ tipo: 'inicio' })} alCambiarConsola={(consola) => ir({ tipo: 'biblioteca', consola }, 'ninguna')} />
       case 'estadisticas':
-        return <Estadisticas alVolver={() => volver({ tipo: 'inicio' })} />
+        return <Estadisticas alJugar={jugar} alVolver={() => volver({ tipo: 'inicio' })} />
       case 'ajustes':
         return <Ajustes alVolver={() => volver({ tipo: 'inicio' })} />
       case 'juego':

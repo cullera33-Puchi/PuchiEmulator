@@ -50,7 +50,8 @@ function NotaYDuracion({ juegos, critica, alCambiar }: { juegos: JuegoDeLista[];
   const faltan = juegos.filter((j) => !tengo.has(j.id))
   const conDatos = juegos.length - faltan.length
   // Con todos buscados, la lista vuelve a llevarlos todos
-  const lista = soloFaltan && conDatos && faltan.length ? faltan : juegos
+  const soloLosQueFaltan = soloFaltan && conDatos > 0 && faltan.length > 0
+  const lista = soloLosQueFaltan ? faltan : juegos
   const texto = () => textoParaRellenar(lista, juegos)
 
   const guardar = async () => {
@@ -94,11 +95,11 @@ function NotaYDuracion({ juegos, critica, alCambiar }: { juegos: JuegoDeLista[];
         )}
         <div className="separador" />
         <button className="fila text-acento disabled:opacity-40 dark:text-acento-oscuro" disabled={!juegos.length} onClick={() => void sacar.copiar(texto()).then((como) => como && registrar('info', 'Lista de juegos para el chat', { como, juegos: lista.length }))}>
-          Copiar la lista para el chat
+          {soloLosQueFaltan ? `Copiar solo ${faltan.length === 1 ? 'el que falta' : `los ${faltan.length} que faltan`}` : 'Copiar la lista para el chat'}
         </button>
         <div className="separador" />
         <button className="fila text-acento disabled:opacity-40 dark:text-acento-oscuro" disabled={!juegos.length} onClick={() => void sacar.enviar(texto(), 'Juegos').then((como) => como && registrar('info', 'Lista de juegos para el chat', { como, juegos: lista.length }))}>
-          Enviar la lista como fichero
+          {soloLosQueFaltan ? 'Enviarlos como fichero' : 'Enviar la lista como fichero'}
         </button>
       </div>
       <div className="lista mt-3">
@@ -118,7 +119,7 @@ function NotaYDuracion({ juegos, critica, alCambiar }: { juegos: JuegoDeLista[];
           Guardar los datos
         </button>
       </div>
-      <p className="pie-grupo">Copia la lista, pégala en el chat y trae la respuesta. Si viene por partes, pégalas una a una. Después, en cada biblioteca puedes ordenar y filtrar por la nota de Metacritic, por las horas de HowLongToBeat y por el impacto histórico, que es la valoración de Claude de 1 a 5.</p>
+      <p className="pie-grupo">{conDatos > 0 ? (faltan.length ? 'La lista lleva solo los juegos que aún no has pasado, como los que añadas después. Para pedirlos todos otra vez, apaga «Solo los que faltan». ' : 'No falta ninguno. Cuando añadas juegos, la lista llevará solo los nuevos; ahora los lleva todos. ') : ''}Copia la lista, pégala en el chat y trae la respuesta. Si viene por partes, pégalas una a una. Después, en cada biblioteca puedes ordenar y filtrar por la nota de Metacritic, por las horas de HowLongToBeat y por el impacto histórico, que es la valoración de Claude de 1 a 5.</p>
     </>
   )
 }

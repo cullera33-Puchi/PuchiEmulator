@@ -5,14 +5,15 @@
  */
 import { ChevronRight } from 'lucide-react'
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { guardarNota, leerCritica, leerNota, listarNotas, ponerFuera, type EntradaDiario, type EstadoFuera, type Juego, type JuegoFuera } from '../lib/almacen'
-import { conAlgo, resumenCritica } from '../lib/critica'
+import { guardarNota, leerCritica, leerNota, listarNotas, ponerFuera, type DatosCritica, type EntradaDiario, type EstadoFuera, type Juego, type JuegoFuera } from '../lib/almacen'
+import { conAlgo } from '../lib/critica'
 import { ajustarNota, esFinal } from '../lib/notaJuego'
 import { claveDia } from '../lib/estadisticas'
 import { plural } from '../lib/formato'
 import { ESTADOS_FUERA, idNuevo, leerListaFuera, lugarDe, MAXIMO_HORAS, MAXIMO_NOMBRE, MAXIMO_PLATAFORMA, PLATAFORMAS_APP, PLATAFORMAS_FUERA, PLATAFORMAS_HABITUALES, plataformaDe, repartirFuera, textoFecha } from '../lib/fuera'
 import { ponerPortadas, quitarPortadas } from '../lib/portadas'
 import { registrar } from '../lib/registro'
+import { PanelCritica } from './Critica'
 import { Caratula } from './Diario'
 import { HojaCaratula } from './HojaCaratula'
 import { Hoja, Segmentado, useInterfaz } from './Interfaz'
@@ -82,7 +83,7 @@ function EditorFuera({ juego, nuevo, imagen, alCambiar, alAnadir, alCerrar, alCa
   const [j, setJ] = useState(juego)
   const [horas, setHoras] = useState(juego.horas === undefined ? '' : String(juego.horas).replace('.', ','))
   const [comentario, setComentario] = useState('')
-  const [critica, setCritica] = useState('')
+  const [critica, setCritica] = useState<DatosCritica>()
   const [anadiendo, setAnadiendo] = useState(false)
   const hoy = claveDia(Date.now())
   const final = esFinal(j.estado)
@@ -90,7 +91,7 @@ function EditorFuera({ juego, nuevo, imagen, alCambiar, alAnadir, alCerrar, alCa
   useEffect(() => {
     if (nuevo) return
     void leerNota(juego.id).then((n) => n && setComentario((c) => c || n.texto))
-    void leerCritica(juego.id).then((c) => c && conAlgo(c) && setCritica([resumenCritica(c), c.porque].filter(Boolean).join('. ')))
+    void leerCritica(juego.id).then(setCritica)
   }, [juego.id, nuevo])
 
   // Se guarda solo, sin botón: al dejar de tocar y al cerrar la hoja
@@ -173,6 +174,11 @@ function EditorFuera({ juego, nuevo, imagen, alCambiar, alAnadir, alCerrar, alCa
 
   return (
     <div className="pb-2" data-testid="editor-fuera">
+      {conAlgo(critica) && (
+        <div className="mb-5">
+          <PanelCritica critica={critica} />
+        </div>
+      )}
       <div className="lista">
         <label className="fila gap-3">
           <span className="shrink-0">Nombre</span>
@@ -251,7 +257,6 @@ function EditorFuera({ juego, nuevo, imagen, alCambiar, alAnadir, alCerrar, alCa
           }}
         />
       </div>
-      {critica && <p className="pie-grupo">{critica}.</p>}
 
       {nuevo ? (
         <button className="boton-lleno mt-5 w-full disabled:opacity-40" disabled={!j.nombre.trim() || anadiendo} onClick={() => void anadir()}>

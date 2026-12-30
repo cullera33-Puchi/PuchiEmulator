@@ -10,6 +10,7 @@
 import { ArrowUpDown, Check, ChevronLeft, ChevronRight, Ellipsis, Gamepad2, Images, LayoutGrid, List, Plus, Search, Star, X } from 'lucide-react'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
+import { DatosCortos } from '../componentes/Critica'
 import { useAnadirJuegos } from '../componentes/AnadirJuegos'
 import { EtiquetaNota } from '../componentes/Diario'
 import { useFavoritoConMando } from '../componentes/favoritoMando'
@@ -24,7 +25,7 @@ import { altavoz } from '../emulador/audio'
 import { cambiarAjustes, leerAjustes, useAjustes } from '../lib/ajustes'
 import { hayEstado, listarCaratulas, listarCritica, listarDiario, listarJuegos, listarSesiones, type DatosCritica, type EstadoJuego, type Juego, type Ranura } from '../lib/almacen'
 import { buscarDiscosSueltos, conNumerosGc, ESTADOS, estadoDe, juegosJugados, juntarDiscosSueltos, NOMBRE_ESTADO, ordenarConsolas, ORDENES, prepararBiblioteca, resumenEstados, type DiscosSueltos, type OrdenBiblioteca } from '../lib/biblioteca'
-import { conAlgo, horasDe, IMPACTOS, NOTAS_MINIMAS, textoCritica, textoHoras, TRAMOS, type FiltroCritica } from '../lib/critica'
+import { conAlgo, IMPACTOS, NOTAS_MINIMAS, TRAMOS, type FiltroCritica } from '../lib/critica'
 import { duracion, duracionCorta, porJuego } from '../lib/estadisticas'
 import { cuandoCorto, plural, tamano } from '../lib/formato'
 import { registrar } from '../lib/registro'
@@ -55,18 +56,15 @@ interface Tiempo {
 /** Estos órdenes necesitan los datos que se pegan desde el chat */
 const DE_CRITICA: OrdenBiblioteca[] = ['critica', 'duracion', 'impacto']
 
-/** Lo que se sabe de un juego por la crítica: «91, 22 h» */
-const textoCorto = (d?: DatosCritica) => (d ? [textoCritica(d), horasDe(d) === undefined ? '' : textoHoras(horasDe(d)!)].filter(Boolean).join(', ') : '')
-
 function Ficha({ juego, caratula, tiempo, critica, conConsola, alJugar, alOpciones, sinBoton }: { juego: Juego; caratula?: string; tiempo?: Tiempo; critica?: DatosCritica; conConsola: boolean; alJugar: () => void; alOpciones: () => void; sinBoton?: boolean }) {
   const s = SISTEMAS[juego.sistema]
   const larga = usePulsacionLarga(alOpciones)
   const { fueLarga, ...gestos } = larga
   return (
-    <div className="min-w-0">
+    <div className="ficha-juego min-w-0">
       <button
         {...gestos}
-        className="block w-full touch-manipulation rounded-xl text-left transition-transform active:scale-[0.97]"
+        className="block w-full touch-manipulation self-end rounded-xl text-left transition-transform active:scale-[0.97]"
         aria-label={`${juego.nombre}, ${s.nombre}${juego.enNube ? ', en iCloud' : ''}`}
         data-juego={juego.id}
         data-ayuda={juego.enNube ? 'Descargar' : 'Jugar'}
@@ -74,7 +72,9 @@ function Ficha({ juego, caratula, tiempo, critica, conConsola, alJugar, alOpcion
           if (!fueLarga()) alJugar()
         }}
       >
-        <span className="relative block aspect-square overflow-hidden rounded-xl bg-white shadow-sm dark:bg-zinc-900">
+        {/* Cada carátula con su forma, apoyada abajo como en una estantería (v0.194.0) */}
+        <span className="caja-caratula">
+          <span className="caratula-libre">
           {estadoDe(juego) === 'terminado' && (
             <span className="absolute bottom-1.5 left-1.5 z-[1] flex h-5 items-center gap-0.5 rounded-full bg-black/60 pr-1.5 pl-1 texto-10 font-semibold text-white" aria-label="Terminado">
               <Check size={12} strokeWidth={3} className="text-green-400" /> Terminado
@@ -87,26 +87,27 @@ function Ficha({ juego, caratula, tiempo, critica, conConsola, alJugar, alOpcion
             </span>
           )}
           {caratula ? (
-            <img decoding="sync" src={caratula} alt="" className="h-full w-full object-contain" draggable={false} />
+            <img decoding="sync" src={caratula} alt="" draggable={false} />
           ) : (
-            <span className="flex h-full w-full flex-col justify-between p-2.5 text-white" style={{ background: `linear-gradient(160deg, ${s.color}, #1c1c1e)` }}>
+            <span className="sin-imagen flex flex-col justify-between p-2.5 text-white" style={{ background: `linear-gradient(160deg, ${s.color}, #1c1c1e)` }}>
               <span className="texto-11 font-bold opacity-80">{s.corto}</span>
               <span className="line-clamp-3 texto-13 leading-tight font-semibold">{juego.nombre}</span>
             </span>
           )}
+          </span>
         </span>
       </button>
-      <div className="mt-1.5 flex items-start gap-0.5">
-        <div className="min-w-0 flex-1">
-          <p className="line-clamp-2 texto-13 leading-tight">{juego.nombre}</p>
-          {(conConsola || textoCorto(critica)) && <p className="truncate texto-11 text-zinc-500">{[conConsola ? s.corto : '', textoCorto(critica)].filter(Boolean).join(', ')}</p>}
-          <p className="truncate texto-11 text-zinc-500">{tiempo?.ms ? `${duracion(tiempo.ms)}${juego.ultimaVez ? `, ${cuandoCorto(juego.ultimaVez)}` : ''}` : juego.ultimaVez ? `Jugado ${cuandoCorto(juego.ultimaVez)}` : 'Sin jugar'}</p>
+      <div className="min-w-0">
+        <div className="flex items-start gap-0.5">
+          <p className="line-clamp-2 min-w-0 flex-1 texto-13 leading-tight font-medium">{juego.nombre}</p>
+          {!sinBoton && (
+            <button className="-mt-2 -mr-2 -mb-3 grid size-10 shrink-0 place-items-center text-zinc-500 active:opacity-50" data-opciones aria-label={`Opciones de ${juego.nombre}`} onClick={alOpciones}>
+              <Ellipsis size={18} />
+            </button>
+          )}
         </div>
-        {!sinBoton && (
-          <button className="-mt-2 -mr-2 grid size-10 shrink-0 place-items-center text-zinc-500 active:opacity-50" data-opciones aria-label={`Opciones de ${juego.nombre}`} onClick={alOpciones}>
-            <Ellipsis size={18} />
-          </button>
-        )}
+        <DatosCortos critica={critica} className="my-1 gap-1.5" />
+        <p className="truncate texto-11 text-zinc-500">{conConsola ? `${s.corto}, ` : ''}{tiempo?.ms ? `${duracion(tiempo.ms)}${juego.ultimaVez ? `, ${cuandoCorto(juego.ultimaVez)}` : ''}` : juego.ultimaVez ? `Jugado ${cuandoCorto(juego.ultimaVez)}` : 'Sin jugar'}</p>
       </div>
     </div>
   )
@@ -142,11 +143,7 @@ function FilaJuego({ juego, caratula, tiempo, nota, critica, conConsola, conTama
           <span className="mt-0.5 block truncate texto-13 text-zinc-500">
             {[conConsola ? s.corto : '', NOMBRE_ESTADO[estado], tiempo?.ms ? duracionCorta(tiempo.ms) : '', juego.ultimaVez ? cuandoCorto(juego.ultimaVez) : '', conTamano ? tamano(juego.tam) : ''].filter(Boolean).join(', ')}
           </span>
-          {conAlgo(critica) && (
-            <span className="block truncate texto-13 text-zinc-500" data-testid="critica">
-              {[critica?.nota === undefined ? '' : `${critica.estimada ? 'Crítica' : 'Metacritic'} ${textoCritica(critica)}`, horasDe(critica) === undefined ? '' : `dura ${textoHoras(horasDe(critica)!)}`, critica?.impacto === undefined ? '' : `impacto ${critica.impacto}`].filter(Boolean).join(', ')}
-            </span>
-          )}
+          <DatosCortos critica={critica} className="mt-1" />
         </span>
         {nota !== undefined && <EtiquetaNota nota={nota} />}
         <NubeJuego juego={juego} suelta />

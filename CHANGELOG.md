@@ -1,5 +1,14 @@
 # Cambios
 
+## 0.194.0 (30/12/2026)
+
+Nueva cara para los datos de los juegos y «Explorar» en Estadísticas, pedido por el usuario el 30/12.
+
+- Ficha de un juego (mantener pulsada la carátula, «…» o X e Y en el mando): arriba, la carátula con la consola, el estado, lo jugado y la nota del usuario; debajo, un panel con la nota de la crítica, la duración y el impacto histórico, y la frase aparte. El estado se elige con botones. Fuera de «Información» lo que ya está arriba (`CabeceraFicha`, `PanelCritica`). El mismo panel, en la ficha de un juego de fuera.
+- Carátulas de la biblioteca: cada una con su forma y apoyada abajo, sin el cuadro blanco, y la fila mide lo que su carátula más alta. Debajo, la nota en su cuadro (verde, ámbar o rojo; solo el borde si es aproximada), las horas y el impacto en cinco barras (`DatosCortos`), también en la vista en lista.
+- Estadísticas, «Explorar» (`src/lib/explorar.ts`, `src/componentes/Explorar.tsx`): todos los juegos, los de la app y los de fuera, por impacto, nota o duración, con cuántos hay en cada tramo. Tocar un tramo deja solo esos y se combina con los de los otros dos ejes, con la plataforma, con el estado y con la búsqueda. Tocar un juego abre su ficha.
+- «Tu biblioteca y Claude»: con «Solo los que faltan», el botón dice cuántos juegos nuevos lleva la lista, y el texto explica que los que ya tienen datos no se vuelven a pasar.
+
 ## 0.193.0 (30/12/2026)
 
 Diario por año, pedido por el usuario el 30/12.

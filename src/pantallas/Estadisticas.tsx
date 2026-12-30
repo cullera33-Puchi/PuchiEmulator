@@ -1,9 +1,9 @@
 /**
  * Estadísticas: tiempo jugado por periodo, por día o mes, por juego y por consola, a qué hora se
  * juega y récords. Un solo tono (el acento) para todas las marcas: lo que distingue juegos y consolas
- * es su nombre escrito, nunca el color. Pantalla apilada sobre el inicio. En tres vistas: el tiempo jugado, el resumen de
+ * es su nombre escrito, nunca el color. Pantalla apilada sobre el inicio. En cuatro vistas: el tiempo jugado, el resumen de
  * cada mes y de cada año (`Resumen`, v0.178.0) y «Mis juegos» (`MisJuegos`, v0.153.0: los que se juegan de verdad, el diario
- * de terminados y abandonados, y la colección).
+ * de terminados y abandonados, y la colección). Y «Explorar» (v0.194.0): todos los juegos por impacto, nota o duración.
  */
 import { BarChart3, ChevronLeft, Flame, Gamepad2, Timer, Trophy } from 'lucide-react'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
@@ -11,8 +11,9 @@ import { MisJuegos } from '../componentes/Diario'
 import { Cifra, FilaBarra, GraficoColumnas, Miniatura, Tarjeta } from '../componentes/Graficos'
 import { useVolverDeslizando } from '../componentes/gestos'
 import { Segmentado } from '../componentes/Interfaz'
+import { Explorar } from '../componentes/Explorar'
 import { Resumen } from '../componentes/Resumen'
-import { listarCaratulas, listarDiario, listarFuera, listarJuegos, listarSesiones, type EntradaDiario, type Juego, type JuegoFuera } from '../lib/almacen'
+import { listarCaratulas, listarCritica, listarDiario, listarFuera, listarJuegos, listarSesiones, type DatosCritica, type EntradaDiario, type Juego, type JuegoFuera, type Ranura } from '../lib/almacen'
 import {
   columnas,
   delPeriodo,
@@ -40,11 +41,12 @@ const PERIODOS: [Periodo, string][] = [
   ['siempre', 'Siempre'],
 ]
 
-type Vista = 'tiempo' | 'resumen' | 'juegos'
+type Vista = 'tiempo' | 'resumen' | 'juegos' | 'explorar'
 const VISTAS: [Vista, string][] = [
   ['tiempo', 'Tiempo'],
   ['resumen', 'Resumen'],
   ['juegos', 'Mis juegos'],
+  ['explorar', 'Explorar'],
 ]
 
 const TEXTO_PERIODO: Record<Periodo, string> = {
@@ -54,7 +56,7 @@ const TEXTO_PERIODO: Record<Periodo, string> = {
   siempre: 'desde que usas la app',
 }
 
-export function Estadisticas({ alVolver }: { alVolver: () => void }) {
+export function Estadisticas({ alJugar, alVolver }: { alJugar: (juego: Juego, reanudar: boolean, cargar?: Ranura) => void; alVolver: () => void }) {
   const pantalla = useRef<HTMLDivElement>(null)
   useVolverDeslizando(pantalla, alVolver)
   const [sesiones, setSesiones] = useState<SesionJuego[] | null>(null)
@@ -62,14 +64,16 @@ export function Estadisticas({ alVolver }: { alVolver: () => void }) {
   const [juegos, setJuegos] = useState<Juego[]>([])
   const [diario, setDiario] = useState<EntradaDiario[]>([])
   const [fuera, setFuera] = useState<JuegoFuera[]>([])
+  const [critica, setCritica] = useState<DatosCritica[]>([])
   const [vista, setVista] = useState<Vista>('tiempo')
   const [periodo, setPeriodo] = useState<Periodo>('semana')
   const [todos, setTodos] = useState(false)
   const ahora = useMemo(() => Date.now(), [])
 
   const cargar = useCallback(async () => {
-    const [s, c, j, dia, f] = await Promise.all([listarSesiones(), listarCaratulas(), listarJuegos(), listarDiario(), listarFuera()])
+    const [s, c, j, dia, f, cr] = await Promise.all([listarSesiones(), listarCaratulas(), listarJuegos(), listarDiario(), listarFuera(), listarCritica()])
     setSesiones(s)
+    setCritica(cr)
     setJuegos(j)
     setDiario(dia)
     setFuera(f)
@@ -140,6 +144,8 @@ export function Estadisticas({ alVolver }: { alVolver: () => void }) {
         {vista === 'resumen' && sesiones && <Resumen sesiones={sesiones} juegos={juegos} diario={diario} fuera={fuera} caratulas={caratulas} ahora={ahora} alCambiar={recargarJuegos} alCambiarCaratulas={cargar} />}
 
         {vista === 'juegos' && <MisJuegos juegos={juegos} diario={diario} fuera={fuera} caratulas={caratulas} tiempos={tiempos} ahora={ahora} alCambiar={recargarJuegos} alCambiarCaratulas={cargar} />}
+
+        {vista === 'explorar' && sesiones && <Explorar juegos={juegos} fuera={fuera} critica={critica} caratulas={caratulas} alJugar={alJugar} alCambiar={recargarJuegos} alCambiarCaratulas={cargar} />}
 
         {vista === 'tiempo' && (
           <div className="mb-5">

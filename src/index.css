@@ -3049,6 +3049,43 @@ body.en-juego .aviso {
   grid-template-columns: repeat(auto-fill, minmax(112px, 1fr));
 }
 
+/* Las carátulas de la biblioteca, cada una con su forma y apoyadas abajo (v0.194.0): las bandas blancas de los lados las hacían
+   parecer recortes. La sombra y las marcas van con la imagen y no con la caja */
+.caja-caratula {
+  display: flex;
+  justify-content: center;
+  container-type: inline-size;
+}
+/* La fila mide lo que su carátula más alta: en una consola de carátulas apaisadas no queda hueco encima */
+.ficha-juego {
+  display: grid;
+  grid-row: span 2;
+  grid-template-rows: subgrid;
+  row-gap: 7px;
+}
+.caratula-libre {
+  position: relative;
+  display: block;
+  overflow: hidden;
+  border-radius: 10px;
+  box-shadow: 0 1px 2px rgb(0 0 0 / 0.16), 0 4px 10px rgb(0 0 0 / 0.14);
+}
+.caratula-libre > img {
+  display: block;
+  width: auto;
+  height: auto;
+  min-width: 62cqw;
+  max-width: 100cqw;
+  max-height: 100cqw;
+}
+.caratula-libre > .sin-imagen {
+  width: 100cqw;
+  height: 100cqw;
+}
+[data-theme='dark'] .caratula-libre {
+  box-shadow: 0 0 0 0.5px rgb(255 255 255 / 0.14);
+}
+
 /* Barra de ayuda del mando (v0.95.0): lo que hace cada botón. Por encima de todo y sin recoger toques */
 .ayuda-mando {
   position: fixed;

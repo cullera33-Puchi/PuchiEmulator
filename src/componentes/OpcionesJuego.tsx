@@ -4,7 +4,7 @@
  * pulsada su carátula en el inicio o en la biblioteca, con «…» o con X o Y en el mando.
  */
 import { Check, ChevronRight, NotebookPen, Play, Star, Trash2 } from 'lucide-react'
-import { useRef, useState, type ReactElement } from 'react'
+import { useEffect, useRef, useState, type ReactElement } from 'react'
 import { altavoz } from '../emulador/audio'
 import { leerAjustes } from '../lib/ajustes'
 import {
@@ -25,24 +25,26 @@ import {
   listarSesiones,
   pesoDeMas,
   resumenEstados,
+  type DatosCritica,
   type EntradaDiario,
   type EstadoJuego,
   type Juego,
   type Ranura,
   type ResumenEstado,
 } from '../lib/almacen'
-import { resumenCritica } from '../lib/critica'
 import { ESTADOS, estadoDe, NOMBRE_ESTADO, quitarDeLaBiblioteca } from '../lib/biblioteca'
 import { compartirFichero } from '../lib/copias'
 import { cambiarEstado as ponerEstado } from '../lib/diario'
 import { duracion, porJuego } from '../lib/estadisticas'
-import { cuando, plural, tamano } from '../lib/formato'
+import { conAlgo } from '../lib/critica'
+import { cuando, cuandoCorto, plural, tamano } from '../lib/formato'
 import { avisoTamano, extensionPartida, nombreFicheroPartida, partidaEnCarpeta, problemaPartida } from '../lib/partidaFichero'
 import { registrar } from '../lib/registro'
 import { crearCopia } from '../lib/seguridad'
 import { SISTEMAS } from '../lib/sistemas'
 import { BorrarEstados, elegibles, nombreDeRanura } from './BorrarEstados'
 import { CapturaEstado } from './CapturaEstado'
+import { PanelCritica } from './Critica'
 import { HojaCaratula } from './HojaCaratula'
 import { HojaPasar } from './JuegosEnNube'
 import { Hoja, Interruptor, useInterfaz } from './Interfaz'
@@ -62,7 +64,9 @@ interface Detalle {
   /** Su entrada del diario, si está terminado o abandonado (v0.153.0) */
   diario?: EntradaDiario
   /** Nota de Metacritic y horas que dura, si se han puesto (v0.191.0) */
-  critica?: string
+  critica?: DatosCritica
+  /** La carátula, para la cabecera (v0.194.0) */
+  imagen?: string
   /** Los estados guardados por el usuario, sin sus datos (v0.86.0): el rápido y las ranuras */
   estados: ResumenEstado[]
 }
@@ -77,6 +81,8 @@ interface Opciones {
 export function useOpcionesJuego({ alJugar, alCambiar }: Opciones): { abrir: (juego: Juego) => Promise<void>; elementos: ReactElement } {
   const { avisar, confirmar } = useInterfaz()
   const [detalle, setDetalle] = useState<Detalle | null>(null)
+  const imagen = detalle?.imagen
+  useEffect(() => () => void (imagen && URL.revokeObjectURL(imagen)), [imagen])
   const [verEstados, setVerEstados] = useState(false)
   const [borrando, setBorrando] = useState(false)
   // Sin ninguno (se acaban de borrar todos), de vuelta a las opciones del juego
@@ -105,7 +111,8 @@ export function useOpcionesJuego({ alJugar, alCambiar }: Opciones): { abrir: (ju
       tiempo: t && { ms: t.ms, sesiones: t.sesiones },
       nota: n?.texto,
       diario,
-      critica: resumenCritica(critica) && `${resumenCritica(critica)}.${critica?.porque ? ` ${critica.porque.replace(/\.$/, '')}.` : ''}`,
+      critica,
+      imagen: c && URL.createObjectURL(new Blob([c.datos], { type: 'image/jpeg' })),
       // Los que se pueden abrir desde aquí; el de seguir donde se dejó ya es «Seguir donde lo dejé»
       estados: elegibles(estados),
     })
@@ -262,6 +269,12 @@ export function useOpcionesJuego({ alJugar, alCambiar }: Opciones): { abrir: (ju
       <Hoja abierta={!!detalle && !enEstados} alCerrar={() => setDetalle(null)} titulo={detalle?.juego.nombre}>
         {detalle && (
           <>
+            <CabeceraFicha detalle={detalle} />
+            {conAlgo(detalle.critica) && (
+              <div className="mb-5">
+                <PanelCritica critica={detalle.critica} />
+              </div>
+            )}
             <div className="lista">
               <button className="fila" onClick={() => jugar(detalle.juego, !!detalle.estado)}>
                 <span className="flex-1 text-acento dark:text-acento-oscuro">{detalle.estado ? 'Seguir donde lo dejé' : 'Jugar'}</span>
@@ -290,12 +303,7 @@ export function useOpcionesJuego({ alJugar, alCambiar }: Opciones): { abrir: (ju
             <p className="pie-grupo">
               {detalle.juego.enNube ? 'El juego no está en el iPhone: al abrirlo, la app te pide su fichero. ' : ''}
               {detalle.estado ? `Lo dejaste ${cuando(detalle.estado)}. ` : ''}
-              Arrancar desde el principio carga la partida que guardaste dentro del juego.
-              {detalle.critica && (
-                <span className="mt-1 block" data-testid="critica-juego">
-                  {detalle.critica}
-                </span>
-              )}
+              {detalle.estado ? 'Arrancar desde el principio carga la partida que guardaste dentro del juego.' : ''}
             </p>
 
             <div className="lista mt-5">
@@ -321,19 +329,22 @@ export function useOpcionesJuego({ alJugar, alCambiar }: Opciones): { abrir: (ju
             </div>
 
             <p className="cabecera-grupo mt-5">Estado</p>
-            <div className="lista" role="radiogroup" aria-label="Estado del juego">
-              {ESTADOS.map((e, i) => (
-                <div key={e}>
-                  {i > 0 && <div className="separador" />}
-                  <button className="fila" role="radio" aria-checked={estadoDe(detalle.juego) === e} onClick={() => void cambiarEstado(detalle.juego, e)}>
-                    <span className="flex-1">{NOMBRE_ESTADO[e]}</span>
-                    {e === 'terminado' && detalle.juego.terminado && estadoDe(detalle.juego) === 'terminado' && (
-                      <span className="texto-15 text-zinc-500">{cuando(detalle.juego.terminado)}</span>
-                    )}
-                    {estadoDe(detalle.juego) === e && <Check size={20} className="text-acento dark:text-acento-oscuro" />}
+            <div className="flex flex-wrap gap-2" role="radiogroup" aria-label="Estado del juego">
+              {ESTADOS.map((e) => {
+                const puesto = estadoDe(detalle.juego) === e
+                return (
+                  <button
+                    key={e}
+                    role="radio"
+                    aria-checked={puesto}
+                    className={`flex min-h-10 items-center gap-1.5 rounded-full px-4 texto-15 font-medium ${puesto ? 'bg-acento text-white dark:bg-acento-oscuro' : 'bg-white text-zinc-700 dark:bg-zinc-800 dark:text-zinc-200'}`}
+                    onClick={() => void cambiarEstado(detalle.juego, e)}
+                  >
+                    {puesto && <Check size={16} strokeWidth={3} aria-hidden />}
+                    {NOMBRE_ESTADO[e]}
                   </button>
-                </div>
-              ))}
+                )
+              })}
             </div>
             {detalle.diario && (
               <div className="lista mt-3">
@@ -446,15 +457,11 @@ export function useOpcionesJuego({ alJugar, alCambiar }: Opciones): { abrir: (ju
 
             <p className="cabecera-grupo mt-5">Información</p>
             <div className="lista">
-              <Dato titulo="Consola" valor={SISTEMAS[detalle.juego.sistema].nombre} />
-              <div className="separador" />
               <Dato titulo="Fichero" valor={detalle.juego.nombreFichero} />
               <div className="separador" />
               <Dato titulo="Tamaño" valor={`${tamano(detalle.juego.tam)}${detalle.juego.enNube ? ', en iCloud' : ''}`} />
               <div className="separador" />
               <Dato titulo="Partida guardada" valor={detalle.partida ? cuando(detalle.partida) : 'Ninguna'} />
-              <div className="separador" />
-              <Dato titulo="Tiempo jugado" valor={detalle.tiempo?.ms ? `${duracion(detalle.tiempo.ms)} en ${plural(detalle.tiempo.sesiones, 'partida', 'partidas')}` : 'Aún nada'} />
             </div>
 
             <p className="cabecera-grupo mt-5">Partida en un fichero</p>
@@ -579,6 +586,45 @@ export function useOpcionesJuego({ alJugar, alCambiar }: Opciones): { abrir: (ju
     </>
   )
   return { abrir: abrirDetalle, elementos }
+}
+
+/** Lo primero de la ficha (v0.194.0): la carátula y lo que se ha jugado */
+function CabeceraFicha({ detalle: d }: { detalle: Detalle }) {
+  const s = SISTEMAS[d.juego.sistema]
+  const estado = estadoDe(d.juego)
+  const lineas = [
+    d.tiempo?.ms ? `${duracion(d.tiempo.ms)} en ${plural(d.tiempo.sesiones, 'partida', 'partidas')}` : 'Sin jugar todavía',
+    d.juego.ultimaVez ? `Última vez, ${cuandoCorto(d.juego.ultimaVez)}` : '',
+    d.diario ? `${NOMBRE_ESTADO[d.diario.estado]} ${cuandoCorto(d.diario.fecha)}` : '',
+  ].filter(Boolean)
+  return (
+    <div className="mb-5 flex items-center gap-4 px-1" data-testid="cabecera-ficha">
+      {d.imagen ? (
+        <img src={d.imagen} alt="" className="max-h-36 w-auto max-w-[42%] shrink-0 rounded-xl object-contain shadow-md" draggable={false} />
+      ) : (
+        <span className="grid size-24 shrink-0 place-items-center rounded-xl texto-17 font-bold text-white" style={{ background: `linear-gradient(160deg, ${s.color}, #1c1c1e)` }}>
+          {s.corto}
+        </span>
+      )}
+      <div className="min-w-0 flex-1">
+        <p className="texto-15 font-semibold">{s.nombre}</p>
+        <p className="mt-1 inline-flex items-center gap-1.5 rounded-full bg-zinc-200 px-2.5 py-0.5 texto-13 font-medium dark:bg-zinc-800">
+          {NOMBRE_ESTADO[estado]}
+          {d.juego.favorito && <Star size={12} fill="currentColor" className="text-amber-500" aria-label="Favorito" />}
+        </p>
+        {lineas.map((l) => (
+          <p key={l} className="mt-1 texto-13 text-zinc-500">
+            {l}
+          </p>
+        ))}
+        {d.diario?.nota !== undefined && (
+          <p className="mt-1.5">
+            <EtiquetaNota nota={d.diario.nota} />
+          </p>
+        )}
+      </div>
+    </div>
+  )
 }
 
 function Dato({ titulo, valor }: { titulo: string; valor: string }) {

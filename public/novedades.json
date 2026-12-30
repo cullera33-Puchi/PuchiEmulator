@@ -1,5 +1,15 @@
 [
   {
+    "version": "0.194.0",
+    "fecha": "30/12/2026",
+    "cambios": [
+      "Ficha de cada juego más clara: mantén pulsada la carátula y verás la nota, la duración y el impacto en un panel.",
+      "Las carátulas se ven con su forma, sin el cuadro blanco, y con la nota, las horas y el impacto debajo.",
+      "Estadísticas, «Explorar»: busca entre todos tus juegos por impacto, nota o duración, y combínalo con plataforma y estado.",
+      "En «Tu biblioteca y Claude», el botón dice cuántos juegos nuevos faltan por pasar y copia solo esos."
+    ]
+  },
+  {
     "version": "0.193.0",
     "fecha": "30/12/2026",
     "cambios": [
