@@ -268,6 +268,8 @@ export interface Ajustes {
   ordenBiblioteca: OrdenBiblioteca
   ordenInverso: boolean
   vistaBiblioteca: 'cuadricula' | 'lista'
+  /** Horas que juega al día, para el plan de cada año (v0.207.0): de lunes a viernes y los fines de semana */
+  ritmoPlan: { semana: number; finde: number }
   /**
    * Rebobinar (v0.37.3): desactivado por decisión del usuario, que no lo usa. El código sigue; sin
    * esto, no sale el botón, no se guardan estados cada 10 fotogramas ni arranca su hilo. No tiene
@@ -400,6 +402,7 @@ export const POR_DEFECTO: Ajustes = {
   ordenBiblioteca: 'reciente',
   ordenInverso: false,
   vistaBiblioteca: 'cuadricula',
+  ritmoPlan: { semana: 1, finde: 2 },
   rebobinado: false,
   tele: { activo: false, imagenMs: 0, sonidoMs: 0 },
 }

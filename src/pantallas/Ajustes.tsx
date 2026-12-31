@@ -229,7 +229,7 @@ export function Ajustes({ alVolver }: { alVolver: () => void }) {
       if (mirada && (antes.length || juegos.length || deFuera.length)) {
         const cual = await elegir({
           titulo: '¿Qué quieres recuperar?',
-          mensaje: `Las partidas y los estados de la copia sustituyen a los de esos juegos. Del diario, las notas, los favoritos y los juegos de fuera de la app se queda lo más nuevo.${mirada.juegosQueFaltan ? ` La copia tiene ${plural(mirada.juegosQueFaltan, 'juego que no está', 'juegos que no están')} en este iPhone: volverían a la biblioteca, y al abrirlos se elige su fichero.` : ''}`,
+          mensaje: `Las partidas y los estados de la copia sustituyen a los de esos juegos. Del diario, las notas, los favoritos, los juegos de fuera de la app y el plan se queda lo más nuevo.${mirada.juegosQueFaltan ? ` La copia tiene ${plural(mirada.juegosQueFaltan, 'juego que no está', 'juegos que no están')} en este iPhone: volverían a la biblioteca, y al abrirlos se elige su fichero.` : ''}`,
           opciones: ['Todo, también los ajustes', 'Sin los ajustes ni la lista de juegos'],
         })
         if (cual === null) return
@@ -932,7 +932,7 @@ export function Ajustes({ alVolver }: { alVolver: () => void }) {
                 Lo importante ya está guardado. {copiaToda && !preparandoCopia && copiaToda.sinCopiar ? `Después de esta parte quedarán ${plural(copiaToda.sinCopiar, 'estado', 'estados')}.` : 'Faltan estados, que van en otros ficheros.'} Si lo dejas aquí, irán en la copia siguiente.
               </p>
             )}
-            <p className="pie-grupo">Todo lo tuyo: partidas y estados guardados, tiempo jugado, diario y notas, juegos de fuera de la app, carátulas, trucos, ajustes y la lista de tus juegos. En la hoja que sale, elige «Guardar en Archivos» y una carpeta de iCloud Drive. No lleva los juegos ni las BIOS, que se vuelven a elegir. Con muchos estados, van en varios ficheros y cada copia añade los nuevos: no borres los anteriores. {a.ultimaCopia ? `La última es de ${cuando(a.ultimaCopia).toLowerCase()}.` : 'Aún no has guardado ninguna.'}</p>
+            <p className="pie-grupo">Todo lo tuyo: partidas y estados guardados, tiempo jugado, diario y notas, juegos de fuera de la app, el plan de cada año, carátulas, trucos, ajustes y la lista de tus juegos. En la hoja que sale, elige «Guardar en Archivos» y una carpeta de iCloud Drive. No lleva los juegos ni las BIOS, que se vuelven a elegir. Con muchos estados, van en varios ficheros y cada copia añade los nuevos: no borres los anteriores. {a.ultimaCopia ? `La última es de ${cuando(a.ultimaCopia).toLowerCase()}.` : 'Aún no has guardado ninguna.'}</p>
             <p className="pie-grupo">Actualizar la app no borra nada de esto; la copia es por si se borra la app o cambias de iPhone. Al recuperarla, elige todos sus ficheros a la vez: sustituye las partidas de los juegos que lleva y no quita nada más.</p>
           </>
         )

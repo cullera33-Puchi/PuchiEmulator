@@ -3,7 +3,7 @@
  * estados, favorito, notas, estado, carátula, nombre, partida en un fichero y quitarlo. Se abren al mantener
  * pulsada su carátula en el inicio o en la biblioteca, con «…» o con X o Y en el mando.
  */
-import { Check, ChevronRight, NotebookPen, Play, Star, Trash2 } from 'lucide-react'
+import { CalendarPlus, Check, ChevronRight, NotebookPen, Play, Star, Trash2 } from 'lucide-react'
 import { useEffect, useRef, useState, type ReactElement } from 'react'
 import { altavoz } from '../emulador/audio'
 import { leerAjustes } from '../lib/ajustes'
@@ -35,6 +35,7 @@ import {
 import { ESTADOS, estadoDe, NOMBRE_ESTADO, quitarDeLaBiblioteca } from '../lib/biblioteca'
 import { compartirFichero } from '../lib/copias'
 import { cambiarEstado as ponerEstado } from '../lib/diario'
+import { anadirAlPlan, sitioEnElPlan } from '../lib/enElPlan'
 import { duracion, porJuego } from '../lib/estadisticas'
 import { conAlgo } from '../lib/critica'
 import { cuando, cuandoCorto, plural, tamano } from '../lib/formato'
@@ -67,6 +68,8 @@ interface Detalle {
   critica?: DatosCritica
   /** La carátula, para la cabecera (v0.194.0) */
   imagen?: string
+  /** El plan que se ofrece y si ya está en él (v0.207.0) */
+  enPlan: { ano: number; esta: boolean }
   /** Los estados guardados por el usuario, sin sus datos (v0.86.0): el rápido y las ranuras */
   estados: ResumenEstado[]
 }
@@ -99,7 +102,7 @@ export function useOpcionesJuego({ alJugar, alCambiar }: Opciones): { abrir: (ju
   }
 
   const abrirDetalle = async (juego: Juego) => {
-    const [p, estados, c, n, sesiones, diario, critica] = await Promise.all([leerPartida(juego.id), resumenEstados(juego.id), leerCaratula(juego.id), leerNota(juego.id), listarSesiones(), leerDiario(juego.id), leerCritica(juego.id)])
+    const [p, estados, c, n, sesiones, diario, critica, enPlan] = await Promise.all([leerPartida(juego.id), resumenEstados(juego.id), leerCaratula(juego.id), leerNota(juego.id), listarSesiones(), leerDiario(juego.id), leerCritica(juego.id), sitioEnElPlan(juego.id)])
     const t = porJuego(sesiones.filter((s) => s.juegoId === juego.id))[0]
     setVerEstados(false)
     setBorrando(false)
@@ -112,6 +115,7 @@ export function useOpcionesJuego({ alJugar, alCambiar }: Opciones): { abrir: (ju
       nota: n?.texto,
       diario,
       critica,
+      enPlan,
       imagen: c && URL.createObjectURL(new Blob([c.datos], { type: 'image/jpeg' })),
       // Los que se pueden abrir desde aquí; el de seguir donde se dejó ya es «Seguir donde lo dejé»
       estados: elegibles(estados),
@@ -124,6 +128,19 @@ export function useOpcionesJuego({ alJugar, alCambiar }: Opciones): { abrir: (ju
     setDetalle((d) => (d ? { ...d, juego: nuevo } : d))
     await alCambiar()
     avisar(nuevo.favorito ? 'Añadido a favoritos' : 'Quitado de favoritos')
+  }
+
+  const alPlan = async (j: Juego, ano: number) => {
+    const poner = (esta: boolean) => setDetalle((d) => (d?.juego.id === j.id ? { ...d, enPlan: { ano, esta } } : d))
+    try {
+      const deshacer = await anadirAlPlan([{ ...j, estado: estadoDe(j) }], ano)
+      poner(true)
+      await alCambiar()
+      avisar(`Añadido al plan de ${ano}`, { fn: () => void deshacer().then(() => poner(false)).then(alCambiar) })
+    } catch (e) {
+      registrar('error', 'No se ha podido añadir al plan', (e as Error)?.message)
+      avisar('No se ha podido añadir')
+    }
   }
 
   const cambiarEstado = async (j: Juego, estado: EstadoJuego) => {
@@ -325,6 +342,11 @@ export function useOpcionesJuego({ alJugar, alCambiar }: Opciones): { abrir: (ju
                   {detalle.nota && <span className="block truncate texto-13 text-zinc-500">{detalle.nota}</span>}
                 </span>
                 <ChevronRight size={18} className="text-zinc-400" />
+              </button>
+              <div className="separador" />
+              <button className="fila text-acento disabled:text-zinc-500 dark:text-acento-oscuro dark:disabled:text-zinc-500" disabled={detalle.enPlan.esta} onClick={() => void alPlan(detalle.juego, detalle.enPlan.ano)}>
+                <CalendarPlus size={20} />
+                <span className="flex-1">{detalle.enPlan.esta ? `En el plan de ${detalle.enPlan.ano}` : `Añadir al plan de ${detalle.enPlan.ano}`}</span>
               </button>
             </div>
 

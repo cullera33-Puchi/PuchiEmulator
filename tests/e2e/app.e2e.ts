@@ -1503,6 +1503,112 @@ test('al escribir en una hoja, el campo queda por encima del teclado del iPhone 
   await expect.poll(async () => { const h = (await hoja.boundingBox())!; return Math.abs(h.y + h.height - (antes.y + antes.height)) < 2 }).toBe(true)
 })
 
+test('el plan del año: se eligen juegos de la app y de fuera, se reparten por meses, se resta lo jugado y dice si da tiempo (v0.207.0)', async ({ page }, info) => {
+  await page.route(/wikipedia|wikimedia/, (r) => r.abort())
+  await page.goto('/')
+  await selector(page).setInputFiles(['prueba.gba', 'prueba.gb', 'prueba.sfc'].map(rom))
+  await expect(page.getByText(/3 juegos añadidos/)).toBeVisible()
+  const ano = new Date().getFullYear() + 1
+  const nombres = await page.evaluate(async () => {
+    const abrir = indexedDB.open('puchiemulator')
+    const bd = await new Promise<IDBDatabase>((r) => (abrir.onsuccess = () => r(abrir.result)))
+    const tx = bd.transaction(['juegos', 'critica', 'fuera', 'sesiones'], 'readwrite')
+    const juegos = await new Promise<{ id: string; sistema: string; nombre: string }[]>((r) => { const q = tx.objectStore('juegos').getAll(); q.onsuccess = () => r(q.result) })
+    const de = (s: string) => juegos.find((j) => j.sistema === s)!
+    const pc = 'd'.repeat(40)
+    tx.objectStore('juegos').put({ ...de('gba'), nombre: 'Golden Sun', estado: 'jugando' })
+    tx.objectStore('juegos').put({ ...de('snes'), nombre: 'Chrono Trigger' })
+    tx.objectStore('juegos').put({ ...de('gb'), nombre: 'Tetris' })
+    tx.objectStore('fuera').put({ id: pc, nombre: 'Hades', plataforma: 'PC', estado: 'pendiente', anadido: 1, cambiado: 1 })
+    tx.objectStore('critica').put({ id: de('gba').id, fecha: 1, historia: 22, completo: 30 })
+    tx.objectStore('critica').put({ id: de('snes').id, fecha: 1, historia: 40 })
+    tx.objectStore('critica').put({ id: pc, fecha: 1, historia: 20 })
+    // Cuatro horas jugadas ya a Golden Sun
+    tx.objectStore('sesiones').put({ juegoId: de('gba').id, nombre: 'x', sistema: 'gba', inicio: Date.now() - 9e6, fin: Date.now() - 1e6, ms: 4 * 3_600_000 })
+    await new Promise((r) => (tx.oncomplete = r))
+    bd.close()
+    return juegos.length
+  })
+  expect(nombres).toBe(3)
+  const plan = page.getByTestId('plan')
+  const abrir = async () => {
+    await page.goto('/')
+    await page.getByRole('button', { name: /Estadísticas/ }).click()
+    await page.getByRole('radio', { name: 'Plan', exact: true }).click()
+  }
+  await abrir()
+  const siguiente = async () => {
+    while ((await plan.getByRole('heading').first().textContent())?.trim() !== String(ano)) await page.getByRole('button', { name: 'Año siguiente' }).click()
+  }
+  await siguiente()
+  await expect(page.getByTestId('plan-vacio')).toBeVisible()
+
+  // Tres elegidos, con lo que queda de cada uno: 18 + 40 + 20
+  await page.getByRole('button', { name: 'Añadir juegos' }).click()
+  const elegir = page.getByTestId('elegir-juegos')
+  await expect(elegir.getByRole('checkbox').first()).toHaveAccessibleName('Golden Sun')
+  for (const n of ['Golden Sun', 'Hades', 'Chrono Trigger', 'Tetris']) await elegir.getByRole('checkbox', { name: n }).click()
+  await info.attach('elegir', { body: await page.screenshot(), contentType: 'image/png' })
+  await page.getByRole('button', { name: 'Añadir 4 juegos, 78 h' }).click()
+  await expect(page.getByTestId('plan-resumen')).toContainText('Te da tiempo a los 3')
+  await expect(page.getByTestId('plan-resumen')).toContainText('78 h por jugar')
+  await expect(page.getByTestId('plan-sin-horas')).toContainText('Tetris')
+  const enero = page.getByTestId('plan-mes-1')
+  await expect(enero.getByTestId('fila-plan').first()).toContainText(/Golden Sun.*Llevas 4 h de 22 h/)
+  await info.attach('plan', { body: await page.screenshot({ fullPage: true }), contentType: 'image/png' })
+
+  // Lo que dura Tetris, a mano; Hades, para marzo y con cinco horas jugadas
+  const editor = page.getByTestId('editor-plan')
+  await page.getByTestId('plan-sin-horas').getByRole('button', { name: /Tetris/ }).click()
+  await editor.getByRole('textbox', { name: 'Horas que dura' }).fill('2,5')
+  await expect(page.getByTestId('plan-sin-horas')).toHaveCount(0)
+  await expect(editor.getByText('Lo que llevas')).toHaveCount(0)
+  // Con el teclado, la hoja ocupa toda la pantalla: se cierra antes
+  await editor.getByRole('textbox').last().blur()
+  await cerrarHoja(page)
+  await expect(editor).toHaveCount(0)
+  await plan.getByRole('button', { name: /Hades/ }).first().click()
+  await editor.getByRole('radio', { name: 'marzo' }).click()
+  await editor.getByRole('textbox', { name: 'Horas jugadas' }).fill('5')
+  await expect(editor).toContainText('Llevas 5 h de 20 h')
+  // Con el teclado, la hoja ocupa toda la pantalla: se cierra antes
+  await editor.getByRole('textbox').last().blur()
+  await cerrarHoja(page)
+  await expect(page.getByTestId('plan-mes-3')).toContainText('Hades')
+  await expect(page.getByTestId('plan-mes-3')).toContainText('15 h')
+
+  // Con quince minutos al día no da tiempo, y se dice cuánto haría falta
+  for (let i = 0; i < 3; i++) await page.getByRole('button', { name: 'Menos, de lunes a viernes' }).click()
+  for (let i = 0; i < 8; i++) await page.getByRole('button', { name: 'Menos, sábados y domingos' }).click()
+  await expect(page.getByTestId('plan-resumen')).toContainText(/No te da tiempo a \d de 4.*harían falta unas/)
+  await page.getByTestId('plan-no-caben').getByRole('button', { name: /^Pasar/ }).click()
+  await expect(page.getByTestId('plan-no-caben')).toHaveCount(0)
+  await page.getByRole('button', { name: 'Año siguiente' }).click()
+  await expect(plan.getByTestId('fila-plan').first()).toBeVisible()
+  await page.getByRole('button', { name: 'Año anterior' }).click()
+
+  // Terminado desde aquí: queda en el diario, y todo sigue al volver a abrir la app
+  await enero.getByRole('button', { name: /Golden Sun/ }).click()
+  await editor.getByRole('button', { name: 'Lo he terminado' }).click()
+  await expect(page.getByText('Terminado', { exact: true })).toBeVisible()
+  await abrir()
+  await siguiente()
+  await expect(enero).toContainText(/Golden Sun.*terminado el/)
+  await page.getByRole('radio', { name: 'Mis juegos' }).click()
+  await expect(page.getByTestId('diario')).toContainText('Golden Sun')
+
+  // Y uno de la app, apuntado también fuera, en la consola de verdad
+  const fuera = page.getByTestId('fuera-de-la-app')
+  await fuera.getByRole('button', { name: 'Añadir de los que tengo en la app' }).click()
+  await elegir.getByRole('searchbox').fill('super nintendo')
+  await expect(elegir.getByRole('checkbox')).toHaveCount(1)
+  await elegir.getByRole('checkbox', { name: 'Chrono Trigger' }).click()
+  await page.getByRole('button', { name: 'Apuntar 1 juego fuera de la app' }).click()
+  await expect(page.getByText('1 juego apuntado')).toBeVisible()
+  await expect(page.getByTestId('diario')).toContainText('Chrono Trigger')
+  await expect(fuera.getByRole('button', { name: /Quitar de pendientes/ })).toHaveCount(0)
+})
+
 test('juegos de fuera de la app: se añaden, se pega una lista de otros años y nada de lo puesto cambia; van en la copia de toda la app (v0.192.0)', async ({ page }, info) => {
   const punto = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==', 'base64')
   const buscadas: string[] = []
@@ -4621,13 +4727,14 @@ for (const [juego, consola] of [['prueba.gba', 'Game Boy Advance'], ['prueba-psx
   expect(r.juegoSeg).toBeGreaterThan(50)
   expect(r.repetidasSeg).toBeGreaterThan(30)
   expect(r.imagenesSeg).toBeLessThan(20)
-  // Lo que cambia se ve al momento, una y otra vez. El disco de PlayStation se queda en el color del último botón
-  for (const b of psx ? ['Equis', 'Triángulo', 'R2', 'Equis', 'Triángulo'] : ['A', 'A', 'A']) {
+  // Lo que cambia se ve al momento, una y otra vez, y al soltar vuelve al color de antes. En el disco de PlayStation, la
+  // Equis deja el verde puesto: después de ella, solo botones de otro color
+  for (const b of psx ? ['Equis', 'Triángulo', 'R2', 'Triángulo', 'R2'] : ['A', 'A', 'A']) {
     const antes = await colorCentral(page)
     await pulsar(page, b, 60)
     await expect.poll(() => colorCentral(page), { timeout: 1500 }).not.toEqual(antes)
     await page.mouse.up()
-    if (!psx) await expect.poll(() => colorCentral(page), { timeout: 1500 }).toEqual(antes)
+    if (b !== 'Equis') await expect.poll(() => colorCentral(page), { timeout: 1500 }).toEqual(antes)
   }
 })
 

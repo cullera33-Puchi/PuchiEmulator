@@ -1,5 +1,15 @@
 [
   {
+    "version": "0.207.0",
+    "fecha": "31/12/2026",
+    "cambios": [
+      "Nuevo «Plan» en Estadísticas: elige a qué vas a jugar en 2027 y di cuánto juegas al día. La app lo reparte por meses, suma las horas y te dice si te da tiempo.",
+      "Lo que ya llevas jugado se resta solo en los juegos de la app. En los de fuera, pones tú las horas.",
+      "Puedes fijar el mes de un juego, cambiar el orden y pasar al año siguiente los que no quepan.",
+      "En «Mis juegos», «Añadir de los que tengo en la app»: apunta también fuera los juegos que ya tienes aquí, varios a la vez."
+    ]
+  },
+  {
     "version": "0.206.0",
     "fecha": "31/12/2026",
     "cambios": [

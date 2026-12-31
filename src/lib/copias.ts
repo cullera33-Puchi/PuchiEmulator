@@ -40,9 +40,11 @@ import {
   listarCritica,
   listarDiario,
   listarFuera,
+  listarPlan,
   listarTrucos,
   ponerCritica,
   ponerFuera,
+  ponerPlan,
   quitarJuego,
   listarEstados,
   listarJuegos,
@@ -59,6 +61,7 @@ import {
   type FichaJuego,
   type Juego,
   type JuegoFuera,
+  type JuegoPlan,
   type Nota,
   type Partida,
   RANURAS,
@@ -73,6 +76,7 @@ import { ajustesParaCopia, cambiarAjustes, leerAjustes, ponerAjustesDeCopia, vol
 import { MAXIMO_PORQUE } from './critica'
 import type { FormaDisco } from './discos'
 import { MAXIMO_HORAS, MAXIMO_NOMBRE, MAXIMO_PLATAFORMA } from './fuera'
+import { clavePlan, MAXIMO_HORAS_PLAN } from './plan'
 import { ajustarNota, esFinal } from './notaJuego'
 import { abrirHoja, topeHoja } from './hoja'
 import { registrar } from './registro'
@@ -85,8 +89,9 @@ export const FORMATO = 'puchiemulator-partidas'
  * 6: diario de terminados y abandonados con su nota, y «jugando» solo si lo marca el usuario (v0.153.0): en las
  * copias anteriores, «jugando» se lee como «probando». 7: nota de la crítica y horas de cada juego (v0.191.0).
  * 8: todos los datos de la app: juegos de fuera, ajustes, trucos, carátulas y la lista de la biblioteca (v0.192.0).
+ * 9: el plan de juegos de cada año (v0.207.0).
  */
-export const VERSION_FORMATO = 8
+export const VERSION_FORMATO = 9
 /** Desde esta, el estado «jugando» de una ficha es el que marca el usuario */
 const VERSION_DIARIO = 6
 /** Las copias en JSON (formato 1 a 4); se siguen leyendo */
@@ -155,6 +160,8 @@ interface IndiceCopia {
   critica?: DatosCritica[]
   /** Desde el formato 8, en la copia de toda la app (la de un solo juego no los lleva) */
   fuera?: JuegoFuera[]
+  /** Desde el formato 9 */
+  plan?: JuegoPlan[]
   trucos?: TrucosJuego[]
   caratulas?: { id: string; origen: Caratula['origen']; fecha: number; datos: Trozo }[]
   /** Las fichas de los juegos, sin sus ficheros: al recuperarlas, cada uno queda pendiente de elegir el suyo */
@@ -320,8 +327,8 @@ export async function prepararCopia(conEstados: boolean, version: string, alAvan
   }
   // Los demás datos de la app (v0.192.0): en la copia entera y en su primera parte
   const todo = !soloJuego && !(tope?.parte && tope.parte > 1)
-  const [fuera_, trucos, caratulas] = todo ? await Promise.all([listarFuera(), listarTrucos(), listarCaratulas()]) : [[], [], []]
-  const hayDatos = todo && (juegos.length > 0 || fuera_.length > 0 || sesiones.length > 0 || diario.length > 0 || notas.length > 0)
+  const [fuera_, trucos, caratulas, plan] = todo ? await Promise.all([listarFuera(), listarTrucos(), listarCaratulas(), listarPlan()]) : [[], [], [], []]
+  const hayDatos = todo && (juegos.length > 0 || fuera_.length > 0 || plan.length > 0 || sesiones.length > 0 || diario.length > 0 || notas.length > 0)
   if (!partidas.length && !claves.length && !soloJuego?.suelto && !hayDatos) return null
   const porId = new Map(juegos.map((j) => [j.id, j]))
   // Si no caben todos, primero los que no están en ninguna copia: el punto donde se dejó cada juego, después el guardado
@@ -355,7 +362,7 @@ export async function prepararCopia(conEstados: boolean, version: string, alAvan
     fichas: juegos.filter((j) => j.favorito || j.estado).map((j) => ({ id: j.id, favorito: j.favorito, estado: j.estado, terminado: j.terminado, fichaCambiada: j.fichaCambiada })),
     diario,
     critica,
-    ...(todo ? { fuera: fuera_, trucos, caratulas: [], biblioteca: juegos.map(paraCopia), ajustes: ajustesParaCopia() } : {}),
+    ...(todo ? { fuera: fuera_, plan, trucos, caratulas: [], biblioteca: juegos.map(paraCopia), ajustes: ajustesParaCopia() } : {}),
   }
   // Ya van comprimidas (JPEG)
   for (const c of caratulas) indice.caratulas!.push({ id: c.id, origen: c.origen, fecha: c.fecha, datos: await anadir(c.datos, false) })
@@ -433,6 +440,7 @@ interface Resto {
   /** Cuándo se hizo la copia: lo terminado después no se toca */
   creada?: number
   fuera: JuegoFuera[]
+  plan: JuegoPlan[]
   trucos: TrucosJuego[]
 }
 
@@ -474,8 +482,32 @@ function leerFuera(v: unknown): JuegoFuera[] {
       ...(vale(j.fecha) ? { fecha: j.fecha, ...(j.precision === 'mes' || j.precision === 'ano' ? { precision: j.precision } : {}) } : {}),
       ...(typeof j.nota === 'number' && Number.isFinite(j.nota) ? { nota: ajustarNota(j.nota) } : {}),
       ...(vale(j.horas) ? { horas: Math.min(j.horas, MAXIMO_HORAS) } : {}),
+      ...(j.tambienEnApp === true ? { tambienEnApp: true as const } : {}),
       anadido: Number(j.anadido) || 0,
       cambiado: Number(j.cambiado) || 0,
+    }
+  })
+}
+
+function leerPlan(v: unknown): JuegoPlan[] {
+  return (Array.isArray(v) ? (v as JuegoPlan[]) : []).map((p) => {
+    if (!idValido(p?.id) || typeof p.nombre !== 'string' || !Number.isInteger(p.ano) || p.ano < 2000 || p.ano > 2200) throw danada()
+    const vale = (n: unknown): n is number => typeof n === 'number' && Number.isFinite(n) && n > 0
+    const plataforma = texto(p.plataforma, MAXIMO_PLATAFORMA)
+    return {
+      clave: clavePlan(p.ano, p.id),
+      ano: p.ano,
+      id: p.id,
+      nombre: p.nombre.slice(0, MAXIMO_NOMBRE),
+      ...(p.sistema && p.sistema in SISTEMAS ? { sistema: p.sistema } : {}),
+      ...(plataforma ? { plataforma } : {}),
+      ...(Number.isInteger(p.mes) && p.mes! >= 1 && p.mes! <= 12 ? { mes: p.mes } : {}),
+      ...(vale(p.horas) ? { horas: Math.min(p.horas, MAXIMO_HORAS_PLAN) } : {}),
+      orden: Number(p.orden) || 0,
+      ...(p.otraVez === true ? { otraVez: true as const } : {}),
+      ...(vale(p.hecho) ? { hecho: p.hecho } : {}),
+      anadido: Number(p.anadido) || 0,
+      cambiado: Number(p.cambiado) || 0,
     }
   })
 }
@@ -492,7 +524,7 @@ export function sinSuFichero(j: Juego, ahora = Date.now()): Juego {
 }
 
 /** Lo común a los dos formatos: sesiones, notas, fichas y diario, comprobados */
-function leerResto(a: { version?: number; fecha?: unknown; sesiones?: unknown; notas?: unknown; fichas?: unknown; diario?: unknown; critica?: unknown; fuera?: unknown; trucos?: unknown }): Resto {
+function leerResto(a: { version?: number; fecha?: unknown; sesiones?: unknown; notas?: unknown; fichas?: unknown; diario?: unknown; critica?: unknown; fuera?: unknown; plan?: unknown; trucos?: unknown }): Resto {
   // En las copias de antes del diario, un juego estaba en «jugando» con solo abrirlo: ahora eso es «probando»
   const deAntes = (a.version ?? 0) < VERSION_DIARIO
   const sesiones: SesionJuego[] = []
@@ -525,7 +557,7 @@ function leerResto(a: { version?: number; fecha?: unknown; sesiones?: unknown; n
     const impacto = numero(c.impacto, 5)
     critica.push({ id: c.id, fecha: Number(c.fecha) || Date.now(), ...(nota === undefined ? {} : { nota, ...(c.estimada ? { estimada: true as const } : {}) }), ...(historia === undefined ? {} : { historia }), ...(completo === undefined ? {} : { completo }), ...(impacto ? { impacto, ...(typeof c.porque === 'string' ? { porque: c.porque.slice(0, MAXIMO_PORQUE) } : {}) } : {}) })
   }
-  return { sesiones, notas, fichas, diario, critica, fuera: leerFuera(a.fuera), trucos: leerListaTrucos(a.trucos), creada: Number.isFinite(a.fecha) ? (a.fecha as number) : undefined }
+  return { sesiones, notas, fichas, diario, critica, fuera: leerFuera(a.fuera), plan: leerPlan(a.plan), trucos: leerListaTrucos(a.trucos), creada: Number.isFinite(a.fecha) ? (a.fecha as number) : undefined }
 }
 
 const nombreEstado = (v: unknown) => (typeof v === 'string' && v.trim() ? v.slice(0, 60) : undefined)
@@ -682,7 +714,7 @@ async function aplicar(
   deLaApp?: DeLaApp,
   vuelta: Vuelta = nuevaVuelta(),
 ): Promise<Recuperada> {
-  const { sesiones, fichas: fichasQueVienen, diario: diarioQueViene, critica, creada, fuera, trucos } = resto
+  const { sesiones, fichas: fichasQueVienen, diario: diarioQueViene, critica, creada, fuera, plan, trucos } = resto
   // Un apunte cambiado después de hacer la copia se queda (v0.192.0)
   const notas = (await Promise.all(resto.notas.map(async (n) => ((await leerNota(n.id))?.fecha ?? 0) <= n.fecha && n))).filter((n): n is Nota => !!n)
   // Lo que la copia va a sustituir, para «Deshacer» (v0.30.0): los estados (con su nombre) y las notas
@@ -739,14 +771,17 @@ async function aplicar(
   const caratulasPuestas: Caratula[] = []
   const trucosPrevios: { id: string; antes?: TrucosJuego }[] = []
   let ajustesAntes: Ajustes | undefined
-  // De los juegos de fuera y de los trucos manda lo más nuevo: una copia antigua no pisa lo cambiado después
+  // De los juegos de fuera, del plan y de los trucos manda lo más nuevo: una copia antigua no pisa lo cambiado después
   const fueraPrevio = new Map((fuera.length ? await listarFuera() : []).map((j) => [j.id, j]))
   const fueraNuevo = fuera.filter((j) => j.cambiado > (fueraPrevio.get(j.id)?.cambiado ?? -1))
+  const planPrevio = new Map((plan.length ? await listarPlan() : []).map((p) => [p.clave, p]))
+  const planNuevo = plan.filter((p) => p.cambiado > (planPrevio.get(p.clave)?.cambiado ?? -1))
   const deshacerDatos = () =>
     todosLosPasos([
       () => ajustesAntes && volverAjustes(ajustesAntes),
       ...caratulasPuestas.map((c) => () => borrarCaratulaSiEs(c.id, c.fecha)),
       () => ponerFuera(fueraNuevo.flatMap((j) => fueraPrevio.get(j.id) ?? []), fueraNuevo.filter((j) => !fueraPrevio.has(j.id)).map((j) => j.id)),
+      () => ponerPlan(planNuevo.flatMap((p) => planPrevio.get(p.clave) ?? []), planNuevo.filter((p) => !planPrevio.has(p.clave)).map((p) => p.clave)),
       ...trucosPrevios.map((t) => () => (t.antes ? guardarTrucos(t.antes) : borrarTrucos(t.id))),
       ...juegosPuestos.map((id) => () => quitarJuego(id)),
     ])
@@ -767,6 +802,7 @@ async function aplicar(
       vuelta.caratulas.add(c.id)
     }
     await ponerFuera(fueraNuevo)
+    await ponerPlan(planNuevo)
     for (const t of trucos) {
       const antes = await leerTrucos(t.id)
       if (antes && antes.fecha >= (Number(t.fecha) || 0)) continue
@@ -1059,9 +1095,9 @@ export async function copiaDeTodas(version: string, { sigue, siempre, parte = 1,
   const { ultimaCopia, copiaSinEstados } = leerAjustes()
   const desde = copiaSinEstados ? 0 : (ultimaCopia ?? 0)
   if (!siempre && parte === 1) {
-    const [partidas, juegos, deFuera] = await Promise.all([listarPartidas(), listarJuegos(), listarFuera()])
+    const [partidas, juegos, deFuera, plan] = await Promise.all([listarPartidas(), listarJuegos(), listarFuera(), listarPlan()])
     // Cada vez que se juega se guarda el punto donde se dejó
-    if (!partidas.some((p) => p.fecha > desde) && !juegos.some((j) => (j.ultimaVez ?? 0) > desde) && !deFuera.some((j) => j.cambiado > desde)) return null
+    if (!partidas.some((p) => p.fecha > desde) && !juegos.some((j) => (j.ultimaVez ?? 0) > desde) && !deFuera.some((j) => j.cambiado > desde) && !plan.some((p) => p.cambiado > desde)) return null
   }
   const c = await prepararCopia(true, version, alAvanzar, undefined, { bytes: Math.min(BYTES_COPIA, topeHoja()), sigue, parte })
   return !c || (sigue && !sigue()) ? null : c

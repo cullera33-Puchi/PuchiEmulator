@@ -1,0 +1,40 @@
+# Pendiente de revisar con el usuario
+
+Lista viva, pedida el 31/12/2026. Lo que se confirma se quita de aquí y queda en el Estado de `CLAUDE.md`.
+
+## Por decir
+
+- Plan del año (v0.207.0): si el reparto por meses le sirve y qué cambiaría.
+- «Efecto retro»: si gusta así, o más o menos marcado (un juego de PlayStation 2 o GameCube y otro de GBA).
+- «Intermedia» y botón de disposiciones en DS y 3DS: si el tamaño y Select con la palanca derecha resultan cómodos.
+- «Ahorrar batería» en Nintendo 3DS: si compensa.
+- Volante con el iPhone en Gran Turismo 4: grados, tamaño de los pedales y si iOS gira la pantalla.
+- Pendientes de fuera que salen solos al añadir el juego: si queda alguno o pregunta demasiado.
+
+## Registros del iPhone
+
+| Qué | Para qué |
+| --- | --- |
+| Un juego de rol de GBA, Super Nintendo o DS (v0.206.0 o posterior) | Medir el ahorro con la imagen quieta |
+| Cerrar varios juegos de PlayStation 2 seguidos (v0.204.0 o posterior) | Que el hilo se cierre siempre |
+| Super Smash Bros. de 3DS en los menús, con un guardado rápido donde se note el tirón | Las lecturas de la pantalla |
+| Super Mario 3D Land | Los sombreadores nuevos |
+| Dreamcast, Nintendo 64, DS y Persona 4 Golden, unos 5 minutos cada uno | Completar la tabla de consumo |
+| Super Mario Sunshine y Mario Golf, abiertos dos veces | Las paradas de la segunda vez |
+| NBA Street, Burnout 3 en los menús, Manhunt 2 y Kirby Air Ride | Confirmar las últimas mejoras |
+
+## Por probar
+
+- Copia de toda la app: si termina de guardarse en iCloud.
+- Trucos: poner y quitar uno en PlayStation 2, GameCube, PSP y Dreamcast.
+- PuchiSincro en la ROG Ally, un juego en cada sentido.
+- Final Fantasy IX de PlayStation: falta un `.sbi` por disco, con el mismo nombre que el disco.
+- Lista de juegos para la nota, la duración y el impacto, y carátulas de los de fuera.
+- Resident Evil de GameCube: que el segundo disco se ponga solo.
+- Botones traseros del Kishi asignados a L3 y R3.
+
+## Después
+
+- Seguir bajando el consumo de PlayStation 2 y GameCube, que es lo prioritario; después Nintendo 64 y PSP.
+- Persona 4 Golden: seguir cuando el usuario juegue más.
+- Leve: elegir la plataforma con el mando en la ficha de un juego de fuera, y la cola del filtro de sonido de PS Vita.

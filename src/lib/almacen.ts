@@ -158,6 +158,35 @@ export interface JuegoFuera {
   nota?: number
   /** Horas jugadas, puestas a mano */
   horas?: number
+  /** El usuario lo ha elegido de la app para apuntarlo también fuera (v0.207.0): no se quita por estar en los dos sitios */
+  tambienEnApp?: true
+  anadido: number
+  /** El último cambio: al recuperar una copia manda lo más nuevo */
+  cambiado: number
+}
+
+/**
+ * Un juego en el plan de un año (v0.207.0, pedido por el usuario): de la app o de fuera. Guarda su nombre y su sitio, para que
+ * se vea aunque se quite. Lo que dura sale de `critica` si no se pone a mano, y si está terminado, del diario o de su ficha.
+ */
+export interface JuegoPlan {
+  /** El año y el identificador del juego: el mismo juego puede estar en varios años */
+  clave: string
+  ano: number
+  id: string
+  nombre: string
+  /** Solo en los de la app */
+  sistema?: Sistema
+  plataforma?: string
+  /** De 1 a 12, si lo elige el usuario: no empieza antes. Sin él, lo coloca la app */
+  mes?: number
+  /** Horas que dura, puestas a mano */
+  horas?: number
+  orden: number
+  /** Ya estaba terminado o abandonado al ponerlo: se vuelve a jugar y cuenta desde entonces */
+  otraVez?: true
+  /** Marcado como terminado aquí: el que se vuelve a jugar ya estaba en el diario */
+  hecho?: number
   anadido: number
   /** El último cambio: al recuperar una copia manda lo más nuevo */
   cambiado: number
@@ -257,9 +286,9 @@ interface Marca {
 /**
  * 1: juegos, roms, partidas y estados. 2: carátulas. 3: sesiones de juego (tiempo jugado). 4: notas. 5: trucos (v0.48.0).
  * 6: diario de terminados y abandonados, y «jugando» solo si lo marca el usuario (v0.153.0). 7: nota de la crítica y horas (v0.191.0).
- * 8: juegos de fuera de la app (v0.192.0); lo demás no se toca.
+ * 8: juegos de fuera de la app (v0.192.0). 9: plan de juegos de cada año (v0.207.0); lo demás no se toca.
  */
-const VERSION = 8
+const VERSION = 9
 
 /**
  * Al pasar a la versión 6, en la misma transacción que crea el diario: los juegos que estaban en «jugando» (lo estaban con
@@ -304,6 +333,7 @@ function abrirBase(nombre: NombreBase, copia = false): Promise<IDBDatabase> {
       if (!bd.objectStoreNames.contains('diario')) bd.createObjectStore('diario', { keyPath: 'id' })
       if (!bd.objectStoreNames.contains('critica')) bd.createObjectStore('critica', { keyPath: 'id' })
       if (!bd.objectStoreNames.contains('fuera')) bd.createObjectStore('fuera', { keyPath: 'id' })
+      if (!bd.objectStoreNames.contains('plan')) bd.createObjectStore('plan', { keyPath: 'clave' })
       if (e.oldVersion > 0 && e.oldVersion < 6) pasarAlDiario(peticion.transaction!)
       if (copia) peticion.transaction!.objectStore('roms').put({ completa: false, n: 0 } satisfies Marca, CLAVE_MARCA)
     }
@@ -1107,6 +1137,21 @@ export async function ponerFuera(juegos: JuegoFuera[], quitar: string[] = []): P
   await terminar(tx)
 }
 
+/* ---- Plan de juegos de cada año (v0.207.0) ---- */
+
+export function listarPlan(): Promise<JuegoPlan[]> {
+  return todos<JuegoPlan>('plan')
+}
+
+/** Pone unos y quita otros en la misma operación */
+export async function ponerPlan(juegos: JuegoPlan[], quitar: string[] = []): Promise<void> {
+  const bd = await abrir()
+  const tx = bd.transaction('plan', 'readwrite')
+  for (const clave of quitar) tx.objectStore('plan').delete(clave)
+  for (const j of juegos) tx.objectStore('plan').put(j)
+  await terminar(tx)
+}
+
 /* ---- Diario de juegos terminados y abandonados (v0.153.0) ---- */
 
 export function listarDiario(): Promise<EntradaDiario[]> {
@@ -1225,7 +1270,7 @@ export function pesoDe(v: unknown): number {
 export async function pesoDelResto(): Promise<number> {
   const bd = await abrir()
   let total = 0
-  for (const almacen of ['juegos', 'roms', 'caratulas', 'sesiones', 'notas', 'trucos', 'diario', 'critica', 'fuera']) {
+  for (const almacen of ['juegos', 'roms', 'caratulas', 'sesiones', 'notas', 'trucos', 'diario', 'critica', 'fuera', 'plan']) {
     await new Promise<void>((resolver, rechazar) => {
       const p = bd.transaction(almacen).objectStore(almacen).openCursor()
       p.onerror = () => rechazar(p.error)

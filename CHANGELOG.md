@@ -1,5 +1,17 @@
 # Cambios
 
+## 0.207.0 (31/12/2026)
+
+Plan de juegos de cada año y juegos de la app apuntados también fuera, pedidos por el usuario el 31/12.
+
+- «Plan» en Estadísticas: los juegos que se van a jugar en un año, de la app o de fuera, repartidos por meses según lo que duran (la historia, al completo o las horas que se pongan) y lo que se juega al día, entre semana y los fines de semana. Dice si da tiempo, cuándo se acabaría cada uno y, si no caben todos, cuánto habría que jugar al día (`src/lib/plan.ts`, funciones puras).
+- Lo jugado se resta: en los de la app, el tiempo de sus partidas; en los de fuera, las horas que se pongan en el plan o en su ficha.
+- Un juego sin mes se coloca detrás del anterior; con un mes elegido, no empieza antes. Se pueden mover, marcar como terminados y pasar al año siguiente los que no caben.
+- «Añadir al plan» en las opciones de cada juego y en la ficha de los de fuera. Un pendiente de fuera que pasa a la app sigue en el plan.
+- «Añadir de los que tengo en la app», en «Fuera de la app»: varios a la vez, con la plataforma y el estado para todos. Se llevan su carátula y sus datos, y no se quitan por estar en los dos sitios (`tambienEnApp`).
+- Base de datos en la versión 9 (almacén `plan`) y copia en el formato 9: el plan va en la copia de toda la app y manda lo más nuevo.
+- `docs/pendientes.md`: lo que falta por revisar con el usuario.
+
 ## 0.206.0 (31/12/2026)
 
 Imágenes repetidas, a partir del registro de Xenogears del usuario del 30/12: 60 imágenes por segundo en ratos en los que solo cambiaban 16.

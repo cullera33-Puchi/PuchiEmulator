@@ -4,8 +4,9 @@
  * plataforma: un «Resident Evil 4» pendiente en PlayStation 5 no es el de GameCube, y eso lo decide el usuario. Lo que está
  * jugando, terminado o abandonado fuera no se toca nunca.
  */
-import { guardarNota, leerCritica, leerNota, listarFuera, ponerCritica, ponerFuera, type Juego, type JuegoFuera } from './almacen'
+import { guardarNota, leerCritica, leerNota, listarFuera, listarPlan, ponerCritica, ponerFuera, ponerPlan, type Juego, type JuegoFuera } from './almacen'
 import { palabras } from './caratulas'
+import { clavePlan } from './plan'
 import { registrar } from './registro'
 import { CONSOLAS_APP, consolaDe, SISTEMAS } from './sistemas'
 
@@ -58,7 +59,7 @@ export function pendientesEnLaApp(fuera: JuegoFuera[], juegos: DeLaApp[]): { seg
     if (k) porNombre.set(k, [...(porNombre.get(k) ?? []), j])
   }
   for (const f of fuera) {
-    if (f.estado !== 'pendiente') continue
+    if (f.estado !== 'pendiente' || f.tambienEnApp) continue
     const iguales = porNombre.get(claveDe(f.nombre)) ?? []
     const { plataforma } = f
     const aqui = plataforma ? iguales.find((j) => mismoSitio(plataforma, j)) : iguales[0]
@@ -100,6 +101,21 @@ export async function pasarALaApp(parejas: Pareja[]): Promise<() => Promise<void
         if ((await leerCritica(juego.id))?.fecha === critica.fecha) await ponerCritica([], [juego.id])
       })
     }
+  }
+  // En el plan de un año (v0.207.0) sigue en su sitio, ahora como el de la app
+  const plan = await listarPlan()
+  const nuevoId = new Map(parejas.filter((p) => siguen.has(p.fuera.id)).map((p) => [p.fuera.id, p.juego]))
+  const suyos = plan.filter((p) => nuevoId.has(p.id))
+  if (suyos.length) {
+    const cambiado = Date.now()
+    const puestos = suyos.flatMap((p) => {
+      const j = nuevoId.get(p.id)!
+      const { plataforma: _p, ...resto } = p
+      const clave = clavePlan(p.ano, j.id)
+      return plan.some((x) => x.clave === clave) ? [] : [{ ...resto, clave, id: j.id, nombre: j.nombre, sistema: j.sistema, cambiado }]
+    })
+    await ponerPlan(puestos, suyos.map((p) => p.clave))
+    vueltas.push(() => ponerPlan(suyos, puestos.map((p) => p.clave)))
   }
   // Lo último: si algo falla antes, siguen en los pendientes. Su comentario y su carátula se quedan, por si se devuelven
   await ponerFuera([], quitados.map((f) => f.id))

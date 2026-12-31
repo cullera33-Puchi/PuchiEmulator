@@ -1,9 +1,9 @@
 /**
  * Estadísticas: tiempo jugado por periodo, por día o mes, por juego y por consola, a qué hora se
  * juega y récords. Un solo tono (el acento) para todas las marcas: lo que distingue juegos y consolas
- * es su nombre escrito, nunca el color. Pantalla apilada sobre el inicio. En cuatro vistas: el tiempo jugado, el resumen de
+ * es su nombre escrito, nunca el color. Pantalla apilada sobre el inicio. En cinco vistas: el tiempo jugado, el resumen de
  * cada mes y de cada año (`Resumen`, v0.178.0) y «Mis juegos» (`MisJuegos`, v0.153.0: los que se juegan de verdad, el diario
- * de terminados y abandonados, y la colección). Y «Explorar» (v0.194.0): todos los juegos por impacto, notas o duración.
+ * de terminados y abandonados, y la colección). Y «Explorar» (v0.194.0): todos los juegos por impacto, notas o duración. «Plan» (v0.207.0): los que va a jugar cada año, por meses.
  */
 import { BarChart3, ChevronLeft, Flame, Gamepad2, Timer, Trophy } from 'lucide-react'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
@@ -12,6 +12,7 @@ import { Cifra, FilaBarra, GraficoColumnas, Miniatura, Tarjeta } from '../compon
 import { useVolverDeslizando } from '../componentes/gestos'
 import { Segmentado } from '../componentes/Interfaz'
 import { Explorar } from '../componentes/Explorar'
+import { Plan } from '../componentes/Plan'
 import { Resumen } from '../componentes/Resumen'
 import { listarCaratulas, listarCritica, listarDiario, listarFuera, listarJuegos, listarSesiones, type DatosCritica, type EntradaDiario, type Juego, type JuegoFuera, type Ranura } from '../lib/almacen'
 import {
@@ -41,10 +42,11 @@ const PERIODOS: [Periodo, string][] = [
   ['siempre', 'Siempre'],
 ]
 
-type Vista = 'tiempo' | 'resumen' | 'juegos' | 'explorar'
+type Vista = 'tiempo' | 'resumen' | 'plan' | 'juegos' | 'explorar'
 const VISTAS: [Vista, string][] = [
   ['tiempo', 'Tiempo'],
   ['resumen', 'Resumen'],
+  ['plan', 'Plan'],
   ['juegos', 'Mis juegos'],
   ['explorar', 'Explorar'],
 ]
@@ -145,6 +147,8 @@ export function Estadisticas({ alJugar, alVolver }: { alJugar: (juego: Juego, re
         {vista === 'resumen' && sesiones && <Resumen sesiones={sesiones} juegos={juegos} diario={diario} fuera={fuera} critica={deCritica} caratulas={caratulas} ahora={ahora} alCambiar={recargarJuegos} alCambiarCaratulas={cargar} />}
 
         {vista === 'juegos' && <MisJuegos juegos={juegos} diario={diario} fuera={fuera} critica={deCritica} caratulas={caratulas} tiempos={tiempos} ahora={ahora} alCambiar={recargarJuegos} alCambiarCaratulas={cargar} />}
+
+        {vista === 'plan' && sesiones && <Plan juegos={juegos} fuera={fuera} critica={critica} diario={diario} sesiones={sesiones} caratulas={caratulas} ahora={ahora} alJugar={alJugar} alCambiar={recargarJuegos} alCambiarCaratulas={cargar} />}
 
         {vista === 'explorar' && sesiones && <Explorar juegos={juegos} fuera={fuera} critica={critica} diario={diario} caratulas={caratulas} alJugar={alJugar} alCambiar={recargarJuegos} alCambiarCaratulas={cargar} />}
 

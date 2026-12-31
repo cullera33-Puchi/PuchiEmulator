@@ -10,12 +10,15 @@ import { conAlgo } from '../lib/critica'
 import { ajustarNota, esFinal } from '../lib/notaJuego'
 import { claveDia } from '../lib/estadisticas'
 import { plural } from '../lib/formato'
+import { anadirAlPlan, apuntarFuera, sitioEnElPlan } from '../lib/enElPlan'
+import { juntarJuegos } from '../lib/explorar'
 import { ESTADOS_FUERA, idNuevo, leerListaFuera, lugarDe, MAXIMO_HORAS, MAXIMO_NOMBRE, MAXIMO_PLATAFORMA, PLATAFORMAS_APP, PLATAFORMAS_FUERA, PLATAFORMAS_HABITUALES, plataformaDe, repartirFuera, textoFecha } from '../lib/fuera'
 import { pasarALaApp, pendientesEnLaApp } from '../lib/pendientes'
 import { ponerPortadas, quitarPortadas } from '../lib/portadas'
 import { registrar } from '../lib/registro'
 import { DatosCortos, PanelCritica } from './Critica'
 import { Caratula } from './Diario'
+import { ElegirJuegos } from './ElegirJuegos'
 import { HojaCaratula } from './HojaCaratula'
 import { Hoja, Segmentado, useInterfaz } from './Interfaz'
 import { SelectorNota } from './SelectorNota'
@@ -27,7 +30,7 @@ const MS_GUARDAR = 400
 const OTRA = '\u0000otra'
 
 /** La plataforma: las habituales primero, el resto, las consolas de la app y otra escrita a mano */
-function SelectorPlataforma({ valor, alCambiar, etiqueta = 'Plataforma' }: { valor: string | undefined; alCambiar: (p: string | undefined) => void; etiqueta?: string }) {
+function SelectorPlataforma({ valor, alCambiar, etiqueta = 'Plataforma', vacio = 'Elegir' }: { valor: string | undefined; /** Lo que dice sin elegir ninguna */ vacio?: string; alCambiar: (p: string | undefined) => void; etiqueta?: string }) {
   const [aMano, setAMano] = useState(false)
   const [texto, setTexto] = useState('')
   const conocida = !valor || PLATAFORMAS_FUERA.includes(valor) || PLATAFORMAS_APP.includes(valor)
@@ -62,7 +65,7 @@ function SelectorPlataforma({ valor, alCambiar, etiqueta = 'Plataforma' }: { val
         setAMano(true)
       }}
     >
-      <option value="">Elegir</option>
+      <option value="">{vacio}</option>
       <optgroup label="Las que más usas">{opciones(PLATAFORMAS_HABITUALES)}</optgroup>
       <optgroup label="Otras">
         {!conocida && <option>{valor}</option>}
@@ -86,6 +89,7 @@ function EditorFuera({ juego, nuevo, imagen, alCambiar, alAnadir, alCerrar, alCa
   const [comentario, setComentario] = useState('')
   const [critica, setCritica] = useState<DatosCritica>()
   const [anadiendo, setAnadiendo] = useState(false)
+  const [enPlan, setEnPlan] = useState<{ ano: number; esta: boolean }>()
   const hoy = claveDia(Date.now())
   const final = esFinal(j.estado)
 
@@ -93,6 +97,7 @@ function EditorFuera({ juego, nuevo, imagen, alCambiar, alAnadir, alCerrar, alCa
     if (nuevo) return
     void leerNota(juego.id).then((n) => n && setComentario((c) => c || n.texto))
     void leerCritica(juego.id).then(setCritica)
+    void sitioEnElPlan(juego.id).then(setEnPlan)
   }, [juego.id, nuevo])
 
   // Se guarda solo, sin botón: al dejar de tocar y al cerrar la hoja
@@ -267,6 +272,21 @@ function EditorFuera({ juego, nuevo, imagen, alCambiar, alAnadir, alCerrar, alCa
         </button>
       ) : (
         <div className="lista mt-5">
+          {enPlan && (
+            <>
+              <button
+                className="fila text-acento disabled:text-zinc-500 dark:text-acento-oscuro dark:disabled:text-zinc-500"
+                disabled={enPlan.esta}
+                onClick={() => {
+                  setEnPlan({ ...enPlan, esta: true })
+                  void anadirAlPlan([j], enPlan.ano).then(alCambiar, () => avisar('No se ha podido añadir'))
+                }}
+              >
+                {enPlan.esta ? `En el plan de ${enPlan.ano}` : `Añadir al plan de ${enPlan.ano}`}
+              </button>
+              <div className="separador" />
+            </>
+          )}
           <button className="fila text-red-600 dark:text-red-500" onClick={() => void quitar()}>
             Quitar del registro
           </button>
@@ -309,6 +329,33 @@ export function HojaFuera({ id, fuera, caratulas, alCerrar, alAnadir, alCambiar,
       </Hoja>
       <HojaCaratula juego={conCaratula} alCerrar={() => setConCaratula(null)} alCambiar={() => void alCambiarCaratulas()} />
     </>
+  )
+}
+
+/** Elegir de los de la app los que también se han jugado, o se van a jugar, fuera (v0.207.0, pedido por el usuario) */
+function DeLaApp({ juegos, critica, caratulas, alAceptar }: { juegos: Juego[]; critica: Map<string, DatosCritica>; caratulas: Map<string, string>; alAceptar: (j: Pick<Juego, 'id' | 'nombre' | 'sistema'>[], plataforma: string | undefined, estado: EstadoFuera) => Promise<void> }) {
+  const [plataforma, setPlataforma] = useState<string | undefined>()
+  const [estado, setEstado] = useState<EstadoFuera>('terminado')
+  const lista = useMemo(() => juntarJuegos(juegos, [], [...critica.values()]), [juegos, critica])
+  return (
+    <ElegirJuegos
+      juegos={lista}
+      caratulas={caratulas}
+      cabecera={
+        <div className="mb-4">
+          <div className="lista mb-3">
+            <div className="fila justify-between gap-3">
+              <span className="shrink-0">Plataforma</span>
+              <SelectorPlataforma valor={plataforma} vacio="La de cada juego" alCambiar={setPlataforma} />
+            </div>
+          </div>
+          <Segmentado etiqueta="Estado" valor={estado} opciones={ESTADOS_FUERA} alCambiar={setEstado} />
+          <p className="pie-grupo">Vale para todos los que elijas. La nota, la fecha y las horas se ponen después en la ficha de cada uno. El juego de la app no cambia.</p>
+        </div>
+      }
+      boton={(e) => (e.length ? `Apuntar ${plural(e.length, 'juego', 'juegos')} fuera de la app` : 'Elige uno o varios')}
+      alAceptar={(e) => alAceptar(e as Pick<Juego, 'id' | 'nombre' | 'sistema'>[], plataforma, estado)}
+    />
   )
 }
 
@@ -415,7 +462,7 @@ interface Props {
 
 export function FueraDeLaApp({ juegos, fuera, diario, critica, caratulas, alAbrir, alCambiar, alCambiarCaratulas }: Props) {
   const { avisar } = useInterfaz()
-  const [hoja, setHoja] = useState<'pegar' | 'plataformas' | null>(null)
+  const [hoja, setHoja] = useState<'pegar' | 'plataformas' | 'app' | null>(null)
   // Los que estaban sin plataforma al abrir la hoja: no se van de la lista al ponérsela, por si hay que cambiarla
   const [porPoner, setPorPoner] = useState<string[]>([])
   const [todos, setTodos] = useState(false)
@@ -506,6 +553,14 @@ export function FueraDeLaApp({ juegos, fuera, diario, critica, caratulas, alAbri
           Añadir un juego
         </button>
         <div className="separador" />
+        {juegos.length > 0 && (
+          <>
+            <button className="fila text-acento dark:text-acento-oscuro" onClick={() => setHoja('app')}>
+              Añadir de los que tengo en la app
+            </button>
+            <div className="separador" />
+          </>
+        )}
         <button className="fila text-acento dark:text-acento-oscuro" onClick={() => setHoja('pegar')}>
           Pegar una lista de juegos
         </button>
@@ -536,6 +591,26 @@ export function FueraDeLaApp({ juegos, fuera, diario, critica, caratulas, alAbri
 
       <Hoja abierta={hoja === 'pegar'} alCerrar={() => setHoja(null)} titulo="Pegar una lista">
         {hoja === 'pegar' && <PegarLista juegos={juegos} fuera={fuera} diario={diario} alCambiar={alCambiar} alCerrar={() => setHoja(null)} alAcabar={(n) => setAlLlegar(n > 0)} />}
+      </Hoja>
+      <Hoja abierta={hoja === 'app'} alCerrar={() => setHoja(null)} titulo="Juegos de la app">
+        {hoja === 'app' && (
+          <DeLaApp
+            juegos={juegos}
+            critica={critica}
+            caratulas={caratulas}
+            alAceptar={async (elegidos, plataforma, estado) => {
+              try {
+                const { puestos, deshacer } = await apuntarFuera(elegidos, plataforma, estado)
+                setHoja(null)
+                await alCambiarCaratulas()
+                avisar(plural(puestos.length, 'juego apuntado', 'juegos apuntados'), { fn: () => void deshacer().then(alCambiarCaratulas) })
+              } catch (e) {
+                registrar('error', 'No se han podido apuntar fuera los juegos de la app', (e as Error)?.message)
+                avisar('No se han podido añadir')
+              }
+            }}
+          />
+        )}
       </Hoja>
       <Hoja abierta={hoja === 'plataformas'} alCerrar={() => setHoja(null)} titulo="Plataformas">
         <div className="lista" data-testid="poner-plataformas">
