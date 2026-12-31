@@ -3,7 +3,7 @@
  * abandonados con sus horas y su nota, y, en un año, mes a mes. Funciones puras sobre las sesiones y el diario.
  */
 import { claveDia, porDia, porJuego, total, type Columna, type SesionJuego } from './estadisticas'
-import type { EntradaVista } from './fuera'
+import { esDeFuera, lugarDe, type EntradaVista } from './fuera'
 import type { Sistema } from './sistemas'
 
 export interface Tramo {
@@ -93,6 +93,15 @@ export interface JuegoJugado {
   estado?: EntradaVista['estado']
 }
 
+/** Lo jugado en una consola de la app o en una plataforma de fuera (v0.210.0) */
+export interface PlataformaResumen {
+  nombre: string
+  ms: number
+  juegos: number
+  /** De fuera no se sabe cuándo se jugó: son las horas de los que se han acabado en el tramo */
+  fuera: boolean
+}
+
 export interface MesResumen {
   tramo: Tramo
   ms: number
@@ -120,6 +129,7 @@ export interface ResumenTramo {
   mejor: JuegoAcabado | null
   /** Días del mes o meses del año, para el gráfico */
   columnas: Columna[]
+  plataformas: PlataformaResumen[]
   /** En un año, los meses con algo que contar, del último al primero */
   meses: MesResumen[]
 }
@@ -152,6 +162,18 @@ function jugadosDe(del: SesionJuego[], acabados: EntradaVista[]): { jugados: Jue
     .filter((f) => f.ms >= MS_JUGADO || estados.has(f.juegoId))
     .map((f) => ({ juegoId: f.juegoId, nombre: f.nombre, sistema: f.sistema, ms: f.ms, sesiones: f.sesiones, estado: estados.get(f.juegoId) }))
   return { jugados, probados: filas.length - jugados.length }
+}
+
+function plataformasDe(del: SesionJuego[], acabados: EntradaVista[]): PlataformaResumen[] {
+  const r = new Map<string, PlataformaResumen>()
+  const suma = (nombre: string, ms: number, fuera: boolean) => {
+    const clave = `${fuera} ${nombre}`
+    const x = r.get(clave) ?? { nombre, ms: 0, juegos: 0, fuera }
+    r.set(clave, { ...x, ms: x.ms + ms, juegos: x.juegos + 1 })
+  }
+  for (const j of porJuego(del)) suma(lugarDe(j), j.ms, false)
+  for (const e of acabados) if (esDeFuera(e) && e.ms) suma(lugarDe(e), e.ms, true)
+  return [...r.values()].filter((x) => x.ms >= 60_000).sort((a, b) => b.ms - a.ms || a.nombre.localeCompare(b.nombre, 'es'))
 }
 
 export function resumir(sesiones: SesionJuego[], diario: EntradaVista[], t: Tramo, ahora: number): ResumenTramo {
@@ -204,6 +226,7 @@ export function resumir(sesiones: SesionJuego[], diario: EntradaVista[], t: Tram
     media: puntuados.length ? puntuados.reduce((a, j) => a + (j.entrada.nota ?? 0), 0) / puntuados.length : null,
     conNota: puntuados.length,
     mejor: puntuados.length > 1 ? mejor : null,
+    plataformas: plataformasDe(del, acabados),
     columnas: columnasDe(del, t),
     meses,
   }

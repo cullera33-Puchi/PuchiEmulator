@@ -22,6 +22,7 @@ import {
   PASO_DIA,
   pasarDeAno,
   planificar,
+  porPlataforma,
   ritmoReal,
   ritmoValido,
   textoAlDia,
@@ -38,6 +39,7 @@ import { registrar } from '../lib/registro'
 import { Caratula, HojaNota } from './Diario'
 import { ElegirJuegos } from './ElegirJuegos'
 import { HojaFuera } from './Fuera'
+import { FilaBarra, Tarjeta } from './Graficos'
 import { Hoja, Segmentado, useInterfaz } from './Interfaz'
 import { useOpcionesJuego } from './OpcionesJuego'
 
@@ -97,6 +99,21 @@ function VistaAno({ r }: { r: PlanAno }) {
         </button>
       ))}
     </div>
+  )
+}
+
+/** Las horas de un mes en cada consola o plataforma, también las de fuera (v0.210.0). Con una sola, ya lo dice la lista */
+function PorPlataforma({ meses }: { meses: MesPlan[] }) {
+  const filas = porPlataforma(meses)
+  if (filas.length < 2) return null
+  return (
+    <ul className="flex flex-wrap gap-1.5 px-4 pt-2.5 pb-1.5" aria-label="Horas por plataforma" data-testid="plan-plataformas">
+      {filas.map((x) => (
+        <li key={x.nombre} className="max-w-full rounded-lg bg-zinc-100 px-2 py-1 texto-13 leading-snug text-zinc-600 dark:bg-zinc-800 dark:text-zinc-300">
+          {x.nombre} <span className="font-semibold whitespace-nowrap text-black tabular-nums dark:text-white">{h(x.horas)}</span>
+        </li>
+      ))}
+    </ul>
   )
 }
 
@@ -455,12 +472,7 @@ export function Plan({ juegos, fuera, critica, diario, sesiones, caratulas, ahor
     ) : (
       <Fila key={j.p.clave} juego={j} imagen={caratulas.get(j.p.id)} detalle={detalle} derecha={derecha} hecho={hecho} alTocar={() => setAbierto(j.p.clave)} />
     )
-  /** De qué mes viene y en cuál sigue: puede quedarse a medias y no ser el de al lado */
-  const recorrido = (j: Previsto, mes: number) => {
-    const suyos = r.meses.filter((m) => m.partes.some((x) => x.juego === j)).map((m) => m.mes)
-    const [viene, sigue] = [suyos.filter((m) => m < mes).pop(), suyos.find((m) => m > mes)]
-    return { viene: viene && `viene de ${MESES[viene - 1]}`, sigue: !sigue ? 'sigue el año que viene' : sigue === mes + 1 ? 'sigue el mes que viene' : `sigue en ${MESES[sigue - 1]}` }
-  }
+  const delAno = porPlataforma(r.meses)
   const flecha = 'grid size-10 place-items-center rounded-full text-acento disabled:opacity-25 dark:text-acento-oscuro'
 
   return (
@@ -581,6 +593,7 @@ export function Plan({ juegos, fuera, critica, diario, sesiones, caratulas, ahor
                     </div>
                   </div>
                 )}
+                {!editar && <PorPlataforma meses={[m]} />}
                 {m.hechos.map((j, i) => (
                   <div key={j.p.clave}>
                     {i > 0 && <div className="separador" />}
@@ -592,7 +605,7 @@ export function Plan({ juegos, fuera, critica, diario, sesiones, caratulas, ahor
                     {(i > 0 || m.hechos.length > 0) && <div className="separador" />}
                     {fila(
                       x.juego,
-                      `${lugarDe(x.juego.p)}, ${x.acaba ? (x.juego.faltan ? `lo acabas hacia el ${new Date(x.juego.acaba!).getDate()}` : 'ya llevas lo que dura') : `${x.empieza ? 'lo empiezas y ' : ''}${recorrido(x.juego, m.mes).sigue}`}${x.empieza || !x.acaba ? '' : `, ${recorrido(x.juego, m.mes).viene}`}`,
+                      `${lugarDe(x.juego.p)}, ${x.acaba ? (x.juego.faltan ? `lo acabas hacia el ${new Date(x.juego.acaba!).getDate()}` : 'ya llevas lo que dura') : `${x.empieza ? 'lo empiezas y ' : ''}${m.mes < 12 ? 'sigue el mes que viene' : 'sigue el año que viene'}`}${x.empieza || !x.acaba ? '' : `, viene de ${m.mes > 1 ? MESES[m.mes - 2] : 'antes'}`}`,
                       x.juego.faltan ? h(x.horas) : '¿Terminado?',
                     )}
                   </div>
@@ -601,6 +614,14 @@ export function Plan({ juegos, fuera, critica, diario, sesiones, caratulas, ahor
             </section>
           )
         })}
+
+      {!editar && delAno.length > 1 && (
+        <Tarjeta titulo={`Horas de ${ano} por plataforma`} testid="plan-plataformas-ano">
+          {delAno.map((x) => (
+            <FilaBarra key={x.nombre} titulo={x.nombre} valor={h(x.horas)} proporcion={x.horas / delAno[0].horas} />
+          ))}
+        </Tarjeta>
+      )}
 
       {sinTerminar.length > 0 && (
         <section className="mb-5" data-testid="plan-no-caben">
@@ -638,7 +659,7 @@ export function Plan({ juegos, fuera, critica, diario, sesiones, caratulas, ahor
         </div>
       )}
 
-      <p className="pie-grupo mb-4">{r.todos.length > 0 && !editar ? 'Toca un juego para cambiarle el mes, las horas o el orden; con «Editar», quítalos y cámbialos de mes de un toque. ' : ''}{ritmo.aLaVez > 1 ? `Vas con ${ritmo.aLaVez === 2 ? 'dos' : 'tres'} juegos a la vez, en tu orden: las horas de cada día se reparten entre ellos y, cuando acabas uno, entra el siguiente. A final de mes no empieza ninguno para menos de 3 horas: ese rato es para los que ya llevas.` : 'Los juegos van uno detrás de otro, en tu orden. A final de mes no empieza ninguno para menos de 3 horas.'} Lo que juegas en la app se resta solo; de los de fuera, las horas jugadas que pongas en cada uno.</p>
+      <p className="pie-grupo mb-4">{r.todos.length > 0 && !editar ? 'Toca un juego para cambiarle el mes, las horas o el orden; con «Editar», quítalos y cámbialos de mes de un toque. ' : ''}{ritmo.aLaVez > 1 ? `Vas con ${ritmo.aLaVez === 2 ? 'dos' : 'tres'} juegos a la vez, en tu orden: las horas de cada día se reparten entre ellos y, cuando acabas uno, entra el siguiente. El que empiezas va del tirón hasta que lo acabas: si iba a chocar con los que has puesto en un mes, espera a que haya sitio. A final de mes no empieza ninguno para menos de 3 horas: ese rato es para los que ya llevas.` : 'Los juegos van uno detrás de otro, en tu orden y del tirón. A final de mes no empieza ninguno para menos de 3 horas.'} Lo que juegas en la app se resta solo; de los de fuera, las horas jugadas que pongas en cada uno.</p>
 
       <Hoja abierta={eligiendo} alCerrar={() => setEligiendo(false)} titulo={`Juegos para ${ano}`}>
         {eligiendo && (

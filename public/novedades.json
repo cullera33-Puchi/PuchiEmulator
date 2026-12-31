@@ -1,5 +1,15 @@
 [
   {
+    "version": "0.210.0",
+    "fecha": "31/12/2026",
+    "cambios": [
+      "Plan del año: el juego que empiezas va del tirón hasta que lo acabas, sin meses en blanco en medio.",
+      "Si uno iba a chocar con los que has puesto en un mes, espera a que haya sitio y entra antes otro más corto.",
+      "Cada mes del plan dice cuántas horas tocan en cada consola, también en Switch, PlayStation 5 o PC, y abajo tienes el año entero.",
+      "En «Resumen» también ves las horas que has jugado en cada consola, por mes y por año."
+    ]
+  },
+  {
     "version": "0.209.0",
     "fecha": "31/12/2026",
     "cambios": [

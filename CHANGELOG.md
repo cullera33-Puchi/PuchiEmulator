@@ -1,5 +1,16 @@
 # Cambios
 
+## 0.210.0 (31/12/2026)
+
+El plan del año, con los juegos del tirón, y las horas por plataforma, pedidos por el usuario el 31/12 con una captura (Wind Waker en mayo, nada en junio y el final en julio).
+
+- Un juego que empieza se juega todos los días hasta que se acaba. Antes, el que no tenía mes le dejaba el sitio a los de un mes elegido y seguía después (`repartir`, `jugarDia` en `src/lib/plan.ts`).
+- Antes de empezar uno sin mes se mira hasta su final: si se juntaría con los de un mes y pasarían de los que se llevan a la vez, espera, y mientras entra el primero de la lista que sí cabe. Si no cabe ninguno, esas horas son para los que ya van.
+- Si no va ninguno, empieza aunque después vaya uno más a la vez, pero solo si hasta entonces hace la mitad del juego o si en el año no sobran horas.
+- Un juego con mes espera unos días, hasta el 7, si uno de los que van está a punto de acabar.
+- Horas por plataforma, también las de fuera: en cada mes del plan, en el año entero y en «Resumen», por mes y por año (`porPlataforma`, `plataformasDe`). En «Resumen», de los juegos de fuera solo se sabe el total: cuentan los acabados en ese mes o en ese año, y se dice.
+- Comprobado con planes al azar: ningún juego queda con un mes en medio sin jugar, caben tantos juegos en el año como antes y nunca van más de uno por encima de los elegidos.
+
 ## 0.209.0 (31/12/2026)
 
 El plan del año, sin ratos sueltos, pedido por el usuario el 31/12 con una captura (Ratchet & Clank con 39 minutos en enero y nada hasta marzo).

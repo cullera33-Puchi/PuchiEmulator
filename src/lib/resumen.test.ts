@@ -65,6 +65,14 @@ describe('el resumen', () => {
     expect(r.meses).toEqual([])
   })
 
+  it('las horas de cada plataforma: lo jugado en la app y, de fuera, las de los acabados en el tramo', () => {
+    const s = [sesion('a', el(2026, 12, 3), 2), sesion('b', el(2026, 12, 4), 1), { ...sesion('c', el(2026, 12, 5), 4), sistema: 'ps2' as const }, { ...sesion('d', el(2026, 11, 5), 9), sistema: 'nds' as const }]
+    const fuera = { id: 'f', nombre: 'F', plataforma: 'PC', estado: 'terminado' as const, fecha: el(2026, 12, 8), ms: 20 * HORA }
+    const de = (t: Tramo) => resumir(s, [fuera, { ...fuera, id: 'g', fecha: el(2026, 12, 9), ms: undefined }], t, el(2027, 1, 5)).plataformas.map((x) => [x.nombre, x.ms / HORA, x.juegos, x.fuera])
+    expect(de(dic)).toEqual([['PC', 20, 1, true], ['PlayStation 2', 4, 1, false], ['Game Boy Advance', 3, 2, false]])
+    expect(de(ano)).toHaveLength(4)
+  })
+
   it('con el mes a medias se compara con el anterior a la misma altura, y sin nada anterior no se compara', () => {
     const r = resumir(sesiones, diario, dic, el(2026, 12, 15))
     expect(r.enCurso).toBe(true)

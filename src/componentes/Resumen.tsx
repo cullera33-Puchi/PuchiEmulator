@@ -138,6 +138,20 @@ export function Resumen({ sesiones, juegos, diario: deLaApp, fuera, critica, car
             </Tarjeta>
           )}
 
+          {r.plataformas.length > 0 && (
+            <Tarjeta titulo="Horas por plataforma" testid="plataformas-resumen">
+              {r.plataformas.map((x) => (
+                <FilaBarra
+                  key={`${x.fuera} ${x.nombre}`}
+                  titulo={x.fuera ? `${x.nombre}, fuera de la app` : x.nombre}
+                  subtitulo={x.fuera ? `Lo que llevas en ${plural(x.juegos, 'juego acabado', 'juegos acabados')} ${tramo.tipo === 'mes' ? 'este mes' : 'este año'}` : plural(x.juegos, 'juego', 'juegos')}
+                  valor={duracion(x.ms)}
+                  proporcion={x.ms / r.plataformas[0].ms}
+                />
+              ))}
+            </Tarjeta>
+          )}
+
           {r.jugados.length > 0 && (
             <Tarjeta titulo="A qué has jugado" testid="jugados-resumen">
               {visibles.map((j) => (

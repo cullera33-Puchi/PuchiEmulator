@@ -1555,6 +1555,10 @@ test('el plan del año: se eligen juegos de la app y de fuera, se reparten por m
   await expect(page.getByTestId('plan-sin-horas')).toContainText('Tetris')
   const enero = page.getByTestId('plan-mes-1')
   await expect(enero.getByTestId('fila-plan').first()).toContainText(/Golden Sun.*Llevas 4 h de 22 h/)
+  // Las horas de cada consola, también las de fuera, en el mes y en el año (v0.210.0)
+  await expect(enero.getByTestId('plan-plataformas')).toContainText(/Game Boy Advance.*18 h/)
+  await expect(page.getByTestId('plan-plataformas-ano')).toContainText(/Super Nintendo.*40 h/)
+  await expect(page.getByTestId('plan-plataformas-ano')).toContainText(/PC.*20 h/)
   // Dos a la vez, de partida (v0.208.0). Cuantos más a la vez, más tarda en acabarse el primero
   const aLaVez = page.getByRole('radiogroup', { name: 'Juegos a la vez' })
   await expect(aLaVez.getByRole('radio', { name: 'Dos' })).toBeChecked()
@@ -3835,6 +3839,7 @@ test('resumen de un mes y de un año (v0.178.0): horas, terminados y abandonados
   await expect(page.getByTestId('cifras-resumen')).toContainText('90nota media de 1 juego')
   await expect(page.getByTestId('terminados-resumen')).toContainText('9 h en total')
   await expect(page.getByTestId('abandonados-resumen')).toContainText('Poner nota')
+  await expect(page.getByTestId('plataformas-resumen')).toContainText('Horas por plataforma')
   await expect(page.getByTestId('jugados-resumen')).toContainText('Y 1 juego que solo abriste unos minutos')
   await expect(page.getByRole('button', { name: 'Mes anterior' })).toBeDisabled()
   if (process.env.CAPTURAS) await page.screenshot({ path: `${process.env.CAPTURAS}/resumen-mes.png`, fullPage: true })
