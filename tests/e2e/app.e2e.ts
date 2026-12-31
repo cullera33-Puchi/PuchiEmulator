@@ -10949,6 +10949,8 @@ test('GameCube con el dibujo en otro hilo (F-Zero GX, v0.95.1): activado solo, l
   test.skip(!existsSync(nucleo) || !existsSync(disco), 'Sin el núcleo de Dolphin o el disco de prueba de GameCube')
   test.skip(browserName === 'webkit', SIN_WEBGL_HILO)
   test.setTimeout(240_000)
+  // Sin el ahorro automático por el calor (v0.215.0): con la máquina de las pruebas cargada se activaba, y su aviso tapaba «Guardado rápido»
+  await page.addInitScript(() => localStorage.setItem('puchiemulator-ajustes', JSON.stringify({ bienvenidaVista: true, coloresConsola: false, ultimaCopia: Date.now(), ahorroCalor: false })))
   type Entrada = { m: string; x?: string }
   const anotado = (m: string) => page.evaluate((m) => (JSON.parse(localStorage.getItem('puchiemulator-registro') ?? '[]') as Entrada[]).filter((e) => e.m === m).map((e) => e.x ?? ''), m)
   // La app aislada, como desde la segunda vez que se abre

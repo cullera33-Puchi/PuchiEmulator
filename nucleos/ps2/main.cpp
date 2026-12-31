@@ -240,6 +240,8 @@ extern bool g_puchiConIndices;
 extern bool g_puchiSeguidos;
 extern bool g_puchiSinDibujo;
 extern bool g_puchiSaltos;
+extern bool g_puchiRepetidos;
+extern bool g_puchiGrupos;
 extern bool g_puchiBordes;
 // «Mejorar imagen» (v0.126.0, GSH_OpenGL::FlipImpl)
 extern int g_puchiMejora, g_puchiSalida[2], g_puchiNitidez, g_puchiMejoraDirecta, g_puchiDetalle, g_puchiFalloNulo;
@@ -430,6 +432,7 @@ extern "C" EMSCRIPTEN_KEEPALIVE void ps2_ajuste(int clave, int valor)
 	if(clave == 116) g_puchiSubidaDirecta = valor != 0;	//lo recién subido, de la memoria y no de una imagen vieja (v0.170.0)
 	if(clave == 115) g_puchiPareja = valor != 0;	//el alfa de destino, de la textura del dibujo anterior (v0.170.0)
 	if(clave == 110) PuchiGl::g_esperaRapida = valor != 0;	//descarte por la caja antes de mirar triángulo a triángulo (v0.156.0)
+	if(clave == 121) { g_puchiRepetidos = valor & 1; g_puchiGrupos = valor & 2; }	//registros que repiten su valor y vértices por grupos (v0.215.0)
 	if(clave == 109) { g_puchiSinDibujo = valor & 1; g_puchiSaltos = valor & 2; }	//los vértices que no dibujan, por el bucle rápido (v0.156.0)
 	if(clave == 108) g_puchiEsperasPuras = valor != 0;	//esperas que no cambian nada (v0.155.0, EeEspera.h)
 	if(clave == 107) g_puchiFalloNulo = valor;  // los puntos transparentes no escriben la profundidad con la prueba de alfa de solo color (v0.155.0)
@@ -1938,8 +1941,9 @@ extern "C" EMSCRIPTEN_KEEPALIVE int ps2_reproducir(const char* ruta, int hasta, 
 					continue;
 				}
 				for(const auto& escritura : paquete.registerWrites) g->WriteRegister(escritura);
-				vaciar();
+				g->ProcessWriteBuffer(nullptr); //como en el juego: los paquetes cortos se mandan juntos (v0.215.0)
 			}
+			vaciar();
 			PuchiTexturas::g_imagen++; //como si se hubiera enseñado: lo que se repite se pinta (v0.135.0)
 			g->Finish(true);
 			fprintf(g_puchiTraza, "vuelta %d\n", vuelta + 1);

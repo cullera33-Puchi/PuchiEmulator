@@ -5901,7 +5901,7 @@ index e2b43c9..612cfc3 100644
  	void Reset() override;
  
 diff --git a/Source/gs/GSH_OpenGL/GSH_OpenGL.cpp b/Source/gs/GSH_OpenGL/GSH_OpenGL.cpp
-index 7eb9460..e83f4c5 100644
+index 7eb9460..083baf2 100644
 --- a/Source/gs/GSH_OpenGL/GSH_OpenGL.cpp
 +++ b/Source/gs/GSH_OpenGL/GSH_OpenGL.cpp
 @@ -7,6 +7,7 @@
@@ -11290,7 +11290,7 @@ index 7eb9460..e83f4c5 100644
  void CGSH_OpenGL::CopyToFb(
      int32 srcX0, int32 srcY0, int32 srcX1, int32 srcY1,
      int32 srcWidth, int32 srcHeight,
-@@ -1891,44 +6637,538 @@ void CGSH_OpenGL::CopyToFb(
+@@ -1891,6 +6637,7 @@ void CGSH_OpenGL::CopyToFb(
  {
  	m_validGlState &= ~(GLSTATE_BLEND | GLSTATE_COLORMASK | GLSTATE_SCISSOR | GLSTATE_PROGRAM);
  	m_validGlState &= ~(GLSTATE_VIEWPORT | GLSTATE_DEPTHTEST | GLSTATE_DEPTHMASK);
@@ -11298,18 +11298,15 @@ index 7eb9460..e83f4c5 100644
  
  	assert(srcX1 >= srcX0);
  	assert(srcY1 >= srcY0);
- 	assert(dstX1 >= dstX0);
- 	assert(dstY1 >= dstY0);
+@@ -1902,33 +6649,866 @@ void CGSH_OpenGL::CopyToFb(
+ 	float sizeX = static_cast<float>(srcX1 - srcX0) / static_cast<float>(srcWidth);
+ 	float sizeY = static_cast<float>(srcY1 - srcY0) / static_cast<float>(srcHeight);
  
--	float positionX = static_cast<float>(srcX0) / static_cast<float>(srcWidth);
--	float positionY = static_cast<float>(srcY0) / static_cast<float>(srcHeight);
--	float sizeX = static_cast<float>(srcX1 - srcX0) / static_cast<float>(srcWidth);
--	float sizeY = static_cast<float>(srcY1 - srcY0) / static_cast<float>(srcHeight);
-+	float positionX = static_cast<float>(srcX0) / static_cast<float>(srcWidth);
-+	float positionY = static_cast<float>(srcY0) / static_cast<float>(srcHeight);
-+	float sizeX = static_cast<float>(srcX1 - srcX0) / static_cast<float>(srcWidth);
-+	float sizeY = static_cast<float>(srcY1 - srcY0) / static_cast<float>(srcHeight);
-+
+-	glDisable(GL_BLEND);
+-	glDisable(GL_DEPTH_TEST);
+-	glDisable(GL_SCISSOR_TEST);
+-	glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
+-	glDepthMask(GL_FALSE);
 +	glDisable(GL_BLEND);
 +	glDisable(GL_DEPTH_TEST);
 +	glDisable(GL_SCISSOR_TEST);
@@ -11370,6 +11367,26 @@ index 7eb9460..e83f4c5 100644
 +	return true;
 +}
 +
++//PuchiEmulator (v0.215.0): los registros que solo guardan un valor. Los juegos los mandan con cada tira aunque no cambien (en Shin
++//Megami Tensei, 7.200 de 7.900), y volver a poner lo que había no obliga a mirar el estado. No están los que hacen algo al escribirse
++//(TEX0, TEX2, TEXCLUT, TEXFLUSH y los de las transferencias). 0x7F es el que no hace nada (ps2_ajuste 121, bit 1)
++bool g_puchiRepetidos = true;
++bool g_puchiGrupos = true;	//los vértices, por grupos (bit 2)
++static inline bool PuchiSoloGuarda(uint32 reg)
++{
++	constexpr uint64 bajos = (1ull << 0x08) | (1ull << 0x09) | (1ull << 0x14) | (1ull << 0x15) | (1ull << 0x18) | (1ull << 0x19) |
++	                         (1ull << 0x1A) | (1ull << 0x1B) | (1ull << 0x34) | (1ull << 0x35) | (1ull << 0x36) | (1ull << 0x37) |
++	                         (1ull << 0x3B) | (1ull << 0x3D);
++	constexpr uint64 altos = 0xFFFFull | (1ull << 0x3F);	//de SCISSOR_1 a ZBUF_2
++	return (((reg & 0x40) ? altos : bajos) >> (reg & 0x3F)) & 1;
++}
++
++static inline bool PuchiEsDescarte(uint32 r, uint32 s)
++{
++	const auto es = [](uint32 x) { return (x == GS_REG_XYZF3) || (x == GS_REG_XYZ3); };
++	return es(r) || ((r == GS_REG_FOG) && es(s));
++}
++
 +//PuchiEmulator: los registros de los vértices, que son casi todos, sin pasar por WriteRegisterImpl
 +void CGSH_OpenGL::SubmitWriteBufferImpl(const RegisterWrite* escrito, const RegisterWrite* fin)
 +{
@@ -11381,10 +11398,19 @@ index 7eb9460..e83f4c5 100644
 +	//Entre dos tandas puede haber cambiado cualquier cosa (un estado, una transferencia, la pantalla), salvo que sean dos
 +	//llamadas seguidas del buzón (v0.152.0): entonces en este hilo no ha pasado nada más, y la paleta cargada sigue valiendo.
 +	//Jak and Daxter manda unas 1.600 tandas por imagen y volvía a leer la misma paleta en casi todas
-+	m_puchiTocado = true;
-+	if(!g_puchiTandasSeguidas || (g_puchiLlamadasBuzon != (m_puchiTrasTanda + 1))) m_puchiCambios++;
-+	else g_puchiTandasJuntas++;
++	//(v0.215.0) Y el estado, igual: Shin Megami Tensei manda 7.800 tandas de cuatro vértices y se volvía a mirar entero en cada una
++	if(!g_puchiTandasSeguidas || (g_puchiLlamadasBuzon != (m_puchiTrasTanda + 1)))
++	{
++		m_puchiCambios++;
++		m_puchiTocado = true;
++	}
++	else
++	{
++		g_puchiTandasJuntas++;
++		m_puchiTocado |= !g_puchiRepetidos;
++	}
 +	m_regsDirty |= (escrito != fin);
++	if(!m_puchiTocado && (escrito != fin) && g_puchiGrupos && PuchiSeguidos()) escrito = PuchiTriangulos(escrito, fin);
 +	uint32 sinDibujo = 0;	//vértices seguidos que no dibujan, con solo sus atributos entre uno y otro
 +	while(escrito != fin)
 +	{
@@ -11412,14 +11438,26 @@ index 7eb9460..e83f4c5 100644
 +			}
 +			//(v0.156.0) Con el estado por poner, los que no dibujan (XYZF3 y XYZ3) tampoco lo necesitan: al tercero seguido es una tanda
 +			//larga y sigue por el bucle. Contarlos no cuesta nada; mirar hacia delante en cada vértice costaba lo que se ahorra
-+			else if((reg & 8) && (++sinDibujo >= 3) && PuchiSinDibujo())
++			//(v0.215.0) Con dos seguidos, si el tercero tampoco dibuja: las tiras normales empiezan justo con dos
++			else if((reg & 8) && ((++sinDibujo >= 3) || (g_puchiGrupos && (sinDibujo == 2) && ((fin - escrito) >= 4) && PuchiEsDescarte(escrito[2].first, escrito[3].first))) && PuchiSinDibujo())
 +			{
 +				sinDibujo = 0;
 +				escrito = PuchiTriangulos(escrito, fin, true);
 +			}
 +			if(!(reg & 8)) sinDibujo = 0;
 +			break;
++		case GS_REG_PRIM:
++			//La misma figura otra vez: lo que hace ProcessPrim con el siguiente vértice
++			if(g_puchiRepetidos && (dato == m_nReg[GS_REG_PRIM]) && !m_pendingPrim && (m_primitiveType == (dato & 7)) &&
++			   ((m_primitiveType == PRIM_TRIANGLESTRIP) || (m_primitiveType == PRIM_TRIANGLE) || (m_primitiveType == PRIM_TRIANGLEFAN)))
++			{
++				m_nVtxCount = 3;
++				m_puchiVale = 0;
++				break;
++			}
++			[[fallthrough]];
 +		default:
++			if(g_puchiRepetidos && PuchiSoloGuarda(reg) && (m_nReg[reg] == dato)) break;
 +			sinDibujo = 0;
 +			m_puchiTocado = true;
 +			m_puchiCambios += PuchiPuedeCambiarPaleta(reg);
@@ -11505,12 +11543,7 @@ index 7eb9460..e83f4c5 100644
 +	{
 +		m_PrimitiveMode <<= m_nReg[(m_nReg[GS_REG_PRMODECONT] & 1) ? GS_REG_PRIM : GS_REG_PRMODE];
 +	}
- 
--	glDisable(GL_BLEND);
--	glDisable(GL_DEPTH_TEST);
--	glDisable(GL_SCISSOR_TEST);
--	glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
--	glDepthMask(GL_FALSE);
++
 +	if(m_drawEnabled && ((reg == GS_REG_XYZ2) || (reg == GS_REG_XYZF2)))
 +	{
 +		if(m_puchiTocado || !m_renderState.isTextureStateValid || !m_renderState.isFramebufferStateValid || !m_renderState.isValid)
@@ -11666,6 +11699,9 @@ index 7eb9460..e83f4c5 100644
 +	//registro, así que se recorren sin apuntar nada y se sigue desde el cuarto por la cola. Los abanicos no: guardan el primero
 +	const bool conSaltos = g_puchiSaltos && (tipo != PRIM_TRIANGLEFAN);
 +	const RegisterWrite* noMirar = escrito;
++	const bool conRepetidos = g_puchiRepetidos;
++	const bool conDescartes = g_puchiGrupos && sinDibujo && (tipo == PRIM_TRIANGLESTRIP);
++	const bool conGrupos = g_puchiGrupos && !sinDibujo && !conUv && (tipo != PRIM_TRIANGLEFAN);
 +	enum : uint32 { ATRIBUTOS = (1 << GS_REG_RGBAQ) | (1 << GS_REG_ST) | (1 << GS_REG_UV) | (1 << GS_REG_FOG), SIN_DIBUJO = (1 << GS_REG_XYZF3) | (1 << GS_REG_XYZ3), MINIMO_SALTO = 6 };
 +
 +	for(; escrito != fin; escrito++)
@@ -11674,8 +11710,303 @@ index 7eb9460..e83f4c5 100644
 +		const uint64 dato = escrito->second;
 +		switch(reg)
 +		{
-+		case GS_REG_RGBAQ:
 +		case GS_REG_ST:
++			if(conGrupos && ((fin - escrito) >= 4))
++			{
++				//(v0.215.0) Casi todo llega en grupos: ST, RGBAQ si cambia, FOG si hay y el vértice. Cada grupo se lee de golpe y se
++				//convierte en su sitio del búfer. Los tres vértices de un triángulo van siempre seguidos, y de los que aún no ha usado
++				//ninguno (sueltos) solo se guardan los dos últimos: los demás se pisan
++				const RegisterWrite* p = escrito;
++				const uint64 colorAntes = m_nReg[GS_REG_RGBAQ], brumaAntes = m_nReg[GS_REG_FOG];
++				uint64 colorQ = colorAntes, bruma = brumaAntes >> 56;
++				bool hayBruma = false;
++				const uint32 habia = 3 - faltan;
++				uint32 hay = habia, puestos = 0, sueltos = 0;	//vértices de esta figura, los leídos aquí y los sin usar
++				const auto convierte = [&](PRIM_VERTEX* v, uint64 posicion, uint64 suColorQ, uint64 suTextura, uint32 suBruma) {
++					const v128_t tal = wasm_i64x2_make(posicion, suColorQ);
++					const v128_t xy = wasm_f32x4_sub(wasm_f32x4_mul(wasm_f32x4_convert_i32x4(wasm_u32x4_extend_low_u16x8(tal)), entre16), origen);
++					wasm_v128_store(v, wasm_i32x4_shuffle(xy, tal, 0, 1, 5, 6));
++					const uint64 st = conTextura ? suTextura : 0;
++					const uint32 q = conTextura ? static_cast<uint32>(suColorQ >> 32) : 0x3F800000;	//1
++					memcpy(&v->s, &st, 8);
++					memcpy(&v->q, &q, 4);
++					if(conNiebla) v->f = niebla[suBruma];
++					else memcpy(&v->f, &nivel, 4);
++				};
++				//Los que ya había: los convertidos son siempre los últimos del búfer
++				if(hay)
++				{
++					const uint32 ultimo = d - base;
++					const uint32 b = (hay == 2) ? cual[1] : cual[2];
++					if(vale[b] && (sitio[b] + 1 == ultimo) && ((hay == 1) || (vale[cual[2]] && (sitio[cual[2]] + 2 == ultimo))))
++					{
++						//Los dos en su sitio
++					}
++					else
++					{
++						sueltos = 1;
++						if((hay == 2) && !(vale[cual[2]] && (sitio[cual[2]] + 1 == ultimo)))
++						{
++							const auto& v = vertice[cual[2]];
++							convierte(d++, v.position, v.rgbaq, v.st, v.fog);
++							sueltos = 2;
++						}
++						const auto& v = vertice[b];
++						convierte(d++, v.position, v.rgbaq, v.st, v.fog);
++					}
++				}
++				const bool tira = tipo == PRIM_TRIANGLESTRIP;
++				while((fin - p) >= 4)
++				{
++					if(p->first != GS_REG_ST) [[unlikely]]
++					{
++						const uint32 otro = p->first;
++						if(otro == GS_REG_PRIM)
++						{
++							if(p->second != prim) break;
++							hay = 0;
++							d -= sueltos;
++							sueltos = 0;
++						}
++						else if(!conRepetidos || !PuchiSoloGuarda(otro) || (m_nReg[otro] != p->second)) break;
++						p++;
++						continue;
++					}
++					uint32 k = 1;
++					uint64 suColorQ = colorQ, suBruma = bruma;
++					if(p[1].first == GS_REG_RGBAQ) [[likely]]
++					{
++						suColorQ = p[1].second;
++						k = 2;
++					}
++					if(p[k].first == GS_REG_FOG)
++					{
++						suBruma = p[k].second >> 56;
++						hayBruma = true;
++						k++;
++					}
++					const uint32 cierra = p[k].first;
++					if((cierra > 15) || !((((1u << GS_REG_XYZF2) | (1u << GS_REG_XYZ2) | SIN_DIBUJO) >> cierra) & 1)) break;
++					uint64 donde = p[k].second;
++					const uint64 textura = p->second;
++					if(!(cierra & 1))
++					{
++						//XYZF: la niebla va arriba. FOG se queda como estaba
++						m_nReg[cierra] = donde;
++						bruma = suBruma;
++						suBruma = donde >> 56;
++						donde &= 0x00FFFFFFFFFFFFFFULL;
++					}
++					else
++					{
++						m_nReg[cierra] = donde;
++						bruma = suBruma;
++					}
++					colorQ = suColorQ;
++					p += k + 1;
++					puestos++;
++					hay++;
++					if((sueltos == 2) && (cierra & 8) && tira)
++					{
++						//Tres seguidos sin dibujar: el primero ya no hace falta
++						wasm_v128_store(d - 2, wasm_v128_load(d - 1));
++						wasm_v128_store(&d[-2].s, wasm_v128_load(&d[-1].s));
++						d--;
++						sueltos = 1;
++					}
++					convierte(d++, donde, suColorQ, textura, static_cast<uint32>(suBruma));
++					if(hay < 3)
++					{
++						sueltos++;
++						continue;
++					}
++					if(!(cierra & 8)) [[likely]]
++					{
++						const uint32 n = d - base;
++						indice[0] = n - 3;
++						indice[1] = n - 2;
++						indice[2] = n - 1;
++						indice += 3;
++						sueltos = 0;
++					}
++					else sueltos++;
++					hay = 2;
++					if(!tira)
++					{
++						hay = 0;
++						d -= sueltos;
++						sueltos = 0;
++					}
++				}
++				if(p != escrito)
++				{
++					//Los que siguen haciendo falta, como los guarda VertexKick: se buscan en lo que ha llegado, desde el último
++					const uint64 uvAhora = m_nReg[GS_REG_UV];
++					const RegisterWrite* q = p;
++					const auto anterior = [&](VERTEX& v) {
++						uint32 r;
++						do
++						{
++							q--;
++							r = q->first;
++						} while((r > 15) || !((((1u << GS_REG_XYZF2) | (1u << GS_REG_XYZ2) | SIN_DIBUJO) >> r) & 1));
++						v.position = (r & 1) ? q->second : (q->second & 0x00FFFFFFFFFFFFFFULL);
++						v.uv = uvAhora;
++						bool faltaSt = true, faltaColor = true, faltaBruma = (r & 1) && hayBruma;
++						v.rgbaq = colorAntes;
++						v.fog = static_cast<uint8>(((r & 1) ? brumaAntes : q->second) >> 56);
++						for(const RegisterWrite* f = q; (f != escrito) && (faltaSt || faltaColor || faltaBruma);)
++						{
++							f--;
++							if((f->first == GS_REG_ST) && faltaSt)
++							{
++								v.st = f->second;
++								faltaSt = false;
++							}
++							else if((f->first == GS_REG_RGBAQ) && faltaColor)
++							{
++								v.rgbaq = f->second;
++								faltaColor = false;
++							}
++							else if((f->first == GS_REG_FOG) && faltaBruma)
++							{
++								v.fog = static_cast<uint8>(f->second >> 56);
++								faltaBruma = false;
++							}
++						}
++					};
++					vale[0] = vale[1] = vale[2] = false;
++					VERTEX ultimoVertice;
++					anterior(ultimoVertice);
++					m_nReg[GS_REG_ST] = ultimoVertice.st;
++					m_nReg[GS_REG_RGBAQ] = colorQ;
++					if(hayBruma) m_nReg[GS_REG_FOG] = bruma << 56;	//solo cuentan los ocho bits de arriba
++					if(hay)
++					{
++						const uint32 cuantos = d - base;
++						if(hay == 2)
++						{
++							if(puestos >= 2) anterior(vertice[cual[2]]);
++							else if(habia == 2) std::swap(cual[1], cual[2]);
++							sitio[cual[2]] = cuantos - 2;
++							vale[cual[2]] = sueltos < 2;
++						}
++						const uint32 b = (hay == 2) ? cual[1] : cual[2];
++						vertice[b] = ultimoVertice;
++						sitio[b] = cuantos - 1;
++						vale[b] = sueltos < 1;
++					}
++					d -= sueltos;
++					faltan = 3 - hay;
++					completo = true;
++					escrito = p - 1;
++					continue;
++				}
++				d -= sueltos;
++			}
++			else if(conDescartes && ((fin - escrito) >= 4))
++			{
++				//(v0.215.0) Con el estado por poner no se puede convertir nada, pero de los que no dibujan solo hacen falta los dos
++				//últimos: se apunta dónde están y se copian al acabar
++				struct CRUDO
++				{
++					const RegisterWrite *st, *xyz;
++					uint64 colorQ, bruma;
++				} a{}, b{};
++				const RegisterWrite* p = escrito;
++				uint64 colorQ = m_nReg[GS_REG_RGBAQ], bruma = m_nReg[GS_REG_FOG];
++				const uint32 habia = 3 - faltan;
++				uint32 hay = habia, puestos = 0;
++				while((fin - p) >= 4)
++				{
++					if(p->first != GS_REG_ST) [[unlikely]]
++					{
++						const uint32 otro = p->first;
++						if(otro == GS_REG_PRIM)
++						{
++							if(p->second != prim) break;
++							hay = 0;
++						}
++						else if(!conRepetidos || !PuchiSoloGuarda(otro) || (m_nReg[otro] != p->second)) break;
++						p++;
++						continue;
++					}
++					uint32 k = 1;
++					uint64 suColorQ = colorQ, suBruma = bruma;
++					if(p[1].first == GS_REG_RGBAQ) [[likely]]
++					{
++						suColorQ = p[1].second;
++						k = 2;
++					}
++					if(p[k].first == GS_REG_FOG)
++					{
++						suBruma = p[k].second;
++						k++;
++					}
++					const uint32 cierra = p[k].first;
++					if((cierra > 15) || !((SIN_DIBUJO >> cierra) & 1)) break;
++					m_nReg[cierra] = p[k].second;
++					colorQ = suColorQ;
++					bruma = suBruma;
++					a = b;
++					b = {p, p + k, colorQ, bruma};
++					p += k + 1;
++					puestos++;
++					if(++hay == 3)
++					{
++						completo = true;
++						hay = 2;
++					}
++				}
++				if(puestos)
++				{
++					const uint64 uvAhora = m_nReg[GS_REG_UV];
++					const auto copia = [&](const CRUDO& c, VERTEX& v) {
++						const bool suNiebla = c.xyz->first == GS_REG_XYZF3;
++						const uint64 donde = c.xyz->second;
++						v.position = suNiebla ? (donde & 0x00FFFFFFFFFFFFFFULL) : donde;
++						v.rgbaq = c.colorQ;
++						v.uv = uvAhora;
++						v.st = c.st->second;
++						v.fog = static_cast<uint8>((suNiebla ? donde : c.bruma) >> 56);
++					};
++					//La figura puede haber empezado de nuevo después: entonces no hace falta ninguno
++					const bool uno = puestos == 1;
++					if(hay == 2)
++					{
++						if(uno)
++						{
++							if(habia == 2)
++							{
++								const uint32 primero = cual[2];
++								cual[2] = cual[1];
++								cual[1] = primero;
++							}
++						}
++						else
++						{
++							copia(a, vertice[cual[2]]);
++							vale[cual[2]] = false;
++						}
++					}
++					if(hay)
++					{
++						const uint32 n = (hay == 2) ? cual[1] : cual[2];
++						copia(b, vertice[n]);
++						vale[n] = false;
++					}
++					else vale[0] = vale[1] = vale[2] = false;
++					m_nReg[GS_REG_ST] = b.st->second;
++					m_nReg[GS_REG_RGBAQ] = colorQ;
++					m_nReg[GS_REG_FOG] = bruma;
++					g_puchiVerticesSaltados += puestos;
++					faltan = 3 - hay;
++					escrito = p - 1;
++					continue;
++				}
++			}
++			[[fallthrough]];
++		case GS_REG_RGBAQ:
 +		case GS_REG_UV:
 +		case GS_REG_FOG:
 +			m_nReg[reg] = dato;
@@ -11755,6 +12086,7 @@ index 7eb9460..e83f4c5 100644
 +			}
 +			break;
 +		default:
++			if(conRepetidos && PuchiSoloGuarda(reg) && (m_nReg[reg] == dato)) continue;
 +			goto fuera;
 +		}
 +		m_nReg[reg] = dato;
@@ -11851,7 +12183,7 @@ index 7eb9460..e83f4c5 100644
  
  void CGSH_OpenGL::WriteRegisterImpl(uint8 nRegister, uint64 nData)
  {
-@@ -1987,6 +7227,7 @@ void CGSH_OpenGL::VertexKick(uint8 nRegister, uint64 nValue)
+@@ -1987,6 +7567,7 @@ void CGSH_OpenGL::VertexKick(uint8 nRegister, uint64 nValue)
  	}
  
  	if(m_nVtxCount == 0) return;
@@ -11859,7 +12191,7 @@ index 7eb9460..e83f4c5 100644
  
  	bool nDrawingKick = (nRegister == GS_REG_XYZ2) || (nRegister == GS_REG_XYZF2);
  	bool nFog = (nRegister == GS_REG_XYZF2) || (nRegister == GS_REG_XYZF3);
-@@ -2023,6 +7264,31 @@ void CGSH_OpenGL::VertexKick(uint8 nRegister, uint64 nValue)
+@@ -2023,6 +7604,31 @@ void CGSH_OpenGL::VertexKick(uint8 nRegister, uint64 nValue)
  			m_PrimitiveMode <<= m_nReg[GS_REG_PRMODE];
  		}
  
@@ -11891,7 +12223,7 @@ index 7eb9460..e83f4c5 100644
  		if(nDrawingKick)
  		{
  			// Fast skip if nothing relevant changed since last draw
-@@ -2060,76 +7326,825 @@ void CGSH_OpenGL::VertexKick(uint8 nRegister, uint64 nValue)
+@@ -2060,76 +7666,825 @@ void CGSH_OpenGL::VertexKick(uint8 nRegister, uint64 nValue)
  			if(needCtx) SetRenderingContext(m_PrimitiveMode);
  		}
  
@@ -12767,7 +13099,7 @@ index 7eb9460..e83f4c5 100644
  	//This is constrained to work only with ps2autotest, will be unconstrained later
  
  	auto bltBuf = make_convertible<BITBLTBUF>(m_nReg[GS_REG_BITBLTBUF]);
-@@ -2176,8 +8191,161 @@ void CGSH_OpenGL::ProcessLocalToHostTransfer()
+@@ -2176,8 +8531,161 @@ void CGSH_OpenGL::ProcessLocalToHostTransfer()
  	delete[] pixels;
  }
  
@@ -12929,7 +13261,7 @@ index 7eb9460..e83f4c5 100644
  	auto bltBuf = make_convertible<BITBLTBUF>(m_nReg[GS_REG_BITBLTBUF]);
  	auto srcFramebufferIterator = std::find_if(m_framebuffers.begin(), m_framebuffers.end(),
  	                                           [&](const FramebufferPtr& framebuffer) {
-@@ -2192,6 +8360,21 @@ void CGSH_OpenGL::ProcessLocalToLocalTransfer()
+@@ -2192,6 +8700,21 @@ void CGSH_OpenGL::ProcessLocalToLocalTransfer()
  
  	bool foundSrc = srcFramebufferIterator != std::end(m_framebuffers);
  	bool foundDest = dstFramebufferIterator != std::end(m_framebuffers);
@@ -12951,7 +13283,7 @@ index 7eb9460..e83f4c5 100644
  
  	if(foundSrc && foundDest)
  	{
-@@ -2200,18 +8383,37 @@ void CGSH_OpenGL::ProcessLocalToLocalTransfer()
+@@ -2200,18 +8723,37 @@ void CGSH_OpenGL::ProcessLocalToLocalTransfer()
  
  		const auto& srcFramebuffer = (*srcFramebufferIterator);
  		const auto& dstFramebuffer = (*dstFramebufferIterator);
@@ -12991,7 +13323,7 @@ index 7eb9460..e83f4c5 100644
  	}
  	else if(foundSrc && !foundDest)
  	{
-@@ -2220,15 +8422,15 @@ void CGSH_OpenGL::ProcessLocalToLocalTransfer()
+@@ -2220,15 +8762,15 @@ void CGSH_OpenGL::ProcessLocalToLocalTransfer()
  
  		auto trxPos = make_convertible<TRXPOS>(m_nReg[GS_REG_TRXPOS]);
  		auto trxReg = make_convertible<TRXREG>(m_nReg[GS_REG_TRXREG]);
@@ -13012,7 +13344,7 @@ index 7eb9460..e83f4c5 100644
  		auto [transferAddress, transferSize] = GsTransfer::GetDstRange(bltBuf, trxReg, trxPos);
  		m_textureCache.InvalidateRange(transferAddress, transferSize);
  
-@@ -2239,8 +8441,13 @@ void CGSH_OpenGL::ProcessLocalToLocalTransfer()
+@@ -2239,8 +8781,13 @@ void CGSH_OpenGL::ProcessLocalToLocalTransfer()
  			{
  				for(uint32 x = 0; x < trxReg.nRRW; x++)
  				{
@@ -13027,7 +13359,7 @@ index 7eb9460..e83f4c5 100644
  				}
  			}
  		}
-@@ -2253,7 +8460,7 @@ void CGSH_OpenGL::ProcessLocalToLocalTransfer()
+@@ -2253,7 +8800,7 @@ void CGSH_OpenGL::ProcessLocalToLocalTransfer()
  
  void CGSH_OpenGL::ProcessClutTransfer(uint32 csa, uint32)
  {
@@ -13036,7 +13368,7 @@ index 7eb9460..e83f4c5 100644
  	m_renderState.isTextureStateValid = false;
  	PalCache_Invalidate(csa);
  }
-@@ -2310,8 +8517,8 @@ Framework::CBitmap CGSH_OpenGL::GetFramebufferImpl(uint64 frameReg)
+@@ -2310,8 +8857,8 @@ Framework::CBitmap CGSH_OpenGL::GetFramebufferImpl(uint64 frameReg)
  	else
  	{
  		glBindFramebuffer(GL_FRAMEBUFFER, framebuffer->m_framebuffer);
@@ -13047,7 +13379,7 @@ index 7eb9460..e83f4c5 100644
  		glBindFramebuffer(GL_FRAMEBUFFER, 0);
  		return imgbuffer;
  	}
-@@ -2397,7 +8604,7 @@ Framework::CBitmap CGSH_OpenGL::GetTextureImpl(uint64 tex0Reg, uint32 maxMip, ui
+@@ -2397,7 +8944,7 @@ Framework::CBitmap CGSH_OpenGL::GetTextureImpl(uint64 tex0Reg, uint32 maxMip, ui
  
  int CGSH_OpenGL::GetFramebufferScale()
  {
@@ -13056,7 +13388,7 @@ index 7eb9460..e83f4c5 100644
  }
  
  const CGSHandler::VERTEX* CGSH_OpenGL::GetInputVertices() const
-@@ -2442,18 +8649,20 @@ void CGSH_OpenGL::SetAlphaTestingEnabled(bool alphaTestingEnabled)
+@@ -2442,18 +8989,20 @@ void CGSH_OpenGL::SetAlphaTestingEnabled(bool alphaTestingEnabled)
  // Framebuffer
  /////////////////////////////////////////////////////////////
  
@@ -13079,7 +13411,7 @@ index 7eb9460..e83f4c5 100644
  	CHECKGLERROR();
  
  	if(multisampled)
-@@ -2461,7 +8670,7 @@ CGSH_OpenGL::CFramebuffer::CFramebuffer(uint32 basePtr, uint32 width, uint32 hei
+@@ -2461,7 +9010,7 @@ CGSH_OpenGL::CFramebuffer::CFramebuffer(uint32 basePtr, uint32 width, uint32 hei
  		//We also need an attachment for multisampled color
  		m_colorBufferMs = Framework::OpenGl::CRenderbuffer::Create();
  		glBindRenderbuffer(GL_RENDERBUFFER, m_colorBufferMs);
@@ -13088,7 +13420,7 @@ index 7eb9460..e83f4c5 100644
  		CHECKGLERROR();
  	}
  
-@@ -2491,28 +8700,187 @@ CGSH_OpenGL::CFramebuffer::CFramebuffer(uint32 basePtr, uint32 width, uint32 hei
+@@ -2491,28 +9040,187 @@ CGSH_OpenGL::CFramebuffer::CFramebuffer(uint32 basePtr, uint32 width, uint32 hei
  	glBindFramebuffer(GL_FRAMEBUFFER, 0);
  }
  
@@ -13282,7 +13614,7 @@ index 7eb9460..e83f4c5 100644
  	framebuffer->m_resolveNeeded = true;
  
  	CHECKGLERROR();
-@@ -2531,7 +8899,7 @@ void CGSH_OpenGL::CommitFramebufferDirtyPages(const FramebufferPtr& framebuffer,
+@@ -2531,7 +9239,7 @@ void CGSH_OpenGL::CommitFramebufferDirtyPages(const FramebufferPtr& framebuffer,
  
  			glActiveTexture(GL_TEXTURE0);
  			glBindTexture(GL_TEXTURE_2D, copyToFbTexture);
@@ -13291,7 +13623,7 @@ index 7eb9460..e83f4c5 100644
  			             0, GL_RGBA, GL_UNSIGNED_BYTE, nullptr);
  			glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
  			glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
-@@ -2548,9 +8916,20 @@ void CGSH_OpenGL::CommitFramebufferDirtyPages(const FramebufferPtr& framebuffer,
+@@ -2548,9 +9256,20 @@ void CGSH_OpenGL::CommitFramebufferDirtyPages(const FramebufferPtr& framebuffer,
  	};
  
  	auto& cachedArea = framebuffer->m_cachedArea;
@@ -13312,7 +13644,7 @@ index 7eb9460..e83f4c5 100644
  	CCopyToFbEnabler copyToFbEnabler;
  	while(cachedArea.HasDirtyPages())
  	{
-@@ -2563,26 +8942,57 @@ void CGSH_OpenGL::CommitFramebufferDirtyPages(const FramebufferPtr& framebuffer,
+@@ -2563,26 +9282,57 @@ void CGSH_OpenGL::CommitFramebufferDirtyPages(const FramebufferPtr& framebuffer,
  		uint32 texWidth = dirtyRect.width * texturePageSize.first;
  		uint32 texHeight = dirtyRect.height * texturePageSize.second;
  
@@ -13374,7 +13706,7 @@ index 7eb9460..e83f4c5 100644
  		copyToFbEnabler.EnableCopyToFb(framebuffer, m_copyToFbTexture);
  
  		((this)->*(m_textureUpdater[framebuffer->m_psm]))(framebuffer->m_basePtr, framebuffer->m_width / 64,
-@@ -2590,19 +9000,28 @@ void CGSH_OpenGL::CommitFramebufferDirtyPages(const FramebufferPtr& framebuffer,
+@@ -2590,19 +9340,28 @@ void CGSH_OpenGL::CommitFramebufferDirtyPages(const FramebufferPtr& framebuffer,
  
  		CopyToFb(
  		    texX, texY, (texX + texWidth), (texY + texHeight),
@@ -13406,7 +13738,7 @@ index 7eb9460..e83f4c5 100644
  {
  	if(!framebuffer->m_resolveNeeded) return;
  
-@@ -2624,22 +9043,23 @@ void CGSH_OpenGL::ResolveFramebufferMultisample(const FramebufferPtr& framebuffe
+@@ -2624,22 +9383,23 @@ void CGSH_OpenGL::ResolveFramebufferMultisample(const FramebufferPtr& framebuffe
  // Depthbuffer
  /////////////////////////////////////////////////////////////
  

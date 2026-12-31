@@ -1,5 +1,16 @@
 # Cambios
 
+## 0.215.0 (31/12/2026)
+
+Menos trabajo del procesador al dibujar en PlayStation 2 y al mandar órdenes a la tarjeta gráfica en GameCube, dentro de lo prioritario para el usuario (bajar el consumo). La imagen no cambia.
+
+- PlayStation 2, vértices por grupos (`PuchiTriangulos` en `GSH_OpenGL.cpp`, `ps2_ajuste` 121): los juegos mandan cada punto en tres o cuatro escrituras, que ahora se leen juntas y van directas al búfer de vértices, y volver a escribir un registro con el valor que ya tiene no obliga a preparar otra vez el dibujo. En instrucciones por imagen, contadas aquí con cuatro capturas y el motor de Chrome: un 10, un 5, un 14 y un 4 % menos.
+- PlayStation 2: comparaciones de memoria con SIMD (`nucleos/memoria/memcmp.c`) y apuntes de uso rehechos con el código nuevo.
+- GameCube, órdenes por ráfagas (`PuchiRafagas` en `CommandProcessor.cpp`, `gc_ajuste` 48): cada 32 bytes que el juego manda a la tarjeta gráfica pasaban por cuatro funciones de Dolphin.
+- GameCube, con el dibujo en el mismo hilo (`PuchiFaltan` en `Fifo.cpp`, `gc_ajuste` 49): los vértices que llegan a trozos ya no se vuelven a intentar cada 32 bytes. Con las dos cosas, un 21 % menos de instrucciones en una grabación y un 5 % en otra, medidas en un solo hilo; con el dibujo en otro hilo, como va F-Zero GX, solo vale la primera.
+- Banco nuevo, `nucleos/ps2/banco/vertices.mjs`: secuencias de vértices al azar, con y sin lo nuevo. Encontró un fallo antes de publicar. Otro, de la primera versión de las ráfagas (pantalla en negro con «Dos hilos» en GameCube), lo encontraron las pruebas de navegador.
+- Medido y descartado: compilar también para velocidad lo que casi no se usa.
+
 ## 0.214.0 (31/12/2026)
 
 Capturas de los juegos en su ficha y «Ratos sueltos» en el plan del año, pedidos por el usuario el 31/12, y las correcciones de una revisión independiente de la v0.196.0 a la v0.213.0.

@@ -13,6 +13,30 @@
 #include <vector>
 #include <cstdio>
 
+// Si dos trozos de memoria son iguales, aquí mismo (v0.215.0): el compilador hacía una llamada a memcmp por cada comparación, también con
+// las de tamaño fijo, y entre los dibujos que esperan se hacen muchas por cada uno que llega
+[[gnu::always_inline]] static inline bool Iguales(const void* a, const void* b, size_t n)
+{
+	const auto *x = static_cast<const unsigned char*>(a), *y = static_cast<const unsigned char*>(b);
+	for(; n >= 16; n -= 16, x += 16, y += 16)
+	{
+		if(wasm_v128_any_true(wasm_v128_xor(wasm_v128_load(x), wasm_v128_load(y)))) return false;
+	}
+	for(; n >= 4; n -= 4, x += 4, y += 4)
+	{
+		uint32_t i, j;
+		__builtin_memcpy(&i, x, 4);
+		__builtin_memcpy(&j, y, 4);
+		if(i != j) return false;
+	}
+	for(; n; n--, x++, y++)
+	{
+		if(*x != *y) return false;
+	}
+	return true;
+}
+
+
 //La traza del reproductor de capturas (GSH_OpenGL.cpp): con ella, por qué se corta cada pasada
 extern FILE* g_puchiTraza;
 
@@ -299,7 +323,7 @@ namespace PuchiGl
 	template <typename T, size_t N>
 	static bool Cambia(T (&tiene)[N], const T (&quiere)[N])
 	{
-		if(!memcmp(tiene, quiere, sizeof(tiene))) return false;
+		if(Iguales(tiene, quiere, sizeof(tiene))) return false;
 		memcpy(tiene, quiere, sizeof(tiene));
 		return true;
 	}
@@ -331,7 +355,7 @@ namespace PuchiGl
 			if(i == UNIDAD_SUBIDAS || (i >= UNIDAD_PAREJA && !s_quiere.texturas[i])) continue;
 			PonerTextura(i, s_quiere.texturas[i]);
 			auto* t = s_deUnidad[i];
-			if(!t || !memcmp(t->tiene, t->quiere, sizeof(t->tiene))) continue;
+			if(!t || Iguales(t->tiene, t->quiere, sizeof(t->tiene))) continue;
 			EnUnidad(i);
 			for(int j = 0; j < T_CUANTOS; j++)
 				if(Cambia(t->tiene[j], t->quiere[j])) Apuntar(O_TEX_PARAM, T_NOMBRES[j], t->quiere[j]);
@@ -457,7 +481,7 @@ namespace PuchiGl
 	void Parametros(u32 bloque, const void* datos, u32 tam)
 	{
 		auto& b = s_bloques[bloque];
-		if(b.tam == tam && !memcmp(b.datos, datos, tam)) return;
+		if(b.tam == tam && Iguales(b.datos, datos, tam)) return;
 		b.tam = tam;
 		memcpy(b.datos, datos, tam);
 		b.nuevo = true;
@@ -471,7 +495,7 @@ namespace PuchiGl
 			b.nuevo = false;
 			u32 desde = NADA;
 			for(auto& a : b.antes)
-				if(a.desde != NADA && a.tam == b.tam && !memcmp(s_parametros + a.desde, b.datos, b.tam)) desde = a.desde;
+				if(a.desde != NADA && a.tam == b.tam && Iguales(s_parametros + a.desde, b.datos, b.tam)) desde = a.desde;
 			if(desde == NADA)
 			{
 				desde = (s_finParametros + s_alinear - 1) / s_alinear * s_alinear;
@@ -570,13 +594,13 @@ namespace PuchiGl
 	}
 	static bool MismoSitio(const Estado& a, const Estado& b)
 	{
-		return a.fbDibujo == b.fbDibujo && a.vao == b.vao && !memcmp(a.viewport, b.viewport, sizeof(a.viewport)) && !memcmp(a.scissor, b.scissor, sizeof(a.scissor)) &&
+		return a.fbDibujo == b.fbDibujo && a.vao == b.vao && Iguales(a.viewport, b.viewport, sizeof(a.viewport)) && Iguales(a.scissor, b.scissor, sizeof(a.scissor)) &&
 		       a.caps[2] == b.caps[2] && a.caps[3] == b.caps[3];
 	}
 	static bool MismoEstado(const Estado& a, const Estado& b)
 	{
-		if(a.programa != b.programa || a.color != b.color || a.z != b.z || a.zFunc != b.zFunc || memcmp(a.caps, b.caps, sizeof(a.caps)) || memcmp(a.texturas, b.texturas, sizeof(a.texturas))) return false;
-		return !a.caps[0] || (!memcmp(a.mezcla, b.mezcla, sizeof(a.mezcla)) && !memcmp(a.mezclaEq, b.mezclaEq, sizeof(a.mezclaEq)) && !memcmp(a.mezclaColor, b.mezclaColor, sizeof(a.mezclaColor)));
+		if(a.programa != b.programa || a.color != b.color || a.z != b.z || a.zFunc != b.zFunc || !Iguales(a.caps, b.caps, sizeof(a.caps)) || !Iguales(a.texturas, b.texturas, sizeof(a.texturas))) return false;
+		return !a.caps[0] || (Iguales(a.mezcla, b.mezcla, sizeof(a.mezcla)) && Iguales(a.mezclaEq, b.mezclaEq, sizeof(a.mezclaEq)) && Iguales(a.mezclaColor, b.mezclaColor, sizeof(a.mezclaColor)));
 	}
 	//Lo que quiere Play! ahora, para volver a ponerlo después de dibujar lo que esperaba
 	struct Ahora
@@ -692,9 +716,9 @@ namespace PuchiGl
 	{
 		if(m.suma != suma || !MismoEstado(m.estado, s_quiere)) return false;
 		for(u32 k = 0; k < 2; k++)
-			if(m.tam[k] != s_bloques[k].tam || memcmp(m.bloques[k], s_bloques[k].datos, m.tam[k])) return false;
+			if(m.tam[k] != s_bloques[k].tam || !Iguales(m.bloques[k], s_bloques[k].datos, m.tam[k])) return false;
 		for(u32 k = 0; k < UNIDADES; k++)
-			if(s_deUnidad[k] && memcmp(m.parametros[k], s_deUnidad[k]->quiere, sizeof(m.parametros[k]))) return false;
+			if(s_deUnidad[k] && !Iguales(m.parametros[k], s_deUnidad[k]->quiere, sizeof(m.parametros[k]))) return false;
 		return true;
 	}
 	static void EnlazarIndices()
@@ -860,12 +884,12 @@ namespace PuchiGl
 		if(igual)
 		{
 			for(u32 i = 0; i < cuantos; i++)
-				if(memcmp(base + i * paso, vertices + i * paso, PUNTO)) return false;
+				if(!Iguales(base + i * paso, vertices + i * paso, PUNTO)) return false;
 		}
 		else
 		{
 			for(u32 i = 0; i < n; i++)
-				if(memcmp(s_vertices + deBase[i] * paso, vertices + indices[i] * paso, PUNTO)) return false;
+				if(!Iguales(s_vertices + deBase[i] * paso, vertices + indices[i] * paso, PUNTO)) return false;
 		}
 		if(t.nivel == 0)
 		{
@@ -880,9 +904,9 @@ namespace PuchiGl
 		const auto iguales = [&]() {
 			if(!ultima || ultima->modo != modo || ultima->indices.empty() != !n || !MismoEstado(ultima->estado, s_quiere)) return false;
 			for(u32 k = 0; k < 2; k++)
-				if(ultima->tam[k] != s_bloques[k].tam || memcmp(ultima->bloques[k], s_bloques[k].datos, s_bloques[k].tam)) return false;
+				if(ultima->tam[k] != s_bloques[k].tam || !Iguales(ultima->bloques[k], s_bloques[k].datos, s_bloques[k].tam)) return false;
 			for(u32 k = 0; k < UNIDADES; k++)
-				if(s_deUnidad[k] && memcmp(ultima->parametros[k], s_deUnidad[k]->quiere, sizeof(ultima->parametros[k]))) return false;
+				if(s_deUnidad[k] && !Iguales(ultima->parametros[k], s_deUnidad[k]->quiere, sizeof(ultima->parametros[k]))) return false;
 			return true;
 		};
 		if(!iguales())
@@ -1541,7 +1565,7 @@ namespace PuchiGl
 			if(!p.tapa || marco->second.textura == q.texturas[0] || fb == s_principal || area * 2 >= s_areaPrincipal || q.caps[0] || q.color != 15 ||
 			   (q.caps[1] && (q.z || q.zFunc != GL_ALWAYS))) break;
 			bool sigue = s_nPares && s_nPares < CELDAS && fb == s_fbIda && marco->second.textura == s_texIda && q.texturas[0] == s_texLee &&
-			             !memcmp(caja, s_cajaIda, sizeof(caja));
+			             Iguales(caja, s_cajaIda, sizeof(caja));
 			Deuda nuevo;
 			if(sigue && s_texLee == s_texVuelta)
 			{
@@ -1638,7 +1662,7 @@ namespace PuchiGl
 		{
 			const auto& e = s_esperas[0].tanda.estado;
 			//Y con la misma proyección (lo primero de los parámetros de los vértices), para comparar sus posiciones
-			if(memcmp(s_esperas[0].tanda.bloques[0], s_bloques[0].datos, 64) || e.fbDibujo != s_quiere.fbDibujo || memcmp(e.viewport, s_quiere.viewport, sizeof(e.viewport)) || s_nEsperas >= MAXIMO_ESPERAS || s_bytesEsperas > MAXIMO_BYTES_ESPERAS) SoltarTodo();
+			if(!Iguales(s_esperas[0].tanda.bloques[0], s_bloques[0].datos, 64) || e.fbDibujo != s_quiere.fbDibujo || !Iguales(e.viewport, s_quiere.viewport, sizeof(e.viewport)) || s_nEsperas >= MAXIMO_ESPERAS || s_bytesEsperas > MAXIMO_BYTES_ESPERAS) SoltarTodo();
 			if(!copia && !s_nEsperas) return false;
 		}
 		//Las cuentas, de dos en dos y de cuatro en cuatro (v0.156.0): pmin y pmax hacen lo mismo que std::min y std::max, también con

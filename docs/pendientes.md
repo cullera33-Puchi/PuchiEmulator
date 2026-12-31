@@ -18,7 +18,7 @@ Lista viva, pedida el 31/12/2026. Lo que se confirma se quita de aquí y queda e
 
 | Qué | Para qué |
 | --- | --- |
-| F-Zero GX y Jak and Daxter o Gran Turismo 4, un rato largo (v0.213.0 o posterior) | Cuánto baja el trabajo y el calor con los núcleos nuevos |
+| F-Zero GX y Jak and Daxter o Gran Turismo 4, un rato largo (v0.215.0 o posterior) | Cuánto baja el trabajo y el calor con los núcleos nuevos |
 | Un juego de rol de GBA, Super Nintendo o DS (v0.206.0 o posterior) | Medir el ahorro con la imagen quieta |
 | Cerrar varios juegos de PlayStation 2 seguidos (v0.204.0 o posterior) | Que el hilo se cierre siempre |
 | Super Smash Bros. de 3DS en los menús, con un guardado rápido donde se note el tirón | Las lecturas de la pantalla |
@@ -42,4 +42,5 @@ Lista viva, pedida el 31/12/2026. Lo que se confirma se quita de aquí y queda e
 
 - Seguir bajando el consumo de PlayStation 2 y GameCube, que es lo prioritario; después Nintendo 64 y PSP.
 - Persona 4 Golden: seguir cuando el usuario juegue más.
+- SingStar de PlayStation 2 con el micro del iPhone (pedido el 31/12): Play! no imita sus micros USB. Primero, que el usuario abra el juego, diga hasta dónde llega y mande el registro; si pasa de los menús, imitar los micros y pasarles el sonido del iPhone (`getUserMedia`, un solo cantante, auriculares con cable y retraso ajustable). Esfuerzo medio.
 - Leve: elegir la plataforma con el mando en la ficha de un juego de fuera, y la cola del filtro de sonido de PS Vita.

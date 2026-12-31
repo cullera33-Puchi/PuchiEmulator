@@ -1,5 +1,14 @@
 [
   {
+    "version": "0.215.0",
+    "fecha": "31/12/2026",
+    "cambios": [
+      "PlayStation 2: menos trabajo para el iPhone al dibujar, en todos los juegos. La imagen es la misma.",
+      "GameCube: menos trabajo al mandar cada imagen a la tarjeta gráfica, sobre todo en los juegos que dibujan en un solo hilo.",
+      "No hay opciones nuevas ni que tocar nada: si puedes, manda el registro después de un rato largo de juego."
+    ]
+  },
+  {
     "version": "0.214.0",
     "fecha": "31/12/2026",
     "cambios": [

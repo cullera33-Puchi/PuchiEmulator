@@ -3855,6 +3855,34 @@ index 188882c..7359ea3 100644
    return static_cast<GCPad*>(s_config.GetController(pad_num))->GetInput();
  }
  
+diff --git a/Source/Core/Core/HW/GPFifo.cpp b/Source/Core/Core/HW/GPFifo.cpp
+index 0de434b..8b863cf 100644
+--- a/Source/Core/Core/HW/GPFifo.cpp
++++ b/Source/Core/Core/HW/GPFifo.cpp
+@@ -89,8 +89,11 @@ void GPFifoManager::UpdateGatherPipe()
+   auto& processor_interface = system.GetProcessorInterface();
+ 
+   size_t pipe_count = GetGatherPipeCount();
+-  size_t processed;
+-  for (processed = 0; pipe_count >= GATHER_PIPE_SIZE; processed += GATHER_PIPE_SIZE)
++  // PuchiEmulator (v0.215.0): los envíos en los que no cambia nada, de una vez
++  size_t processed = system.GetCommandProcessor().PuchiRafagas(m_gather_pipe, static_cast<u32>(pipe_count / GATHER_PIPE_SIZE)) *
++                     GATHER_PIPE_SIZE;
++  pipe_count -= processed;
++  for (; pipe_count >= GATHER_PIPE_SIZE; processed += GATHER_PIPE_SIZE)
+   {
+     // copy the GatherPipe
+     memory.CopyToEmu(processor_interface.m_fifo_cpu_write_pointer, m_gather_pipe + processed,
+@@ -107,7 +110,8 @@ void GPFifoManager::UpdateGatherPipe()
+   }
+ 
+   // move back the spill bytes
+-  memmove(m_gather_pipe, m_gather_pipe + processed, pipe_count);
++  if (pipe_count)
++    memmove(m_gather_pipe, m_gather_pipe + processed, pipe_count);
+   SetGatherPipeCount(pipe_count);
+ }
+ 
 diff --git a/Source/Core/Core/HW/VideoInterface.cpp b/Source/Core/Core/HW/VideoInterface.cpp
 index 42e0f35..2e02985 100644
 --- a/Source/Core/Core/HW/VideoInterface.cpp
@@ -8210,18 +8238,29 @@ index 659dcf6..62a9f97 100644
    VertexLoader_Color.cpp
    VertexLoader_Color.h
 diff --git a/Source/Core/VideoCommon/CommandProcessor.cpp b/Source/Core/VideoCommon/CommandProcessor.cpp
-index 1dbf466..c590661 100644
+index 1dbf466..7b6ca9e 100644
 --- a/Source/Core/VideoCommon/CommandProcessor.cpp
 +++ b/Source/Core/VideoCommon/CommandProcessor.cpp
-@@ -17,6 +17,7 @@
+@@ -4,6 +4,7 @@
+ #include "VideoCommon/CommandProcessor.h"
+ 
+ #include <atomic>
++#include <cstring>
+ #include <fmt/format.h>
+ 
+ #include "Common/Assert.h"
+@@ -15,8 +16,10 @@
+ #include "Core/CoreTiming.h"
+ #include "Core/HW/GPFifo.h"
  #include "Core/HW/MMIO.h"
++#include "Core/HW/Memmap.h"
  #include "Core/HW/ProcessorInterface.h"
  #include "Core/PowerPC/PowerPC.h"
 +#include "Core/Puchi.h"
  #include "Core/System.h"
  #include "VideoCommon/Fifo.h"
  
-@@ -92,6 +93,10 @@ void CommandProcessorManager::DoState(PointerWrap& p)
+@@ -92,6 +95,10 @@ void CommandProcessorManager::DoState(PointerWrap& p)
  
    p.Do(m_interrupt_set);
    p.Do(m_interrupt_waiting);
@@ -8232,7 +8271,7 @@ index 1dbf466..c590661 100644
  }
  
  static inline void WriteHigh(std::atomic<u32>& reg, u16 highbits)
-@@ -194,6 +199,9 @@ void CommandProcessorManager::RegisterMMIO(MMIO::Mapping* mmio, u32 base)
+@@ -194,6 +201,9 @@ void CommandProcessorManager::RegisterMMIO(MMIO::Mapping* mmio, u32 base)
                     auto& cp = system_.GetCommandProcessor();
                     system_.GetFifo().SyncGPUForRegisterAccess();
                     cp.SetCpStatusRegister();
@@ -8242,7 +8281,7 @@ index 1dbf466..c590661 100644
                     return cp.m_cp_status_reg.Hex;
                   }),
                   MMIO::InvalidWrite<u16>());
-@@ -226,7 +234,9 @@ void CommandProcessorManager::RegisterMMIO(MMIO::Mapping* mmio, u32 base)
+@@ -226,7 +236,9 @@ void CommandProcessorManager::RegisterMMIO(MMIO::Mapping* mmio, u32 base)
                   MMIO::DirectWrite<u16>(&m_unk_0a_reg, 0x00FF));
  
    // Some MMIOs have different handlers for single core vs. dual core mode.
@@ -8253,7 +8292,63 @@ index 1dbf466..c590661 100644
    MMIO::ReadHandlingMethod<u16>* fifo_rw_distance_lo_r;
    if (is_on_thread)
    {
-@@ -439,6 +449,9 @@ bool CommandProcessorManager::IsInterruptWaiting() const
+@@ -336,6 +348,55 @@ void CommandProcessorManager::RegisterMMIO(MMIO::Mapping* mmio, u32 base)
+   mmio->Register(base | FIFO_READ_POINTER_HI, fifo_read_hi_r, fifo_read_hi_w);
+ }
+ 
++// PuchiEmulator (v0.215.0): cada 32 bytes de órdenes pasaban por GatherPipeBursted, RunGpu y CopyToEmu enteros, unas
++// 300 instrucciones, casi siempre para no cambiar nada. Aquí se hace solo lo que cambia: los bytes, el puntero y la
++// distancia. Al primer envío en el que cambie una marca, haya una interrupción o la GPU tenga que trabajar, se para antes
++// de tocar nada y sigue el camino de siempre. Solo con la tubería en manos de este hilo (PuchiNadaQueHacer), así que las
++// cuentas van sin operaciones atómicas. Devuelve los envíos hechos (gc_ajuste 48)
++bool g_puchi_rafagas = true;
++u32 CommandProcessorManager::PuchiRafagas(const u8* datos, u32 cuantos)
++{
++  const auto llano = [](std::atomic<u32>& x) -> u32& { return reinterpret_cast<u32&>(x); };
++  auto& gpu = m_system.GetFifo();
++  // Con el hilo de dibujo de Dolphin leyendo la cola a la vez, nada de aquí vale: ni mirar ni volver a escribir la cuenta
++  if (!g_puchi_rafagas || !m_cp_ctrl_reg.GPLinkEnable || !m_cp_ctrl_reg.GPReadEnable || !gpu.PuchiNadaQueHacer(0))
++    return 0;
++  auto& pi = m_system.GetProcessorInterface();
++  u32 puntero = llano(m_fifo.CPWritePointer);
++  const u32 base = llano(m_fifo.CPBase), fin = llano(m_fifo.CPEnd);
++  if (pi.m_fifo_cpu_write_pointer != puntero || pi.m_fifo_cpu_base != base || pi.m_fifo_cpu_end != fin)
++    return 0;
++  const bool baja = llano(m_fifo.bFF_LoWatermark) != 0;
++  if (llano(m_fifo.bFF_HiWatermark) != 0)
++    return 0;
++  const bool aviso = (llano(m_fifo.bFF_Breakpoint) && llano(m_fifo.bFF_BPInt)) ||
++                     (baja && llano(m_fifo.bFF_LoWatermarkInt));
++  if (aviso != m_interrupt_set.IsSet())
++    return 0;
++  auto& memoria = m_system.GetMemory();
++  u8* const ram = memoria.GetRAM();
++  const u32 tam = memoria.GetRamSizeReal();
++  u32 distancia = llano(m_fifo.CPReadWriteDistance), hechos = 0;
++  for (; hechos < cuantos; hechos++)
++  {
++    const u32 sitio = puntero & 0x3FFFFFFF;
++    if (distancia > m_fifo.CPHiWatermark || (distancia < m_fifo.CPLoWatermark) != baja ||
++        sitio + GPFifo::GATHER_PIPE_SIZE > tam ||
++        !gpu.PuchiNadaQueHacer(distancia + GPFifo::GATHER_PIPE_SIZE))
++      break;
++    std::memcpy(ram + sitio, datos, GPFifo::GATHER_PIPE_SIZE);
++    datos += GPFifo::GATHER_PIPE_SIZE;
++    puntero = puntero == fin ? base : puntero + GPFifo::GATHER_PIPE_SIZE;
++    distancia += GPFifo::GATHER_PIPE_SIZE;
++  }
++  if (!hechos)
++    return 0;
++  pi.m_fifo_cpu_write_pointer = puntero;
++  llano(m_fifo.CPWritePointer) = puntero;
++  llano(m_fifo.CPReadWriteDistance) = distancia;
++  return hechos;
++}
++
+ void CommandProcessorManager::GatherPipeBursted()
+ {
+   SetCPStatusFromCPU();
+@@ -439,6 +500,9 @@ bool CommandProcessorManager::IsInterruptWaiting() const
    return m_interrupt_waiting.IsSet();
  }
  
@@ -8263,7 +8358,7 @@ index 1dbf466..c590661 100644
  void CommandProcessorManager::SetCPStatusFromGPU()
  {
    // breakpoint
-@@ -495,7 +508,7 @@ void CommandProcessorManager::SetCPStatusFromGPU()
+@@ -495,7 +559,7 @@ void CommandProcessorManager::SetCPStatusFromGPU()
    if (interrupt != m_interrupt_set.IsSet() && !m_interrupt_waiting.IsSet())
    {
      const u64 userdata = interrupt ? 1 : 0;
@@ -8272,7 +8367,7 @@ index 1dbf466..c590661 100644
      {
        if (!interrupt || bpInt || undfInt || ovfInt)
        {
-@@ -506,6 +519,9 @@ void CommandProcessorManager::SetCPStatusFromGPU()
+@@ -506,6 +570,9 @@ void CommandProcessorManager::SetCPStatusFromGPU()
      }
      else
      {
@@ -8282,7 +8377,7 @@ index 1dbf466..c590661 100644
        UpdateInterrupts(userdata);
      }
    }
-@@ -533,7 +549,7 @@ void CommandProcessorManager::SetCPStatusFromCPU()
+@@ -533,7 +600,7 @@ void CommandProcessorManager::SetCPStatusFromCPU()
    if (interrupt != m_interrupt_set.IsSet() && !m_interrupt_waiting.IsSet())
    {
      const u64 userdata = interrupt ? 1 : 0;
@@ -8291,6 +8386,28 @@ index 1dbf466..c590661 100644
      {
        if (!interrupt || bpInt || undfInt || ovfInt)
        {
+diff --git a/Source/Core/VideoCommon/CommandProcessor.h b/Source/Core/VideoCommon/CommandProcessor.h
+index 976592c..66cbcf3 100644
+--- a/Source/Core/VideoCommon/CommandProcessor.h
++++ b/Source/Core/VideoCommon/CommandProcessor.h
+@@ -159,6 +159,8 @@ constexpr u32 GetPhysicalAddressMask(bool is_wii)
+   return is_wii ? 0x1fffffff : 0x03ffffff;
+ }
+ 
++extern bool g_puchi_rafagas;  // PuchiEmulator (v0.215.0)
++
+ class CommandProcessorManager
+ {
+ public:
+@@ -172,6 +174,8 @@ public:
+   void SetCPStatusFromGPU();
+   void SetCPStatusFromCPU();
+   void GatherPipeBursted();
++  // PuchiEmulator (v0.215.0): los envíos de 32 bytes en los que no cambia nada, sin repetir las comprobaciones
++  u32 PuchiRafagas(const u8* datos, u32 cuantos);
+   void UpdateInterrupts(u64 userdata);
+   void UpdateInterruptsFromVideoBackend(u64 userdata);
+ 
 diff --git a/Source/Core/VideoCommon/DriverDetails.cpp b/Source/Core/VideoCommon/DriverDetails.cpp
 index 3027aab..6fe54ed 100644
 --- a/Source/Core/VideoCommon/DriverDetails.cpp
@@ -8372,7 +8489,7 @@ index 2c02d2f..7d41379 100644
      framebuffer_manager->PokeEFBDepth(x, y, depth);
    });
 diff --git a/Source/Core/VideoCommon/Fifo.cpp b/Source/Core/VideoCommon/Fifo.cpp
-index d396d31..a493c9b 100644
+index d396d31..ec421f6 100644
 --- a/Source/Core/VideoCommon/Fifo.cpp
 +++ b/Source/Core/VideoCommon/Fifo.cpp
 @@ -1,8 +1,11 @@
@@ -8468,7 +8585,16 @@ index d396d31..a493c9b 100644
      {
        // That will sync us up to the last 32 bytes, so this short region
        // of FIFO would have to point to a 2MB display list or something.
-@@ -241,11 +259,166 @@ void FifoManager::ReadDataFromFifo(u32 read_ptr)
+@@ -237,15 +255,174 @@ void FifoManager::ReadDataFromFifo(u32 read_ptr)
+   }
+   // Copy new video instructions to m_video_buffer for future use in rendering the new picture
+   auto& memory = m_system.GetMemory();
+-  memory.CopyFromEmu(m_video_buffer_write_ptr, read_ptr, GPFifo::GATHER_PIPE_SIZE);
++  // PuchiEmulator (v0.215.0): de la RAM, sin buscar cada vez el sitio
++  if (const u32 sitio = read_ptr & 0x3FFFFFFF; sitio + GPFifo::GATHER_PIPE_SIZE <= memory.GetRamSizeReal())
++    std::memcpy(m_video_buffer_write_ptr, memory.GetRAM() + sitio, GPFifo::GATHER_PIPE_SIZE);
++  else
++    memory.CopyFromEmu(m_video_buffer_write_ptr, read_ptr, GPFifo::GATHER_PIPE_SIZE);
    m_video_buffer_write_ptr += GPFifo::GATHER_PIPE_SIZE;
  }
  
@@ -8637,7 +8763,7 @@ index d396d31..a493c9b 100644
    {
      // We can't wrap around while the GPU is working on the data.
      // This should be very rare due to the reset in SyncGPU.
-@@ -253,29 +426,40 @@ void FifoManager::ReadDataFromFifoOnCPU(u32 read_ptr)
+@@ -253,29 +430,40 @@ void FifoManager::ReadDataFromFifoOnCPU(u32 read_ptr)
      if (!m_gpu_mainloop.IsRunning())
      {
        // GPU is shutting down, so the next asserts may fail
@@ -8687,7 +8813,7 @@ index d396d31..a493c9b 100644
  }
  
  void FifoManager::ResetVideoBuffer()
-@@ -294,6 +478,17 @@ void FifoManager::RunGpuLoop()
+@@ -294,6 +482,17 @@ void FifoManager::RunGpuLoop()
  {
    m_gpu_mainloop.Run(
        [this] {
@@ -8705,7 +8831,7 @@ index d396d31..a493c9b 100644
          // Run events from the CPU thread.
          AsyncRequests::GetInstance()->PullEvents();
  
-@@ -400,6 +595,11 @@ void FifoManager::FlushGpu()
+@@ -400,6 +599,11 @@ void FifoManager::FlushGpu()
    if (!m_system.IsDualCoreMode() || m_use_deterministic_gpu_thread)
      return;
  
@@ -8717,7 +8843,24 @@ index d396d31..a493c9b 100644
    m_gpu_mainloop.Wait();
  }
  
-@@ -433,14 +633,37 @@ void FifoManager::RunGpu()
+@@ -417,6 +621,16 @@ bool AtBreakpoint(Core::System& system)
+           fifo.CPBreakpoint.load(std::memory_order_relaxed));
+ }
+ 
++// PuchiEmulator (v0.215.0): si RunGpu no va a hacer nada con esos bytes en la tubería
++bool FifoManager::PuchiNadaQueHacer(u32 distancia) const
++{
++  if (m_syncing_suspended)
++    return false;
++  if (!m_use_deterministic_gpu_thread && m_system.IsDualCoreMode())
++    return false;
++  return distancia < PUCHI_TOPE_TUBERIA || !PuchiOrden();
++}
++
+ void FifoManager::RunGpu()
+ {
+   const bool is_dual_core = m_system.IsDualCoreMode();
+@@ -433,17 +647,81 @@ void FifoManager::RunGpu()
      if (m_syncing_suspended)
      {
        m_syncing_suspended = false;
@@ -8742,6 +8885,46 @@ index d396d31..a493c9b 100644
    }
  }
  
++// PuchiEmulator (v0.215.0): los bytes que faltan para tener entera la tanda de vértices que está a medias en el búfer, o 0
++bool g_puchi_seguidos = true;
++u32 FifoManager::PuchiFaltan() const
++{
++  const u8* const p = m_video_buffer_read_ptr;
++  const size_t hay = m_video_buffer_write_ptr.load(std::memory_order_relaxed) - p;
++  if (!g_puchi_seguidos || hay < 3 || p[0] < static_cast<u8>(OpcodeDecoder::Opcode::GX_PRIMITIVE_START) ||
++      p[0] > static_cast<u8>(OpcodeDecoder::Opcode::GX_PRIMITIVE_END))
++    return 0;
++  const u32 vertice =
++      VertexLoaderManager::RefreshLoader<false>(p[0] & OpcodeDecoder::GX_VAT_MASK)->m_vertex_size;
++  const size_t entera = 3 + size_t(Common::swap16(p + 1)) * vertice;
++  return entera > hay ? static_cast<u32>(entera - hay) : 0;
++}
++
++// Los trozos seguidos de la cola que hacen falta y no la completan, de una vez. 0 si hay que ir de uno en uno
++u32 FifoManager::PuchiCopiarSeguidos(u32 faltan)
++{
++  constexpr u32 T = GPFifo::GATHER_PIPE_SIZE;
++  auto& fifo = m_system.GetCommandProcessor().GetFifo();
++  if (fifo.bFF_BPEnable.load(std::memory_order_relaxed))
++    return 0;
++  auto& memory = m_system.GetMemory();
++  const u32 leo = fifo.CPReadPointer.load(std::memory_order_relaxed);
++  const u32 fin = fifo.CPEnd.load(std::memory_order_relaxed);
++  const u32 sitio = leo & 0x3FFFFFFF;
++  if (leo >= fin || sitio >= memory.GetRamSizeReal())
++    return 0;
++  // El último, el que la completa, por el camino de siempre
++  const u32 bytes = std::min({(faltan - 1) / T * T, fifo.CPReadWriteDistance.load(std::memory_order_relaxed) / T * T,
++                              (fin - leo) / T * T, (memory.GetRamSizeReal() - sitio) / T * T});
++  if (!bytes || bytes > static_cast<size_t>(m_video_buffer + FIFO_SIZE - m_video_buffer_write_ptr))
++    return 0;
++  std::memcpy(m_video_buffer_write_ptr, memory.GetRAM() + sitio, bytes);
++  m_video_buffer_write_ptr += bytes;
++  fifo.CPReadPointer.store(leo + bytes, std::memory_order_relaxed);
++  fifo.CPReadWriteDistance.fetch_sub(bytes, std::memory_order_relaxed);
++  return bytes;
++}
++
  int FifoManager::RunGpuOnCpu(int ticks)
  {
 +#ifdef __EMSCRIPTEN__
@@ -8757,7 +8940,11 @@ index d396d31..a493c9b 100644
    auto& command_processor = m_system.GetCommandProcessor();
    auto& fifo = command_processor.GetFifo();
    bool reset_simd_state = false;
-@@ -451,8 +674,26 @@ int FifoManager::RunGpuOnCpu(int ticks)
++  u32 puchi_faltan = m_use_deterministic_gpu_thread ? 0 : PuchiFaltan();
+   int available_ticks = int(ticks * m_config_sync_gpu_overclock) + m_sync_ticks.load();
+   while (fifo.bFF_GPReadEnable.load(std::memory_order_relaxed) &&
+          fifo.CPReadWriteDistance.load(std::memory_order_relaxed) && !AtBreakpoint(m_system) &&
+@@ -451,8 +729,26 @@ int FifoManager::RunGpuOnCpu(int ticks)
    {
      if (m_use_deterministic_gpu_thread)
      {
@@ -8786,7 +8973,30 @@ index d396d31..a493c9b 100644
      }
      else
      {
-@@ -483,6 +724,8 @@ int FifoManager::RunGpuOnCpu(int ticks)
+@@ -462,11 +758,22 @@ int FifoManager::RunGpuOnCpu(int ticks)
+         Common::FPU::LoadDefaultSIMDState();
+         reset_simd_state = true;
+       }
++      // PuchiEmulator (v0.215.0): a una tanda de vértices que llega a trozos le pueden faltar miles de bytes, y se volvía a
++      // empezar a leer con cada 32. Los que faltan se copian de una vez, sin intentarlo hasta que esté entera: a medias no
++      // hace nada ni cuesta ciclos, así que la cuenta es la misma (gc_ajuste 49)
++      if (puchi_faltan > GPFifo::GATHER_PIPE_SIZE)
++      {
++        const u32 copiados = PuchiCopiarSeguidos(puchi_faltan);
++        puchi_faltan -= copiados;
++        if (copiados)
++          continue;
++      }
+       ReadDataFromFifo(fifo.CPReadPointer.load(std::memory_order_relaxed));
+       u32 cycles = 0;
+       m_video_buffer_read_ptr = OpcodeDecoder::RunFifo(
+           DataReader(m_video_buffer_read_ptr, m_video_buffer_write_ptr), &cycles);
+       available_ticks -= cycles;
++      puchi_faltan = PuchiFaltan();
+     }
+ 
+     if (fifo.CPReadPointer.load(std::memory_order_relaxed) ==
+@@ -483,6 +790,8 @@ int FifoManager::RunGpuOnCpu(int ticks)
      fifo.CPReadWriteDistance.fetch_sub(GPFifo::GATHER_PIPE_SIZE, std::memory_order_relaxed);
    }
  
@@ -8795,7 +9005,7 @@ index d396d31..a493c9b 100644
    command_processor.SetCPStatusFromGPU();
  
    if (reset_simd_state)
-@@ -585,7 +828,9 @@ void FifoManager::SyncGPUCallback(Core::System& system, u64 ticks, s64 cyclesLat
+@@ -585,7 +894,9 @@ void FifoManager::SyncGPUCallback(Core::System& system, u64 ticks, s64 cyclesLat
  
  void FifoManager::SyncGPUForRegisterAccess()
  {
@@ -8807,7 +9017,7 @@ index d396d31..a493c9b 100644
    if (!m_system.IsDualCoreMode() || m_use_deterministic_gpu_thread)
      RunGpuOnCpu(GPU_TIME_SLOT_SIZE);
 diff --git a/Source/Core/VideoCommon/Fifo.h b/Source/Core/VideoCommon/Fifo.h
-index 2afa110..7bb3a8d 100644
+index 2afa110..15cbe45 100644
 --- a/Source/Core/VideoCommon/Fifo.h
 +++ b/Source/Core/VideoCommon/Fifo.h
 @@ -12,6 +12,7 @@
@@ -8818,13 +9028,24 @@ index 2afa110..7bb3a8d 100644
  
  class PointerWrap;
  
-@@ -65,6 +66,23 @@ public:
+@@ -38,6 +39,7 @@ enum class SyncGPUReason
+   AuxSpace,
+ };
+ 
++extern bool g_puchi_seguidos;  // PuchiEmulator (v0.215.0), en Fifo.cpp
+ class FifoManager final
+ {
+ public:
+@@ -65,6 +67,26 @@ public:
    // In dual core mode, this synchronizes with the GPU thread.
    void SyncGPUForRegisterAccess();
  
 +  // PuchiEmulator (dos hilos con las órdenes en su sitio, v0.95.1): lo que falta, en ciclos de la consola,
 +  // para que acabe la orden que se está recorriendo; y esperar al hilo de dibujo (true si no había acabado)
 +  bool PuchiOrden() const;
++  bool PuchiNadaQueHacer(u32 distancia) const;
++  u32 PuchiFaltan() const;
++  u32 PuchiCopiarSeguidos(u32 faltan);
 +  s64 PuchiRetraso(int cycles) const;
 +  bool PuchiEsperarDibujo();
 +  // Si la consola aún estaría dibujando; si ya no, espera a que el hilo de dibujo haya acabado
@@ -8842,7 +9063,7 @@ index 2afa110..7bb3a8d 100644
    void PushFifoAuxBuffer(const void* ptr, size_t size);
    void* PopFifoAuxBuffer(size_t size);
  
-@@ -79,19 +97,38 @@ public:
+@@ -79,19 +101,38 @@ public:
  private:
    void RefreshConfig();
    void ReadDataFromFifo(u32 read_ptr);
@@ -8883,7 +9104,7 @@ index 2afa110..7bb3a8d 100644
    u8* m_fifo_aux_write_ptr = nullptr;
    u8* m_fifo_aux_read_ptr = nullptr;
  
-@@ -130,6 +167,25 @@ private:
+@@ -130,6 +171,25 @@ private:
    float m_config_sync_gpu_overclock = 0.0f;
  
    Core::System& m_system;

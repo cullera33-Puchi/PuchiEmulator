@@ -73,6 +73,7 @@
 #include "DiscIO/Volume.h"
 #include "InputCommon/ControllerInterface/ControllerInterface.h"
 #include "UICommon/UICommon.h"
+#include "VideoCommon/CommandProcessor.h"
 #include "VideoCommon/Fifo.h"
 #include "VideoCommon/OpcodeDecoding.h"
 #include "VideoCommon/PuchiHd.h"
@@ -552,6 +553,12 @@ EMSCRIPTEN_KEEPALIVE void gc_ajuste(int clave, int valor)
     break;
   case 41:  // lo que la tarjeta gráfica no tiene que leer ni guardar (v0.141.0; 0, como antes)
     PuchiGL::g_justo = valor != 0;
+    break;
+  case 48:  // los envíos de 32 bytes de órdenes en los que no cambia nada, por el camino corto (v0.215.0; 0, como antes)
+    CommandProcessor::g_puchi_rafagas = valor != 0;
+    break;
+  case 49:  // las tandas de vértices que llegan a trozos, sin volver a empezarlas con cada uno (v0.215.0; 0, como antes)
+    Fifo::g_puchi_seguidos = valor != 0;
     break;
   case 39:  // los registros del hardware, sin la MMU (v0.138.0); 0, como antes
     s_registros_directos = valor != 0;
