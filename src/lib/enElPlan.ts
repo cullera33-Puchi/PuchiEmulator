@@ -1,5 +1,5 @@
 /** Poner y quitar juegos del plan de un año (v0.207.0). Las cuentas, en `plan.ts`; aquí, lo que se guarda. */
-import { borrarCaratulaSiEs, guardarCaratulaSiFalta, leerCaratula, leerCritica, listarPlan, ponerCritica, ponerFuera, ponerPlan, type Juego, type JuegoFuera, type JuegoPlan } from './almacen'
+import { borrarCaratulaSiEs, guardarCaratulaSiFalta, leerCaratula, leerCritica, listarFuera, listarPlan, ponerCritica, ponerFuera, ponerPlan, type Juego, type JuegoFuera, type JuegoPlan } from './almacen'
 import { cambiarEstado } from './diario'
 import { idNuevo, MAXIMO_NOMBRE } from './fuera'
 import { esFinal } from './notaJuego'
@@ -16,21 +16,26 @@ export interface ParaPlan {
 }
 
 /** Los pone al final del plan de ese año, en el orden en que vienen. Devuelve cómo quitarlos */
-export async function anadirAlPlan(juegos: ParaPlan[], ano: number, ahora = Date.now()): Promise<() => Promise<void>> {
-  const plan = await listarPlan()
+export async function anadirAlPlan(juegos: ParaPlan[], ano: number, ahora = Date.now(), suelto = false): Promise<() => Promise<void>> {
+  const [plan, deFuera] = await Promise.all([listarPlan(), listarFuera()])
   const ya = new Set(plan.map((p) => p.clave))
   let orden = siguienteOrden(plan, ano)
-  const nuevos = juegos.filter((j) => !ya.has(clavePlan(ano, j.id))).map((j) => paraElPlan({ ...j, acabado: esFinal(j.estado) }, ano, orden++, ahora))
+  const nuevos = juegos
+    .filter((j) => !ya.has(clavePlan(ano, j.id)))
+    .map((j): JuegoPlan => {
+      const suyo = deFuera.find((x) => x.id === j.id)
+      return { ...paraElPlan({ ...j, acabado: esFinal(j.estado) }, ano, orden++, ahora), ...(suyo ? { llevaba: suyo.horas ?? 0 } : {}), ...(suelto ? { suelto: true as const } : {}) }
+    })
   await ponerPlan(nuevos)
-  registrar('info', 'Juegos añadidos al plan', { ano, cuantos: nuevos.length, deFuera: nuevos.filter((p) => !p.sistema).length })
+  registrar('info', 'Juegos añadidos al plan', { ano, cuantos: nuevos.length, suelto, deFuera: nuevos.filter((p) => !p.sistema).length })
   return () => ponerPlan([], nuevos.map((p) => p.clave))
 }
 
 /** Uno que no está en ninguna lista: entra en los pendientes de fuera y en el plan */
-export async function crearParaPlan(nombre: string, ano: number, ahora = Date.now()): Promise<JuegoFuera> {
+export async function crearParaPlan(nombre: string, ano: number, ahora = Date.now(), suelto = false): Promise<JuegoFuera> {
   const j: JuegoFuera = { id: idNuevo(), nombre: nombre.trim().slice(0, MAXIMO_NOMBRE), estado: 'pendiente', anadido: ahora, cambiado: ahora }
   await ponerFuera([j])
-  await anadirAlPlan([j], ano, ahora)
+  await anadirAlPlan([j], ano, ahora, suelto)
   return j
 }
 
@@ -57,11 +62,19 @@ export async function guardarDelPlan(p: JuegoPlan, cambio: Partial<JuegoPlan>): 
   if (actual) await ponerPlan([{ ...actual, ...cambio, cambiado: Date.now() }])
 }
 
+/** De ratos sueltos al plan, al final de la lista, o al revés (v0.214.0). Devuelve cómo dejarlo como estaba */
+export async function cambiarASuelto(p: JuegoPlan, suelto: boolean): Promise<() => Promise<void>> {
+  await guardarDelPlan(p, suelto ? { suelto: true, mes: undefined } : { suelto: undefined, orden: siguienteOrden(await listarPlan(), p.ano) })
+  registrar('info', 'Juego del plan cambiado de sitio', { suelto })
+  return () => guardarDelPlan(p, { suelto: p.suelto, mes: p.mes, orden: p.orden })
+}
+
 /** El año que se ofrece fuera del plan, y si el juego ya está en él */
-export async function sitioEnElPlan(id: string, ahora = Date.now()): Promise<{ ano: number; esta: boolean }> {
+export async function sitioEnElPlan(id: string, ahora = Date.now()): Promise<{ ano: number; esta: boolean; suelto?: boolean }> {
   const plan = await listarPlan()
   const ano = anoDelPlan(plan, ahora)
-  return { ano, esta: plan.some((p) => p.clave === clavePlan(ano, id)) }
+  const suyo = plan.find((p) => p.clave === clavePlan(ano, id))
+  return { ano, esta: !!suyo, suelto: suyo?.suelto }
 }
 
 /** Juegos de la app apuntados también fuera (v0.207.0, pedido por el usuario): lo que se jugó en la consola de verdad o en otra plataforma */

@@ -8372,7 +8372,7 @@ index 2c02d2f..7d41379 100644
      framebuffer_manager->PokeEFBDepth(x, y, depth);
    });
 diff --git a/Source/Core/VideoCommon/Fifo.cpp b/Source/Core/VideoCommon/Fifo.cpp
-index d396d31..141c9a1 100644
+index d396d31..a493c9b 100644
 --- a/Source/Core/VideoCommon/Fifo.cpp
 +++ b/Source/Core/VideoCommon/Fifo.cpp
 @@ -1,8 +1,11 @@
@@ -8717,7 +8717,7 @@ index d396d31..141c9a1 100644
    m_gpu_mainloop.Wait();
  }
  
-@@ -433,14 +633,32 @@ void FifoManager::RunGpu()
+@@ -433,14 +633,37 @@ void FifoManager::RunGpu()
      if (m_syncing_suspended)
      {
        m_syncing_suspended = false;
@@ -8745,14 +8745,19 @@ index d396d31..141c9a1 100644
  int FifoManager::RunGpuOnCpu(int ticks)
  {
 +#ifdef __EMSCRIPTEN__
-+  // PuchiEmulator: tiempo de GPU para el registro
-+  const double puchi_t = Puchi::Ahora();
-+  Common::ScopeGuard puchi_medida{[puchi_t] { Puchi::g_us_gpu += Puchi::Ahora() - puchi_t; }};
++  // PuchiEmulator: tiempo de GPU para el registro. Con un hilo son de 900 a 1.900 tandas por campo y leer el reloj en
++  // cada una se notaba: se mide una de cada 16 (v0.214.0). Con las órdenes repasadas aparte son pocas y grandes: todas
++  static u32 puchi_vez = 0;
++  const double puchi_t = m_use_deterministic_gpu_thread || !(puchi_vez++ & 15) ? Puchi::Ahora() : -1;
++  Common::ScopeGuard puchi_medida{[puchi_t, puchi_por = m_use_deterministic_gpu_thread ? 1 : 16] {
++    if (puchi_t >= 0)
++      Puchi::g_us_gpu += (Puchi::Ahora() - puchi_t) * puchi_por;
++  }};
 +#endif
    auto& command_processor = m_system.GetCommandProcessor();
    auto& fifo = command_processor.GetFifo();
    bool reset_simd_state = false;
-@@ -451,8 +669,26 @@ int FifoManager::RunGpuOnCpu(int ticks)
+@@ -451,8 +674,26 @@ int FifoManager::RunGpuOnCpu(int ticks)
    {
      if (m_use_deterministic_gpu_thread)
      {
@@ -8781,7 +8786,7 @@ index d396d31..141c9a1 100644
      }
      else
      {
-@@ -483,6 +719,8 @@ int FifoManager::RunGpuOnCpu(int ticks)
+@@ -483,6 +724,8 @@ int FifoManager::RunGpuOnCpu(int ticks)
      fifo.CPReadWriteDistance.fetch_sub(GPFifo::GATHER_PIPE_SIZE, std::memory_order_relaxed);
    }
  
@@ -8790,7 +8795,7 @@ index d396d31..141c9a1 100644
    command_processor.SetCPStatusFromGPU();
  
    if (reset_simd_state)
-@@ -585,7 +823,9 @@ void FifoManager::SyncGPUCallback(Core::System& system, u64 ticks, s64 cyclesLat
+@@ -585,7 +828,9 @@ void FifoManager::SyncGPUCallback(Core::System& system, u64 ticks, s64 cyclesLat
  
  void FifoManager::SyncGPUForRegisterAccess()
  {

@@ -33,8 +33,13 @@ import {
 
 /** Lo que se espera a que el hilo arranque; si no, se dibuja en el del juego como siempre */
 const MS_ARRANCAR = 4000
-/** Sin respuesta en este tiempo, el hilo ha muerto */
-const MS_RESPUESTA = 15_000
+/**
+ * Esperas de 100 ms seguidas sin que se mueva nada: el hilo ha muerto. No se mira el reloj (v0.214.0): si iOS congela la app a
+ * mitad de una espera, al volver habría pasado de sobra. Hasta la primera imagen, más: si el iPhone tiene que compilar otra vez
+ * todos los sombreadores del juego, la primera pregunta los espera a todos
+ */
+const VUELTAS_RESPUESTA = 150
+const VUELTAS_AL_ABRIR = 550
 /** Imágenes apuntadas que el otro hilo no ha mandado: con más, el juego espera */
 const IMAGENES_POR_DELANTE = 2
 
@@ -159,13 +164,16 @@ export class HiloDibujo {
   }
 
   private espera(sitio: number, ya: () => boolean): void {
-    const hasta = performance.now() + MS_RESPUESTA
-    for (;;) {
+    for (let quieto = 0; ; ) {
       const v = Atomics.load(this.c, sitio)
       if (ya()) return
-      if (this.fallo || performance.now() > hasta) throw new Error(this.fallo ?? 'El hilo de dibujo no contesta')
-      if (this.turno) this.turno()
-      else Atomics.wait(this.c, sitio, v, 100)
+      // El motivo llega como mensaje, y con este hilo dormido no se puede leer
+      if (this.fallo || Atomics.load(this.c, C.perdido) === 2) throw new Error(this.fallo ?? 'El hilo de dibujo ha fallado')
+      if (quieto > (this.imagenes ? VUELTAS_RESPUESTA : VUELTAS_AL_ABRIR)) throw new Error('El hilo de dibujo no contesta')
+      if (this.turno) {
+        this.turno()
+        quieto++
+      } else if (Atomics.wait(this.c, sitio, v, 100) === 'timed-out') quieto++
     }
   }
 
@@ -386,7 +394,7 @@ export class HiloDibujo {
 
   /** La imagen está terminada: el otro hilo la manda. Con dos por delante, se espera a que salga una */
   presenta(ancho: number, alto: number, base: { ancho: number; alto: number }): void {
-    if (Atomics.load(this.c, C.perdido)) throw new Error('El iPhone ha retirado la tarjeta gráfica')
+    if (Atomics.load(this.c, C.perdido) === 1) throw new Error('El iPhone ha retirado la tarjeta gráfica')
     const k = this.sitio(orden('PRESENTA'), 5)
     this.i[k] = ancho
     this.i[k + 1] = alto

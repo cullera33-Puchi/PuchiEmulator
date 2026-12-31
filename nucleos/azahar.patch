@@ -1451,7 +1451,7 @@ index 1eafa2d..c92c4b8 100644
          renderer_opengl/gl_texture_mailbox.h
          renderer_opengl/gl_texture_runtime.cpp
 diff --git a/src/video_core/gpu.cpp b/src/video_core/gpu.cpp
-index ba364a9..42cc9d1 100644
+index ba364a9..291482e 100644
 --- a/src/video_core/gpu.cpp
 +++ b/src/video_core/gpu.cpp
 @@ -2,6 +2,7 @@
@@ -1470,7 +1470,19 @@ index ba364a9..42cc9d1 100644
  #include "video_core/right_eye_disabler.h"
  #include "video_core/video_core.h"
  
-@@ -357,6 +359,9 @@ void GPU::SetBufferSwap(u32 screen_id, const Service::GSP::FrameBufferInfo& info
+@@ -99,7 +101,10 @@ GPU::GPU(Core::System& system, Frontend::EmuWindow& emu_window,
+     impl->pica.BindRasterizer(impl->rasterizer);
+ }
+ 
+-GPU::~GPU() = default;
++GPU::~GPU() {
++    // PuchiEmulator: loading a state destroys this GPU. Nothing may be redrawn on it afterwards
++    puchi_ahorro.Olvida();
++}
+ 
+ constexpr Result ResultInvalidGpuBuffer(ErrorDescription::InvalidAddress, ErrorModule::GX,
+                                         ErrorSummary::InvalidArgument,
+@@ -357,6 +362,9 @@ void GPU::SetBufferSwap(u32 screen_id, const Service::GSP::FrameBufferInfo& info
          MicroProfileFlip();
          impl->system.perf_stats->EndGameFrame();
      }
@@ -1480,7 +1492,7 @@ index ba364a9..42cc9d1 100644
  }
  
  void GPU::SetColorFill(const Pica::ColorFill& fill) {
-@@ -382,7 +387,12 @@ u32 GPU::ReadReg(VAddr addr) {
+@@ -382,7 +390,12 @@ u32 GPU::ReadReg(VAddr addr) {
          return impl->pica.regs.reg_array[index];
      }
      default:
@@ -1493,7 +1505,7 @@ index ba364a9..42cc9d1 100644
      }
  }
  
-@@ -428,7 +438,12 @@ void GPU::WriteReg(VAddr addr, u32 data) {
+@@ -428,7 +441,12 @@ void GPU::WriteReg(VAddr addr, u32 data) {
          break;
      }
      default:
@@ -1506,17 +1518,20 @@ index ba364a9..42cc9d1 100644
      }
  }
  
-@@ -503,6 +518,9 @@ void GPU::SubmitCmdList(u32 index) {
+@@ -503,7 +521,12 @@ void GPU::SubmitCmdList(u32 index) {
          return;
      }
  
 +    PUCHI_MIDE(Dibujo);
 +    if (puchi_ahorro.activo)
 +        puchi_ahorro.Lista(impl->pica, addr, size);
++    puchi_ahorro.en_lista = true;
      impl->pica.ProcessCmdList(addr, size);
++    puchi_ahorro.en_lista = false;
      config.trigger[index] = 0;
  }
-@@ -515,6 +533,9 @@ void GPU::MemoryFill(u32 index, u32 intr_index) {
+ 
+@@ -515,6 +538,9 @@ void GPU::MemoryFill(u32 index, u32 intr_index) {
      }
  
      // Perform memory fill.
@@ -1526,7 +1541,7 @@ index ba364a9..42cc9d1 100644
      if (right_eye_disabler->ShouldAllowFill(config.GetStartAddress(), config.GetEndAddress()) &&
          !impl->rasterizer->AccelerateFill(config)) {
          impl->sw_blitter->MemoryFill(config);
-@@ -549,6 +570,7 @@ void GPU::MemoryTransfer() {
+@@ -549,6 +575,7 @@ void GPU::MemoryTransfer() {
      }
  
      MICROPROFILE_SCOPE(GPU_DisplayTransfer);
@@ -1534,7 +1549,7 @@ index ba364a9..42cc9d1 100644
  
      // Notify debugger about the display transfer.
      if (impl->debug_context) {
-@@ -559,6 +581,10 @@ void GPU::MemoryTransfer() {
+@@ -559,6 +586,10 @@ void GPU::MemoryTransfer() {
      // Perform memory transfer
      if (config.is_texture_copy) {
          right_eye_disabler->OnTextureCopy(config.GetPhysicalInputAddress());
@@ -1545,7 +1560,7 @@ index ba364a9..42cc9d1 100644
          if (!impl->rasterizer->AccelerateTextureCopy(config)) {
              impl->sw_blitter->TextureCopy(config);
          }
-@@ -566,8 +592,10 @@ void GPU::MemoryTransfer() {
+@@ -566,8 +597,10 @@ void GPU::MemoryTransfer() {
              DelayGenerator::GetCopyMode(config.IsInputVRAM(), config.IsOutputVRAM()), true,
              config.texture_copy.size);
      } else {
@@ -1558,7 +1573,7 @@ index ba364a9..42cc9d1 100644
              impl->sw_blitter->DisplayTransfer(config);
          }
          delay = DelayGenerator::CalculateDelayNanoseconds(
-@@ -585,6 +613,13 @@ void GPU::VBlankCallback(std::uintptr_t user_data, s64 cycles_late) {
+@@ -585,6 +618,13 @@ void GPU::VBlankCallback(std::uintptr_t user_data, s64 cycles_late) {
      impl->signal_interrupt(Service::GSP::InterruptId::PDC0, 0);
      impl->signal_interrupt(Service::GSP::InterruptId::PDC1, 0);
  
@@ -1572,7 +1587,7 @@ index ba364a9..42cc9d1 100644
      // Present renderered frame.
      impl->renderer->SwapBuffers();
  
-@@ -644,6 +679,7 @@ void GPU::serialize(Archive& ar, const u32 file_version) {
+@@ -644,6 +684,7 @@ void GPU::serialize(Archive& ar, const u32 file_version) {
      ar & impl->pica;
      if (Archive::is_loading::value) {
          right_eye_disabler->Reset();
@@ -1642,6 +1657,54 @@ index 60d8f4a..a5744c0 100644
      // The draw still takes its time on the emulated GPU.
      delay_generator.AddVertices(regs.internal.pipeline.num_vertices,
                                  regs.internal.pipeline.triangle_topology);
+diff --git a/src/video_core/pica/pica_core.h b/src/video_core/pica/pica_core.h
+index 6f564c7..3f43c35 100644
+--- a/src/video_core/pica/pica_core.h
++++ b/src/video_core/pica/pica_core.h
+@@ -430,6 +430,14 @@ private:
+         }
+     }
+ 
++public:
++    PrimitiveAssembler& PuchiMontador() { // PuchiEmulator: puchi_ahorro.cpp
++        return primitive_assembler;
++    }
++    const PrimitiveAssembler& PuchiMontador() const {
++        return primitive_assembler;
++    }
++
+ private:
+     Memory::MemorySystem& memory;
+     VideoCore::RasterizerInterface* rasterizer;
+diff --git a/src/video_core/pica/primitive_assembly.h b/src/video_core/pica/primitive_assembly.h
+index ad86256..30f3a64 100644
+--- a/src/video_core/pica/primitive_assembly.h
++++ b/src/video_core/pica/primitive_assembly.h
+@@ -71,6 +71,24 @@ struct PrimitiveAssembler {
+         return topology;
+     }
+ 
++    /// PuchiEmulator: lo que cambia de una lista de órdenes a otra, para poder repetirlas (puchi_ahorro.cpp)
++    struct Montaje {
++        PipelineRegs::TriangleTopology topology{};
++        int buffer_index = 0;
++        std::array<OutputVertex, 2> buffer{};
++        bool strip_ready = false, winding = false;
++    };
++    Montaje PuchiSaca() const {
++        return {topology, buffer_index, buffer, strip_ready, winding};
++    }
++    void PuchiPon(const Montaje& m) {
++        topology = m.topology;
++        buffer_index = m.buffer_index;
++        buffer = m.buffer;
++        strip_ready = m.strip_ready;
++        winding = m.winding;
++    }
++
+ private:
+     PipelineRegs::TriangleTopology topology;
+     int buffer_index = 0;
 diff --git a/src/video_core/rasterizer_accelerated.cpp b/src/video_core/rasterizer_accelerated.cpp
 index 5f459ea..9d80a98 100644
 --- a/src/video_core/rasterizer_accelerated.cpp

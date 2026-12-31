@@ -13,6 +13,7 @@ export const BYTES_RESPUESTA = 1 << 21
 export const BYTES_CONTROL = 1 << 17
 
 /** Sitios de la memoria de control: enteros de 32 bits */
+/** `perdido`: 1, el iPhone ha retirado la tarjeta gráfica; 2, el hilo ha fallado */
 export const C = { escrito: 0, leido: 1, dormido: 2, respuesta: 3, enviadas: 4, perdido: 5, largo: 6 } as const
 /** Desde aquí, un byte por programa: 0, sin acabar; 1, listo; 2, no enlaza */
 export const ESTADOS = 1 << 16

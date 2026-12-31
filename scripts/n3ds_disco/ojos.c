@@ -1,6 +1,8 @@
 // Programa propio para lo que se deja de dibujar (v0.198.0): la escena de arriba, dos veces, una por ojo y en la misma imagen
 // (OJO: 0, sin efecto 3D; 1, así; 2, cada ojo en su imagen; 3, los dos en una del doble de alto), y cada PAUSA imágenes se
 // queda parado un rato con la última, que tiene que verse entera también con «Ahorrar batería». ESCENA elige qué se dibuja
+// VARIANTE (v0.214.0): 1, borra la imagen siguiente nada más copiar la última y se para (cada 61 imágenes, en la que diga
+// CUANDO; con PAUSA 0); 2, en la pausa enseña una captura de la última, como el fondo de un menú
 #include <3ds.h>
 #include <citro3d.h>
 #include <string.h>
@@ -12,6 +14,12 @@
 #ifndef PAUSA
 #define PAUSA 61
 #endif
+#ifndef VARIANTE
+#define VARIANTE 0
+#endif
+#ifndef CUANDO
+#define CUANDO 20
+#endif
 #ifndef CUBOS
 #define CUBOS 1
 #endif
@@ -21,7 +29,7 @@ static const float caras[6][3][3] = { // eje de la normal, u, v
   {{-1,0,0},{0,0,1},{0,1,0}}, {{0,1,0},{1,0,0},{0,0,-1}}, {{0,-1,0},{1,0,0},{0,0,1}} };
 static Vert *cubo; static u16 *indices; static u8 *indices8;
 static C3D_Tex tex[4]; static C3D_Tex texImagen;
-static C3D_RenderTarget *arriba, *abajo, *fuera, *derecho; static float ojo;
+static C3D_RenderTarget *arriba, *abajo, *fuera, *derecho; static float ojo; static bool borrada;
 #ifndef OJO
 #define OJO 1
 #endif
@@ -153,14 +161,26 @@ int main(void) {
     if (k & KEY_X) una = true;
 #if PAUSA
     // De cada 97 imágenes, 20 refrescos sin dibujar nada
-    static int parado; if (foto % PAUSA == PAUSA - 1 && parado < 20) { parado++; gspWaitForVBlank(); continue; } parado = 0;
+    static int parado; if (foto % PAUSA == PAUSA - 1 && parado < 20) {
+#if VARIANTE == 2
+      // La captura de la última imagen, a una memoria aparte, y a la pantalla desde ahí
+      if (!parado) { static u32 *copia; if (!copia) copia = vramAlloc(240 * 400 * 4);
+        C3D_SyncTextureCopy((u32 *)arriba->frameBuf.colorBuf, GX_BUFFER_DIM(0, 0), copia, GX_BUFFER_DIM(0, 0), 240 * 400 * 4, 8);
+        C3D_SyncDisplayTransfer(copia, GX_BUFFER_DIM(240, 400), (u32 *)gfxGetFramebuffer(GFX_TOP, GFX_LEFT, NULL, NULL), GX_BUFFER_DIM(240, 400), f);
+        gfxScreenSwapBuffers(GFX_TOP, false); }
+#endif
+      parado++; gspWaitForVBlank(); continue; } parado = 0;
 #endif
     C3D_FrameBegin(C3D_FRAME_SYNCDRAW);
 #if OJO == 1 || OJO == 3
     if (foto) gfxScreenSwapBuffers(GFX_TOP, true); // la anterior, ya acabada
 #endif
     if (ESCENA == 3) { C3D_RenderTargetClear(fuera, C3D_CLEAR_ALL, 0x304060FF, 0); escena(fuera, 1, true); }
-    C3D_RenderTargetClear(arriba, C3D_CLEAR_ALL, ESCENA == 5 ? 0x31C6 : 0x203040FF, 0); escena(arriba, C3D_AspectRatioTop, false);
+#if VARIANTE == 1
+    if (!borrada)
+#endif
+    C3D_RenderTargetClear(arriba, C3D_CLEAR_ALL, ESCENA == 5 ? 0x31C6 : 0x203040FF, 0);
+    borrada = false; escena(arriba, C3D_AspectRatioTop, false);
 #if OJO == 1
     // Los dos ojos en la misma imagen, uno detrás de otro
     #define COPIA(l) C3D_SyncDisplayTransfer((u32 *)arriba->frameBuf.colorBuf, GX_BUFFER_DIM(240, 400), (u32 *)gfxGetFramebuffer(GFX_TOP, l, NULL, NULL), GX_BUFFER_DIM(240, 400), f)
@@ -180,6 +200,12 @@ int main(void) {
 #endif
     { C3D_RenderTargetClear(abajo, C3D_CLEAR_ALL, 0x403020FF, 0); escena(abajo, C3D_AspectRatioBot, false); }
     C3D_FrameEnd(0);
+#if VARIANTE == 1
+    if (foto % 61 == CUANDO) { // la siguiente, borrada ya, y un parón
+      C3D_SyncMemoryFill((u32 *)arriba->frameBuf.colorBuf, 0x203040FF, (u32 *)arriba->frameBuf.colorBuf + 240 * 400, GX_FILL_TRIGGER | GX_FILL_32BIT_DEPTH, (u32 *)arriba->frameBuf.depthBuf, 0, (u32 *)arriba->frameBuf.depthBuf + 240 * 400, GX_FILL_TRIGGER | GX_FILL_32BIT_DEPTH);
+      for (int i = 0; i < 3; i++) gspWaitForVBlank();
+      borrada = true; }
+#endif
     foto++;
   }
   return 0;

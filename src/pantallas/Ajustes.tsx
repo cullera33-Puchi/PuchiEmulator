@@ -11,6 +11,7 @@ import { SelectorTema } from '../componentes/SelectorTema'
 import { AjustesMando } from '../componentes/AjustesMando'
 import { MandoBluetooth } from '../componentes/MandoBluetooth'
 import { AjustesPantalla } from '../componentes/AjustesPantalla'
+import { CapturasDeTodos } from '../componentes/CapturasJuego'
 import { HojaNube } from '../componentes/BibliotecaNube'
 import { useCopiaPorPartes } from '../componentes/copiaPorPartes'
 import { HojaPasar } from '../componentes/JuegosEnNube'
@@ -768,6 +769,7 @@ export function Ajustes({ alVolver }: { alVolver: () => void }) {
               </button>
             </div>
             <p className="pie-grupo">La app busca la carátula en el archivo de libretro la primera vez y solo la pone si el nombre coincide con seguridad; si no, la eliges tú desde el juego. Se descarga la imagen elegida; nada más sale del iPhone.</p>
+            <CapturasDeTodos />
           </>
         )
       case 'bios':

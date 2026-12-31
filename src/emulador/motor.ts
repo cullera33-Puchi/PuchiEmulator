@@ -837,6 +837,9 @@ export class Motor {
    * la de antes).
    */
   private imagenTrasCargar(): Imagenes | null {
+    // La que haya llegado del otro hilo es de antes de cargar
+    this.aparte?.imagen.close()
+    this.aparte = null
     if (this.nucleo.lienzoGL) this.fotograma()
     return this.pintar()
   }

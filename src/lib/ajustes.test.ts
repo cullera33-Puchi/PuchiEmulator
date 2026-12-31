@@ -44,4 +44,13 @@ describe('ajustes guardados de versiones anteriores', () => {
     expect(a.mandos.j.hiloDibujo3ds).toBe(false)
     expect((await cargarCon({ hiloDibujo3ds: false, migradoHilo3ds: true })).hiloDibujo3ds).toBe(false)
   })
+
+  it('los de una copia anterior pasan por lo mismo (v0.214.0)', async () => {
+    await cargarCon({ migradoHilo3ds: true })
+    const { ponerAjustesDeCopia, leerAjustes } = await import('./ajustes')
+    ponerAjustesDeCopia({ filtro: 'retro', hiloDibujo3ds: false, mandos: { j: { filtro: 'ninguno' } } } as never)
+    expect(leerAjustes()).toMatchObject({ retro: true, hiloDibujo3ds: true, mandos: { j: { retro: false } } })
+    ponerAjustesDeCopia({ ...leerAjustes(), hiloDibujo3ds: false })
+    expect(leerAjustes().hiloDibujo3ds).toBe(false)
+  })
 })

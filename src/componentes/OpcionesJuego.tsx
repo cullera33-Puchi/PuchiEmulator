@@ -44,6 +44,7 @@ import { crearCopia } from '../lib/seguridad'
 import { SISTEMAS } from '../lib/sistemas'
 import { BorrarEstados, elegibles, nombreDeRanura } from './BorrarEstados'
 import { CapturaEstado } from './CapturaEstado'
+import { CapturasJuego } from './CapturasJuego'
 import { hayPanel, InsigniaMia, PanelCritica } from './Critica'
 import { HojaCaratula } from './HojaCaratula'
 import { HojaPasar } from './JuegosEnNube'
@@ -68,7 +69,7 @@ interface Detalle {
   /** La carátula, para la cabecera (v0.194.0) */
   imagen?: string
   /** El plan que se ofrece y si ya está en él (v0.207.0) */
-  enPlan: { ano: number; esta: boolean }
+  enPlan: { ano: number; esta: boolean; suelto?: boolean }
   /** Los estados guardados por el usuario, sin sus datos (v0.86.0): el rápido y las ranuras */
   estados: ResumenEstado[]
 }
@@ -291,7 +292,8 @@ export function useOpcionesJuego({ alJugar, alCambiar }: Opciones): { abrir: (ju
                 <PanelCritica critica={detalle.critica} mia={detalle.diario?.nota} />
               </div>
             )}
-            <div className="lista">
+            <CapturasJuego juego={detalle.juego} />
+            <div className="lista" data-foco-inicial>
               <button className="fila" onClick={() => jugar(detalle.juego, !!detalle.estado)}>
                 <span className="flex-1 text-acento dark:text-acento-oscuro">{detalle.estado ? 'Seguir donde lo dejé' : 'Jugar'}</span>
                 <ChevronRight size={18} className="text-zinc-400" />
@@ -345,7 +347,7 @@ export function useOpcionesJuego({ alJugar, alCambiar }: Opciones): { abrir: (ju
               <div className="separador" />
               <button className="fila text-acento disabled:text-zinc-500 dark:text-acento-oscuro dark:disabled:text-zinc-500" disabled={detalle.enPlan.esta} onClick={() => void alPlan(detalle.juego, detalle.enPlan.ano)}>
                 <CalendarPlus size={20} />
-                <span className="flex-1">{detalle.enPlan.esta ? `En el plan de ${detalle.enPlan.ano}` : `Añadir al plan de ${detalle.enPlan.ano}`}</span>
+                <span className="flex-1">{detalle.enPlan.suelto ? `En ratos sueltos de ${detalle.enPlan.ano}` : detalle.enPlan.esta ? `En el plan de ${detalle.enPlan.ano}` : `Añadir al plan de ${detalle.enPlan.ano}`}</span>
               </button>
             </div>
 

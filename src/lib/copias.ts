@@ -163,7 +163,7 @@ interface IndiceCopia {
   /** Desde el formato 9 */
   plan?: JuegoPlan[]
   trucos?: TrucosJuego[]
-  caratulas?: { id: string; origen: Caratula['origen']; fecha: number; datos: Trozo }[]
+  caratulas?: { id: string; origen: Caratula['origen']; fecha: number; de?: string; datos: Trozo }[]
   /** Las fichas de los juegos, sin sus ficheros: al recuperarlas, cada uno queda pendiente de elegir el suyo */
   biblioteca?: JuegoEnCopia[]
   ajustes?: Partial<Ajustes>
@@ -365,7 +365,7 @@ export async function prepararCopia(conEstados: boolean, version: string, alAvan
     ...(todo ? { fuera: fuera_, plan, trucos, caratulas: [], biblioteca: juegos.map(paraCopia), ajustes: ajustesParaCopia() } : {}),
   }
   // Ya van comprimidas (JPEG)
-  for (const c of caratulas) indice.caratulas!.push({ id: c.id, origen: c.origen, fecha: c.fecha, datos: await anadir(c.datos, false) })
+  for (const c of caratulas) indice.caratulas!.push({ id: c.id, origen: c.origen, fecha: c.fecha, de: c.de, datos: await anadir(c.datos, false) })
   for (const p of partidas) {
     indice.partidas.push({
       id: p.id,
@@ -506,6 +506,9 @@ function leerPlan(v: unknown): JuegoPlan[] {
       ...(vale(p.horas) ? { horas: Math.min(p.horas, MAXIMO_HORAS_PLAN) } : {}),
       orden: Number(p.orden) || 0,
       ...(p.otraVez === true ? { otraVez: true as const } : {}),
+      ...(p.suelto === true ? { suelto: true as const } : {}),
+      ...(p.llevaba === 0 || vale(p.llevaba) ? { llevaba: Math.min(p.llevaba, MAXIMO_HORAS) } : {}),
+      ...(vale(p.horasFuera) ? { horasFuera: Math.min(p.horasFuera, MAXIMO_HORAS) } : {}),
       ...(vale(p.hecho) ? { hecho: p.hecho } : {}),
       anadido: Number(p.anadido) || 0,
       cambiado: Number(p.cambiado) || 0,
@@ -958,7 +961,7 @@ export async function importarCopia(f: Blob, alAvanzar?: Avance, conTodo = false
     deLaApp = {
       biblioteca: bibliotecaDe(indice),
       ajustes: ajustesDe(indice),
-      caratulas: caratulas.map((c) => ({ id: c.id, leer: async () => ({ id: c.id, datos: await trozo(c.datos), origen: c.origen, fecha: Number(c.fecha) || Date.now() }) })),
+      caratulas: caratulas.map((c) => ({ id: c.id, leer: async () => ({ id: c.id, datos: await trozo(c.datos), origen: c.origen, fecha: Number(c.fecha) || Date.now(), ...(typeof c.de === 'string' ? { de: c.de } : {}) }) })),
     }
   }
   return aplicar(partidas, estados, resto, alAvanzar, deLaApp, vuelta)

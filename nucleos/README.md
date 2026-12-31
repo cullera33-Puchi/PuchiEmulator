@@ -281,7 +281,7 @@ La pantalla girada (v0.202.0, `PuchiGirada`, `puchi_mejora_girada`): las pantall
 
 El dibujo en otro hilo (v0.202.0, activado desde la v0.203.0, `src/emulador/glAparte.ts` y `glAparte.worker.ts`, con la app aislada): no cambia el núcleo. Emscripten recibe un lienzo y un contexto de WebGL 2 que solo apuntan las órdenes en una memoria compartida, y otro hilo las hace y manda cada imagen a la página. Los objetos son números y lo que se pregunta se resuelve aquí si se puede: los límites se piden una vez, de cada programa llega su ficha entera cuando acaba de compilarse, y nunca se pregunta si un sombreador ha compilado (se sabe al enlazar). Leer una imagen sí espera. Una función de WebGL que use un núcleo y no esté en `DE_WEBGL` (`glOrdenes.ts`) falla al abrir. Sirve para cualquier núcleo que dibuje con WebGL en su lienzo.
 
-Ahorrar batería (v0.198.0, `src/video_core/puchi_ahorro.h`, exportada como `puchi_ahorrar`): con el juego a más de 45 imágenes por segundo, una de cada dos se queda sin dibujar y la pantalla sigue con la última buena (`Ensenada`). Se guardan las órdenes de dibujo de la saltada y, si en dos refrescos no llega otra, se dibuja con ellas y con los registros de aquel momento (`Foto`). Si el juego lee una imagen saltada, esa imagen deja de saltarse un tiempo, cuatro veces más largo cada vez.
+Ahorrar batería (v0.198.0, `src/video_core/puchi_ahorro.h`, exportada como `puchi_ahorrar`): con el juego a más de 45 imágenes por segundo, una de cada dos se queda sin dibujar y la pantalla sigue con la última buena (`Ensenada`). Se guardan las órdenes de dibujo de la saltada y, si en dos refrescos no llega otra, se dibuja con ellas y con los registros de aquel momento (`Foto`). Si el juego lee una imagen saltada, esa imagen deja de saltarse un tiempo, cuatro veces más largo cada vez, y se dibuja antes de que la lea (v0.214.0, `Lee` y `Rehaz`: el fondo de una pausa salía vacío), salvo si la usa como textura, porque esa lista de órdenes ya va por la mitad. Al dibujar una atrasada se repiten después los borrados que el juego ya había hecho para la siguiente (`borrados`), y no se toca si otra a medias usa su memoria, la del color o la de la profundidad (`SePuede`). Se comprueba con `ojos.c` y sus `VARIANTE` 1 y 2. Al cargar un estado, Azahar destruye la consola y hace otra: `~GPU` llama a `Olvida`, porque si queda una imagen por dibujar se haría con la memoria de la anterior.
 
 Resoluciones con decimales (v0.188.0, `src/common/puchi_escala.h`): Azahar guardaba en un entero las veces que dibuja más grande que la consola. `PuchiEscala` las lleva en cuartos y sustituye a ese entero en la caché de imágenes, los recortes y las copias. Cada borde de una zona se redondea por su lado y el tamaño es la diferencia de los dos; lo que mide un múltiplo de 8 puntos, como casi todas las imágenes de la consola, sale exacto. A x1 y x2, la imagen es idéntica a la de antes.
 
@@ -354,6 +354,10 @@ El compilador decide mejor qué meter en línea y qué camino dejar recto si sab
 
 El perfil sale de los guardados del usuario y no va al repositorio (solo lleva nombres de funciones y cuentas). Sin él, los scripts dan el mismo
 núcleo sin guiar, que hace lo mismo con más instrucciones. Uno viejo sirve: lo que haya cambiado va sin guiar.
+
+Lo que no gana (v0.214.0, medido con partidas que no se usaron para los apuntes): Nintendo 64 (manda el código traducido), Nintendo DS (nada que se
+distinga del ruido) y Nintendo 3DS (un 23 % más de instrucciones: la suma de las texturas, `XXH3_64bits`, pierde sus vectores; sin eso ganaría un 1,5 %).
+Las cuentas se hacen separando el código del emulador del trabajo del motor de JavaScript.
 
 Lo que hay que mirar siempre después: ninguna función puede pasar de 100.000 bytes, porque Safari la dejaría en su nivel lento. Al guiarlo por
 primera vez, el intérprete del EE se copió varias veces dentro de `Bucle` (154.000 bytes); por eso `Interpreta` lleva `noinline`.

@@ -46,7 +46,7 @@ function falso() {
   return { gl: base, visto, hechos, acabar: () => (completo = true) }
 }
 
-function abrir() {
+function abrir(antesDeContestar = 0) {
   const f = falso()
   const memoria = { control: new SharedArrayBuffer(BYTES_CONTROL), ordenes: new SharedArrayBuffer(PALABRAS * 4), respuesta: new SharedArrayBuffer(BYTES_RESPUESTA) }
   const avisos: AvisoGl[] = []
@@ -55,6 +55,7 @@ function abrir() {
   const c = new Int32Array(memoria.control)
   let p = 0
   const turno = () => {
+    if (antesDeContestar-- > 0) return
     p = hilo.tanda(p, Atomics.load(c, C.escrito))
   }
   const d = new HiloDibujo(memoria, 400, 480, null, turno)
@@ -183,6 +184,14 @@ describe('el dibujo en otro hilo (v0.202.0)', () => {
     hechos.add(4)
     imagen()
     expect([esta(e), fichas()]).toEqual([true, 3])
+    reloj.mockRestore()
+  })
+
+  it('si iOS congela la app a mitad de una espera, al volver sigue; si el hilo no contesta nunca, lo dice (v0.214.0)', () => {
+    let hora = 0
+    const reloj = vi.spyOn(performance, 'now').mockImplementation(() => (hora += 20_000))
+    expect(abrir(3).gl.getParameter(0x0d33)).toBe(4096)
+    expect(() => abrir(1e9)).toThrow('no contesta')
     reloj.mockRestore()
   })
 

@@ -9,7 +9,7 @@
  */
 import type { DatosCritica, EntradaDiario, Juego, JuegoFuera, JuegoPlan } from './almacen'
 import type { SesionJuego } from './estadisticas'
-import { horasDelMes, lugarDe } from './fuera'
+import { claveMes, horasDelMes, lugarDe } from './fuera'
 import { esFinal } from './notaJuego'
 
 const HORA = 3_600_000
@@ -58,6 +58,8 @@ export interface Previsto {
   /** Lo que lleva jugado, en horas */
   jugadas: number
   faltan: number
+  /** Las jugadas en el año del plan. De fuera no se sabe cuándo se jugaron: todas */
+  jugadasAno: number
   estado: 'por jugar' | 'terminado' | 'abandonado'
   /** Cuándo se terminó o se dejó */
   hecho?: number
@@ -170,23 +172,33 @@ const horasEntre = (de: number, a: number, r: HorasDia): number => {
   return n
 }
 
+/** Lo jugado este mes de uno de fuera; si entró en el plan a mitad de mes, desde entonces, como los de la app */
+function delMes(p: JuegoPlan, fuera: JuegoFuera, ahora: number): number {
+  const del = horasDelMes(fuera, ahora)
+  return p.llevaba !== undefined && claveMes(p.anadido) === claveMes(ahora) ? Math.min(del, Math.max(0, (fuera.horas ?? 0) - p.llevaba)) : del
+}
+
 /** Con `corte`, como estaba todo al empezar ese día: sin lo que se ha jugado ni terminado después */
 function preparar(d: DatosPlan, corte = Infinity): Previsto[] {
   const deApp = new Map(d.juegos.map((j) => [j.id, j]))
   const deFuera = new Map(d.fuera.map((j) => [j.id, j]))
   const diario = new Map(d.diario.map((e) => [e.id, e]))
+  const [enero, fin] = [new Date(d.ano, 0, 1).getTime(), new Date(d.ano + 1, 0, 1).getTime()]
   return d.plan
-    .filter((p) => p.ano === d.ano)
+    .filter((p) => p.ano === d.ano && !p.suelto)
     .sort(enOrden)
     .map((p) => {
       const [suyo, fuera, entrada, c] = [deApp.get(p.id), deFuera.get(p.id), diario.get(p.id), d.critica.get(p.id)]
       // El nombre y el sitio, los de ahora: pueden haber cambiado
       const actual: JuegoPlan = fuera ? { ...p, nombre: fuera.nombre, plataforma: fuera.plataforma } : suyo ? { ...p, nombre: suyo.nombre } : p
       const [dura, segun] = p.horas ? ([p.horas, 'mano'] as const) : c?.historia ? ([c.historia, 'historia'] as const) : c?.completo ? ([c.completo, 'completo'] as const) : []
-      const ms = d.sesiones.reduce((n, s) => (s.juegoId === p.id && s.inicio < corte && (!p.otraVez || s.fin > p.anadido) ? n + s.ms : n), 0)
+      const suyas = d.sesiones.filter((s) => s.juegoId === p.id && s.inicio < corte && (!p.otraVez || s.fin > p.anadido))
+      const ms = suyas.reduce((n, s) => n + s.ms, 0)
+      const msAno = suyas.reduce((n, s) => (s.inicio >= enero && s.inicio < fin ? n + s.ms : n), 0)
       // De fuera solo se sabe el total: al volver a jugarlo, no dice lo de esta vez
-      const jugadas = fuera ? (p.otraVez ? 0 : (fuera.horas ?? 0) - (corte < Infinity ? horasDelMes(fuera, d.ahora) : 0)) : ms / HORA
-      const final = fuera ? (esFinal(fuera.estado) ? { estado: fuera.estado, fecha: fuera.fecha ?? fuera.cambiado } : undefined) : entrada
+      const jugadas = fuera ? (p.otraVez ? 0 : (fuera.horas ?? 0) - (corte < Infinity ? delMes(p, fuera, d.ahora) : 0)) : ms / HORA + (p.horasFuera ?? 0)
+      // Sin fecha y al volver a jugarlo, lo terminado es lo de la otra vez: `cambiado` se mueve con cualquier retoque de la ficha
+      const final = fuera ? (esFinal(fuera.estado) ? { estado: fuera.estado, fecha: fuera.fecha ?? (p.otraVez ? 0 : fuera.cambiado) } : undefined) : entrada
       // Ya estaba terminado al ponerlo en el plan: cuenta la próxima vez, o lo que diga el usuario
       const hecho = p.hecho ? { estado: 'terminado' as const, fecha: p.hecho } : final && (!p.otraVez || final.fecha > p.anadido) ? final : undefined
       const vale = hecho && hecho.fecha < corte ? hecho : undefined
@@ -194,6 +206,7 @@ function preparar(d: DatosPlan, corte = Infinity): Previsto[] {
         p: actual,
         ...(dura ? { dura, segun } : {}),
         jugadas,
+        jugadasAno: fuera ? jugadas : msAno / HORA,
         faltan: vale || !dura ? 0 : Math.max(0, dura - jugadas),
         estado: vale?.estado ?? 'por jugar',
         ...(vale ? { hecho: vale.fecha } : {}),
@@ -357,7 +370,7 @@ function marchaDelMes(d: DatosPlan, todos: Previsto[], hoy: number): MarchaMes |
     if (!j.dura) continue
     const fuera = d.fuera.find((x) => x.id === j.p.id)
     const ms = d.sesiones.reduce((n, s) => (s.juegoId === j.p.id && s.inicio >= desde && (!j.p.otraVez || s.fin > j.p.anadido) ? n + s.ms : n), 0)
-    const jugadas = fuera ? (j.p.otraVez ? 0 : horasDelMes(fuera, d.ahora)) : ms / HORA
+    const jugadas = fuera ? (j.p.otraVez ? 0 : delMes(j.p, fuera, d.ahora)) : ms / HORA
     if (!juegos.has(j.p.clave) && jugadas < MINIMO) continue
     const suya = de(j.p.clave)
     suya.jugadas = jugadas
@@ -418,19 +431,53 @@ export function planificar(d: DatosPlan): PlanAno {
   }
 }
 
+/** Un juego de ratos sueltos (v0.214.0, pedido por el usuario), con sus horas del año, de este mes y en total */
+export interface RatoSuelto {
+  p: JuegoPlan
+  ano: number
+  mes: number
+  total: number
+}
+
+/** Los de ratos sueltos de ese año, del más jugado al menos. De fuera solo se sabe el total: las del año, desde que se puso */
+export function ratosSueltos({ plan, ano, juegos, fuera, sesiones, ahora }: Pick<DatosPlan, 'plan' | 'ano' | 'juegos' | 'fuera' | 'sesiones' | 'ahora'>): RatoSuelto[] {
+  return plan
+    .filter((p) => p.suelto && p.ano === ano)
+    .map((p): RatoSuelto => {
+      const [suyo, otro] = [juegos.find((j) => j.id === p.id), fuera.find((j) => j.id === p.id)]
+      if (otro) {
+        const total = otro.horas ?? 0
+        return { p: { ...p, nombre: otro.nombre, plataforma: otro.plataforma }, ano: Math.max(0, total - (p.llevaba ?? 0)), mes: delMes(p, otro, ahora), total }
+      }
+      const r = { p: suyo ? { ...p, nombre: suyo.nombre } : p, ano: 0, mes: 0, total: p.horasFuera ?? 0 }
+      for (const s of sesiones) {
+        if (s.juegoId !== p.id) continue
+        r.total += s.ms / HORA
+        if (new Date(s.inicio).getFullYear() === ano) r.ano += s.ms / HORA
+        if (claveMes(s.inicio) === claveMes(ahora)) r.mes += s.ms / HORA
+      }
+      return r
+    })
+    .sort((a, b) => b.ano - a.ano || enOrden(a.p, b.p))
+}
+
 export interface HorasPlataforma {
   nombre: string
   horas: number
 }
 
-/** De más a menos horas. Las de los ya terminados o abandonados, las que se jugaron; las demás, las previstas */
-export function porPlataforma(meses: MesPlan[]): HorasPlataforma[] {
+/**
+ * De más a menos horas. Las de los ya terminados o abandonados, las que se jugaron; las demás, las previstas. Con `todos`, las
+ * del año entero: también las ya jugadas de los que siguen a medias (v0.214.0; el total bajaba según se jugaba)
+ */
+export function porPlataforma(meses: MesPlan[], todos?: Previsto[]): HorasPlataforma[] {
   const r = new Map<string, number>()
   const suma = (p: JuegoPlan, horas: number) => r.set(lugarDe(p), (r.get(lugarDe(p)) ?? 0) + horas)
   for (const m of meses) {
-    for (const j of m.hechos) suma(j.p, j.jugadas)
+    if (!todos) for (const j of m.hechos) suma(j.p, j.jugadas)
     for (const x of m.partes) suma(x.juego.p, x.horas)
   }
+  for (const j of todos ?? []) suma(j.p, j.jugadasAno)
   return [...r].filter(([, horas]) => horas > MINIMO).map(([nombre, horas]) => ({ nombre, horas })).sort((a, b) => b.horas - a.horas || a.nombre.localeCompare(b.nombre, 'es'))
 }
 
@@ -453,7 +500,7 @@ export function ritmoReal(sesiones: SesionJuego[], ahora: number, dias = 30): Ho
 export function anoDelPlan(plan: JuegoPlan[], ahora: number): number {
   const d = new Date(ahora)
   const ano = d.getFullYear()
-  return d.getMonth() === 11 && !plan.some((p) => p.ano === ano) ? ano + 1 : ano
+  return d.getMonth() === 11 && !plan.some((p) => p.ano === ano && !p.suelto) ? ano + 1 : ano
 }
 
 /** Un juego para el plan: al final de la lista de ese año */

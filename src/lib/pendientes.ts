@@ -4,9 +4,9 @@
  * plataforma: un «Resident Evil 4» pendiente en PlayStation 5 no es el de GameCube, y eso lo decide el usuario. Lo que está
  * jugando, terminado o abandonado fuera no se toca nunca.
  */
-import { guardarNota, leerCritica, leerNota, listarFuera, listarPlan, ponerCritica, ponerFuera, ponerPlan, type Juego, type JuegoFuera } from './almacen'
+import { guardarNota, leerCritica, leerNota, listarDiario, listarFuera, listarPlan, ponerCritica, ponerFuera, ponerPlan, type Juego, type JuegoFuera } from './almacen'
 import { palabras } from './caratulas'
-import { clavePlan } from './plan'
+import { clavePlan, textoHorasPlan } from './plan'
 import { registrar } from './registro'
 import { CONSOLAS_APP, consolaDe, SISTEMAS } from './sistemas'
 
@@ -63,7 +63,9 @@ export function pendientesEnLaApp(fuera: JuegoFuera[], juegos: DeLaApp[]): { seg
     const iguales = porNombre.get(claveDe(f.nombre)) ?? []
     const { plataforma } = f
     const aqui = plataforma ? iguales.find((j) => mismoSitio(plataforma, j)) : iguales[0]
-    if (aqui) r.seguros.push({ fuera: f, juego: aqui })
+    // Con nota puesta (se terminó y volvió a pendiente) se pregunta: al quitarlo se perdería
+    if (aqui && f.nota !== undefined) r.dudosos.push({ fuera: f, juego: aqui })
+    else if (aqui) r.seguros.push({ fuera: f, juego: aqui })
     else if (iguales.length) r.dudosos.push({ fuera: f, juego: iguales[0] })
     else {
       // Con otro nombre y en otra plataforma ya son demasiadas diferencias para preguntar
@@ -75,8 +77,8 @@ export function pendientesEnLaApp(fuera: JuegoFuera[], juegos: DeLaApp[]): { seg
 }
 
 /**
- * Quita de los pendientes estos juegos. Lo que llevaban apuntado, su comentario y su nota de la crítica, pasa al de la app si
- * allí no hay. Devuelve cómo dejarlo todo como estaba.
+ * Quita de los pendientes estos juegos. Lo que llevaban apuntado, su comentario, sus horas (en el comentario y en el plan,
+ * v0.214.0) y su nota de la crítica, pasa al de la app si allí no hay. Devuelve cómo dejarlo todo como estaba.
  */
 export async function pasarALaApp(parejas: Pareja[]): Promise<() => Promise<void>> {
   const vueltas: (() => Promise<void>)[] = []
@@ -87,8 +89,10 @@ export async function pasarALaApp(parejas: Pareja[]): Promise<() => Promise<void
   for (const { fuera, juego } of parejas) {
     if (!siguen.has(fuera.id)) continue
     const [suya, nota, critica, laDeLaApp] = await Promise.all([leerNota(fuera.id), leerNota(juego.id), leerCritica(fuera.id), leerCritica(juego.id)])
-    if (suya && !nota?.texto.includes(suya.texto)) {
-      const texto = nota?.texto ? `${nota.texto}\n\n${suya.texto}` : suya.texto
+    const horas = ahora.get(fuera.id)?.horas
+    const nuevo = [suya?.texto, horas ? `Jugado fuera de la app: ${textoHorasPlan(horas)}` : undefined].filter((t): t is string => !!t && !nota?.texto.includes(t)).join('\n\n')
+    if (nuevo) {
+      const texto = nota?.texto ? `${nota.texto}\n\n${nuevo}` : nuevo
       await guardarNota(juego.id, texto)
       // Solo si nadie la ha cambiado después
       vueltas.push(async () => {
@@ -108,11 +112,14 @@ export async function pasarALaApp(parejas: Pareja[]): Promise<() => Promise<void
   const suyos = plan.filter((p) => nuevoId.has(p.id))
   if (suyos.length) {
     const cambiado = Date.now()
+    // Ya terminado en la app: lo que tiene por delante es volver a jugarlo
+    const acabados = new Set((await listarDiario()).map((e) => e.id))
     const puestos = suyos.flatMap((p) => {
       const j = nuevoId.get(p.id)!
-      const { plataforma: _p, ...resto } = p
+      const { plataforma: _p, llevaba: _l, ...resto } = p
+      const horasFuera = p.otraVez ? 0 : ahora.get(p.id)?.horas
       const clave = clavePlan(p.ano, j.id)
-      return plan.some((x) => x.clave === clave) ? [] : [{ ...resto, clave, id: j.id, nombre: j.nombre, sistema: j.sistema, cambiado }]
+      return plan.some((x) => x.clave === clave) ? [] : [{ ...resto, ...(horasFuera ? { horasFuera } : {}), ...(acabados.has(j.id) ? { otraVez: true as const } : {}), clave, id: j.id, nombre: j.nombre, sistema: j.sistema, cambiado }]
     })
     await ponerPlan(puestos, suyos.map((p) => p.clave))
     vueltas.push(() => ponerPlan(suyos, puestos.map((p) => p.clave)))

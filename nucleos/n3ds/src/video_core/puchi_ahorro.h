@@ -36,6 +36,7 @@ public:
     bool activo = false;      ///< Hay que preguntar: pedido, o queda alguna imagen por dibujar
     bool rehaciendo = false;  ///< Dibujando una de las saltadas
     u32 saltadas = 0, dibujosSaltados = 0, rehechas = 0;
+    bool en_lista = false;    ///< Haciendo las órdenes de una lista (gpu.cpp): ahí no se puede rehacer ninguna
     u32 ojos = 0; ///< Dibujos del ojo derecho que se han saltado (RightEyeDisabler)
 
     /// Antes de una lista de órdenes
@@ -70,6 +71,8 @@ private:
         u32 saltada = 0;      ///< El refresco de la que falta por dibujar
         PAddr buena = 0;      ///< Dónde está la última que se dibujó
         bool empezada = false, saltando = false, debe = false, rehacer = false;
+        /// Lo que se ha borrado en ella desde su última copia: ya es de la siguiente, y al rehacerla se borra otra vez
+        std::vector<Pica::MemoryFillConfig> borrados;
     };
     struct Orden {
         enum { Dibujar, Rellenar, Enviar } tipo;
@@ -98,6 +101,8 @@ private:
     Imagen* Busca(PAddr dir, u32 alto);
     Imagen* Alta(PAddr dir, u32 alto, u32 bytes);
     bool Vale(const Imagen& i) const;
+    bool SePuede(const Imagen& i) const;
+    void Rehaz();
     void NuevaVuelta();
     bool Apunta() const {
         return !rehaciendo && (!salta || registro_abierto);
@@ -117,6 +122,8 @@ private:
     std::size_t n_registro = 0;
     PAddr no_pantalla = 0;
     u32 no_pantalla_alto = 0, no_pantalla_campo = 0;
+    Pica::PicaCore* la_pica = nullptr;
+    RasterizerInterface* el_dibujo = nullptr;
     const Tanda* leyendo = nullptr;
     std::size_t trozo = 0;
 };

@@ -7,11 +7,11 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { listarPlan, ponerFuera, ponerPlan, type DatosCritica, type EntradaDiario, type Juego, type JuegoFuera, type JuegoPlan, type Ranura } from '../lib/almacen'
 import { cambiarAjustes, useAjustes } from '../lib/ajustes'
 import { horasDe, textoHoras } from '../lib/critica'
-import { anadirAlPlan, crearParaPlan, guardarDelPlan, terminarDelPlan } from '../lib/enElPlan'
+import { anadirAlPlan, cambiarASuelto, crearParaPlan, guardarDelPlan, terminarDelPlan } from '../lib/enElPlan'
 import type { SesionJuego } from '../lib/estadisticas'
 import { juntarJuegos } from '../lib/explorar'
 import { plural } from '../lib/formato'
-import { conHorasPuestas, lugarDe, MAXIMO_HORAS } from '../lib/fuera'
+import { conHorasPuestas, lugarDe } from '../lib/fuera'
 import {
   anoDelPlan,
   MAXIMO_DIA,
@@ -23,6 +23,7 @@ import {
   pasarDeAno,
   planificar,
   porPlataforma,
+  ratosSueltos,
   ritmoReal,
   ritmoValido,
   textoAlDia,
@@ -44,6 +45,7 @@ import { HojaFuera } from './Fuera'
 import { FilaBarra, Tarjeta } from './Graficos'
 import { Hoja, Segmentado, useInterfaz } from './Interfaz'
 import { useOpcionesJuego } from './OpcionesJuego'
+import { horasEscritas, HorasJugadas, RatosSueltos } from './RatosSueltos'
 
 interface Props {
   juegos: Juego[]
@@ -242,13 +244,8 @@ function ElegirMes({ mes, meses, alElegir }: { mes?: number; meses: MesPlan[]; a
   )
 }
 
-const horasEscritas = (t: string, maximo: number): number | undefined => {
-  const n = Number(t.trim().replace(',', '.'))
-  return t.trim() && Number.isFinite(n) && n > 0 ? Math.min(maximo, Math.round(n * 100) / 100) || undefined : undefined
-}
-
 /** Todo lo que se puede cambiar de un juego del plan */
-function EditorPlan({ juego: j, r, critica, plan, alGuardar, alPonerJugadas, alTerminar, alAbrirFicha, alMover, alQuitar }: {
+function EditorPlan({ juego: j, r, critica, plan, alGuardar, alPonerJugadas, alTerminar, alAbrirFicha, alMover, alSoltar, alQuitar }: {
   juego: Previsto
   r: PlanAno
   critica?: DatosCritica
@@ -259,12 +256,13 @@ function EditorPlan({ juego: j, r, critica, plan, alGuardar, alPonerJugadas, alT
   alTerminar: () => void
   alAbrirFicha?: () => void
   alMover: (hacia: -1 | 1) => void
+  /** Pasarlo a ratos sueltos */
+  alSoltar: () => void
   alQuitar: () => void
 }) {
   const { p } = j
   const aMano = p.horas !== undefined && p.horas !== critica?.completo
   const [texto, setTexto] = useState(aMano ? String(p.horas).replace('.', ',') : '')
-  const [llevo, setLlevo] = useState(j.jugadas ? String(j.jugadas).replace('.', ',') : '')
   const porJugar = useMemo(() => new Set(r.todos.filter((x) => x.estado === 'por jugar').map((x) => x.p.clave)), [r])
   const [antes, despues] = [mover(plan, p.clave, -1, porJugar, 0).length > 0, mover(plan, p.clave, 1, porJugar, 0).length > 0]
   // Las que salen de sus datos: la historia es la de siempre, y al completo se guarda como puesta
@@ -327,26 +325,7 @@ function EditorPlan({ juego: j, r, critica, plan, alGuardar, alPonerJugadas, alT
           {!deDatos.length && <p className="pie-grupo">Ponlas a mano, o rellena las de todos tus juegos en Ajustes, «Tu biblioteca y Claude».</p>}
 
           {alPonerJugadas ? (
-            <>
-              <p className="cabecera-grupo mt-5">Lo que llevas</p>
-              <div className="lista">
-                <label className="fila justify-between gap-3">
-                  <span>Horas jugadas</span>
-                  <input
-                    className="w-24 bg-transparent text-right text-zinc-500 outline-none"
-                    aria-label="Horas jugadas"
-                    inputMode="decimal"
-                    placeholder="Ninguna"
-                    value={llevo}
-                    onChange={(e) => {
-                      setLlevo(e.target.value)
-                      alPonerJugadas(horasEscritas(e.target.value, MAXIMO_HORAS))
-                    }}
-                  />
-                </label>
-              </div>
-              <p className="pie-grupo">Se restan de lo que dura. Son las mismas de su ficha.</p>
-            </>
+            <HorasJugadas valor={j.jugadas} pie="Se restan de lo que dura. Son las mismas de su ficha." alPoner={alPonerJugadas} />
           ) : (
             j.jugadas > 0 && <p className="pie-grupo">Lo que juegas en la app se resta solo: llevas {h(j.jugadas)}{j.dura ? ` y te quedan ${h(j.faltan)}` : ''}.</p>
           )}
@@ -367,6 +346,10 @@ function EditorPlan({ juego: j, r, critica, plan, alGuardar, alPonerJugadas, alT
             )}
             <button className="fila text-acento dark:text-acento-oscuro" onClick={alTerminar}>
               Lo he terminado
+            </button>
+            <div className="separador" />
+            <button className="fila text-acento dark:text-acento-oscuro" onClick={alSoltar}>
+              Pasarlo a ratos sueltos
             </button>
           </div>
         </>
@@ -418,7 +401,8 @@ export function Plan({ juegos, fuera, critica, diario, sesiones, caratulas, ahor
   const [plan, setPlan] = useState<JuegoPlan[] | null>(null)
   const [elegido, setAno] = useState<number | null>(null)
   const [abierto, setAbierto] = useState<string | null>(null)
-  const [eligiendo, setEligiendo] = useState(false)
+  /** Para el plan o para ratos sueltos */
+  const [eligiendo, setEligiendo] = useState<'plan' | 'suelto' | null>(null)
   const [ficha, setFicha] = useState<string | null>(null)
   const [nota, setNota] = useState<string | null>(null)
   const [editando, setEditando] = useState(false)
@@ -436,7 +420,12 @@ export function Plan({ juegos, fuera, critica, diario, sesiones, caratulas, ahor
   const deCritica = useMemo(() => new Map(critica.map((c) => [c.id, c])), [critica])
   const ano = elegido ?? anoDelPlan(plan ?? [], ahora)
   const r = useMemo(() => planificar({ plan: plan ?? [], ano, ritmo, juegos, fuera, diario, critica: deCritica, sesiones, ahora }), [plan, ano, ritmo, juegos, fuera, diario, deCritica, sesiones, ahora])
-  const real = useMemo(() => ritmoReal(sesiones, ahora), [sesiones, ahora])
+  const ratos = useMemo(() => ratosSueltos({ plan: plan ?? [], ano, juegos, fuera, sesiones, ahora }), [plan, ano, juegos, fuera, sesiones, ahora])
+  // Lo de ratos sueltos no son horas del plan
+  const real = useMemo(() => {
+    const aparte = new Set(ratos.map((x) => x.p.id))
+    return ritmoReal(sesiones.filter((s) => !aparte.has(s.juegoId)), ahora)
+  }, [sesiones, ahora, ratos])
   const jugando = useMemo(() => new Set([...juegos, ...fuera].filter((j) => j.estado === 'jugando').map((j) => j.id)), [juegos, fuera])
   const paraElegir = useMemo(() => juntarJuegos(juegos, fuera, critica, diario).filter((j) => !j.quitado), [juegos, fuera, critica, diario])
   // Para decir al elegir lo que suman de verdad: lo que queda de cada uno
@@ -471,7 +460,7 @@ export function Plan({ juegos, fuera, critica, diario, sesiones, caratulas, ahor
     }
   }
   const ponerRitmo = (x: Partial<RitmoPlan>) => cambiarAjustes({ ritmoPlan: { ...ritmo, ...x } })
-  const abrirFicha = (j: Previsto) => {
+  const abrirFicha = (j: { p: JuegoPlan }) => {
     const suyo = juegos.find((x) => x.id === j.p.id)
     if (suyo) return () => void opciones.abrir(suyo)
     if (fuera.some((x) => x.id === j.p.id)) return () => setFicha(j.p.id)
@@ -513,7 +502,7 @@ export function Plan({ juegos, fuera, critica, diario, sesiones, caratulas, ahor
     ) : (
       <Fila key={j.p.clave} juego={j} imagen={caratulas.get(j.p.id)} detalle={detalle} derecha={derecha} hecho={hecho} jugando={!hecho && jugando.has(j.p.id)} marcha={marcha} alTocar={() => setAbierto(j.p.clave)} />
     )
-  const delAno = porPlataforma(r.meses)
+  const delAno = porPlataforma(r.meses, r.todos)
   const flecha = 'grid size-10 place-items-center rounded-full text-acento disabled:opacity-25 dark:text-acento-oscuro'
 
   return (
@@ -547,7 +536,7 @@ export function Plan({ juegos, fuera, critica, diario, sesiones, caratulas, ahor
 
       <div className="mb-5 flex gap-2">
         {!r.pasado && (
-          <button className="boton-lleno min-w-0 flex-1" data-foco-inicial onClick={() => setEligiendo(true)}>
+          <button className="boton-lleno min-w-0 flex-1" data-foco-inicial onClick={() => setEligiendo('plan')}>
             Añadir juegos
           </button>
         )}
@@ -579,7 +568,7 @@ export function Plan({ juegos, fuera, critica, diario, sesiones, caratulas, ahor
               <Segmentado etiqueta="Juegos a la vez" valor={String(ritmo.aLaVez)} opciones={[['1', 'Uno'], ['2', 'Dos'], ['3', 'Tres']]} alCambiar={(v) => ponerRitmo({ aLaVez: Number(v) })} />
             </div>
           </div>
-          <p className="pie-grupo">{real ? `En los últimos 30 días, en la app: ${textoAlDia(real.semana).toLowerCase()} al día entre semana y ${textoAlDia(real.finde).toLowerCase()} los fines de semana.` : 'Más o menos: puedes cambiarlo cuando quieras y el plan se recoloca.'}</p>
+          <p className="pie-grupo">{real ? `En los últimos 30 días, en la app: ${textoAlDia(real.semana).toLowerCase()} al día entre semana y ${textoAlDia(real.finde).toLowerCase()} los fines de semana${ratos.length ? ', sin los ratos sueltos' : ''}.` : 'Más o menos: puedes cambiarlo cuando quieras y el plan se recoloca.'}</p>
         </section>
       )}
 
@@ -687,6 +676,25 @@ export function Plan({ juegos, fuera, critica, diario, sesiones, caratulas, ahor
         </section>
       )}
 
+      {!editar && (
+        <RatosSueltos
+          key={ano}
+          ratos={ratos}
+          ano={ano}
+          pasado={r.pasado}
+          esEste={ano === esteAno}
+          caratulas={caratulas}
+          alAnadir={() => setEligiendo('suelto')}
+          alPasarAlPlan={({ p }) => void hacer(() => cambiarASuelto(p, false), `${p.nombre}, en el plan`)}
+          alQuitar={({ p }) => quitar([p], `${p.nombre}, quitado de ratos sueltos`)}
+          abrirFicha={abrirFicha}
+          ponerJugadas={({ p }) => {
+            const suyo = fuera.find((x) => x.id === p.id)
+            return suyo && ((horas) => void hacer(() => ponerFuera([{ ...conHorasPuestas(suyo, horas), cambiado: Date.now() }]), undefined, true))
+          }}
+        />
+      )}
+
       {editar && (
         <button
           className="lista fila mb-5 justify-center text-red-600 dark:text-red-500"
@@ -708,30 +716,30 @@ export function Plan({ juegos, fuera, critica, diario, sesiones, caratulas, ahor
 
       <p className="pie-grupo mb-4">{r.todos.length > 0 && !editar ? 'Toca un juego para cambiarle el mes, las horas o el orden; con «Editar», quítalos y cámbialos de mes de un toque. ' : ''}{ritmo.aLaVez > 1 ? `Vas con ${ritmo.aLaVez === 2 ? 'dos' : 'tres'} juegos a la vez, en tu orden: las horas de cada día se reparten entre ellos y, cuando acabas uno, entra el siguiente. El que empiezas va del tirón hasta que lo acabas: si iba a chocar con los que has puesto en un mes, espera a que haya sitio. A final de mes no empieza ninguno para menos de 3 horas: ese rato es para los que ya llevas.` : 'Los juegos van uno detrás de otro, en tu orden y del tirón. A final de mes no empieza ninguno para menos de 3 horas.'} Lo que juegas en la app se resta solo; de los de fuera, las horas jugadas que pongas en cada uno. En el mes en curso, la raya de la barra es por dónde tendrías que ir hoy.</p>
 
-      <Hoja abierta={eligiendo} alCerrar={() => setEligiendo(false)} titulo={`Juegos para ${ano}`}>
+      <Hoja abierta={!!eligiendo} alCerrar={() => setEligiendo(null)} titulo={eligiendo === 'suelto' ? 'Juegos para ratos sueltos' : `Juegos para ${ano}`}>
         {eligiendo && (
           <ElegirJuegos
             juegos={paraElegir}
             ya={enPlan}
-            textoYa="ya está en el plan"
+            textoYa={ratos.length || eligiendo === 'suelto' ? 'ya está en el plan o en ratos sueltos' : 'ya está en el plan'}
             caratulas={caratulas}
             conFiltro
             boton={(e) => {
-              const horas = e.reduce((n, j) => n + Math.max(0, (horasDe(j.critica) ?? 0) - (jugadas.get(j.id) ?? 0)), 0)
+              const horas = eligiendo === 'suelto' ? 0 : e.reduce((n, j) => n + Math.max(0, (horasDe(j.critica) ?? 0) - (jugadas.get(j.id) ?? 0)), 0)
               return e.length ? `Añadir ${plural(e.length, 'juego', 'juegos')}${horas ? `, ${h(horas)}` : ''}` : 'Elige uno o varios'
             }}
             alAceptar={async (e) => {
-              setEligiendo(false)
-              await hacer(() => anadirAlPlan(e, ano), plural(e.length, 'juego añadido', 'juegos añadidos'))
+              setEligiendo(null)
+              await hacer(() => anadirAlPlan(e, ano, Date.now(), eligiendo === 'suelto'), plural(e.length, 'juego añadido', 'juegos añadidos'))
             }}
             alCrear={async (nombre) => {
-              setEligiendo(false)
+              setEligiendo(null)
               await hacer(
                 async () => {
-                  const j = await crearParaPlan(nombre, ano)
+                  const j = await crearParaPlan(nombre, ano, Date.now(), eligiendo === 'suelto')
                   void ponerPortadas([j], () => true).then(({ puestas }) => (puestas.length ? alCambiarCaratulas() : undefined), () => undefined)
                 },
-                'Añadido al plan y a tus pendientes de fuera',
+                eligiendo === 'suelto' ? 'Añadido a ratos sueltos y a tus pendientes de fuera' : 'Añadido al plan y a tus pendientes de fuera',
                 true,
               )
             }}
@@ -797,6 +805,10 @@ export function Plan({ juegos, fuera, critica, diario, sesiones, caratulas, ahor
               )
             })()}
             alMover={(hacia) => void hacer(() => ponerPlan(mover(plan, juego.p.clave, hacia, new Set(r.todos.filter((x) => x.estado === 'por jugar').map((x) => x.p.clave)), Date.now())))}
+            alSoltar={() => {
+              setAbierto(null)
+              void hacer(() => cambiarASuelto(juego.p, true), `${juego.p.nombre}, en ratos sueltos`)
+            }}
             alQuitar={() => {
               setAbierto(null)
               quitar([juego.p], 'Quitado del plan')
@@ -806,7 +818,7 @@ export function Plan({ juegos, fuera, critica, diario, sesiones, caratulas, ahor
       </Hoja>
 
       {opciones.elementos}
-      <HojaFuera id={ficha} fuera={fuera} caratulas={caratulas} alCerrar={() => setFicha(null)} alCambiar={alCambiar} alCambiarCaratulas={alCambiarCaratulas} />
+      <HojaFuera id={ficha} fuera={fuera} caratulas={caratulas} alCerrar={() => setFicha(null)} alCambiar={async () => void (await Promise.all([alCambiar(), leer()]))} alCambiarCaratulas={alCambiarCaratulas} />
       <HojaNota entrada={diario.find((e) => e.id === nota) ?? null} enBiblioteca={false} alCerrar={() => setNota(null)} alCambiar={alCambiar} />
     </div>
   )

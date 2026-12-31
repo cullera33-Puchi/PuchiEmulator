@@ -3,7 +3,7 @@
  * La ROM se copia en el iPhone (IndexedDB) para no tener que elegirla cada vez; el fichero original
  * se queda donde estaba.
  */
-import { blobDeRom, borrarCaratula, borrarRom, contarEstados, ficherosDeMas, guardarBiosNeoGeo, guardarCaratula, guardarJuego, hayPartida, leerCaratula, leerJuego, leerRomGuardada, limpiarRomsHuerfanas, listarJuegos, modificarJuego, moverRomsAFicheros, pesoDeMas, quitarJuego, type DatosCritica, type EnNube, type EstadoJuego, type Juego } from './almacen'
+import { blobDeRom, borrarCaratula, borrarRom, contarEstados, ficherosDeMas, guardarBiosNeoGeo, guardarCaratula, guardarJuego, guardarNota, hayPartida, leerCaratula, leerCritica, leerJuego, leerNota, listarPlan, ponerCritica, ponerPlan, leerRomGuardada, limpiarRomsHuerfanas, listarJuegos, modificarJuego, moverRomsAFicheros, pesoDeMas, quitarJuego, type DatosCritica, type EnNube, type EstadoJuego, type Juego } from './almacen'
 import { agruparDiscos, baseGc, borrarCarpetaDisco, conForma, copiarDisco, copiarJuegoVita, copiarPlanJuntar, discoEnZip, discosQueFaltan, ficheroDelDisco, ficherosDelDisco, formaDelDisco, formaDelGrupo, limpiarDiscosHuerfanos, limpiarSobrasDeDiscos, listaDeDiscos, numeroDeDisco, numeroGc, numerosDeDisco, planJuntar, seLeeEntero, sumaDeDisco, type Disco, type GrupoDisco } from './discos'
 import { reconocerDiscoGc } from './discoGc'
 import { abrirJuegoVita, motivoNoListo } from './juegoVita'
@@ -12,6 +12,7 @@ import { carpetaPrestada, devolver } from './prestados'
 import { registrar } from './registro'
 import { horasDe, pasaFiltro, type FiltroCritica } from './critica'
 import { cambiarAjustes } from './ajustes'
+import { clavePlan } from './plan'
 import { esBiosMcd } from './bios'
 import { CONSOLAS, CONSOLAS_APP, consolaDe, leerRom, nombreDesdeFichero, romsetNeoGeo, tituloInterno, type Consola, type RomLeida, type Sistema } from './sistemas'
 import { conPantallaEncendida } from './tele'
@@ -436,6 +437,16 @@ export async function juegosJugados(juegos: Juego[]): Promise<Set<string>> {
   return new Set(posibles.filter((_, i) => marcas[i]).map((j) => j.id))
 }
 
+/** El comentario, la nota de la crítica y el sitio en el plan de un disco suelto, a su juego si no los tiene ya (v0.214.0) */
+async function pasarLoApuntado(de: string, a: Juego): Promise<void> {
+  const [nota, suya, critica, laSuya, plan] = await Promise.all([leerNota(de), leerNota(a.id), leerCritica(de), leerCritica(a.id), listarPlan()])
+  if (nota && !suya?.texto.includes(nota.texto)) await guardarNota(a.id, suya?.texto ? `${suya.texto}\n\n${nota.texto}` : nota.texto)
+  if (critica && !laSuya) await ponerCritica([{ ...critica, id: a.id }])
+  const suyos = plan.filter((p) => p.id === de)
+  const puestos = suyos.filter((p) => !plan.some((x) => x.id === a.id && x.ano === p.ano)).map((p) => ({ ...p, clave: clavePlan(p.ano, a.id), id: a.id, nombre: a.nombre, cambiado: Date.now() }))
+  if (suyos.length) await ponerPlan(puestos, suyos.map((p) => p.clave))
+}
+
 /**
  * Junta los discos sueltos con su juego (v0.50.0): cada uno se copia a la carpeta del juego como si se
  * añadiera otro día (`juntarDiscos`), y después se quita el juego suelto y su copia. Devuelve cuántos se
@@ -461,6 +472,7 @@ export async function juntarDiscosSueltos(grupo: DiscosSueltos, alProgreso?: (fr
     if (discos.length !== 1 || !discos[0].partes.length) continue
     const r = await juntarDiscos(destino, discos[0], (f) => alProgreso?.((i + f) / grupo.sueltos.length))
     if (r.tipo !== 'juntado') continue
+    await pasarLoApuntado(suelto.id, destino)
     await quitarJuego(suelto.id)
     await borrarCaratula(suelto.id).catch(() => undefined)
     await borrarCarpetaDisco(suelto.disco.carpeta).catch(() => undefined)

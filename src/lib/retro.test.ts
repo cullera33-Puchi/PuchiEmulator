@@ -11,6 +11,9 @@ describe('efecto retro (v0.205.0)', () => {
     expect(puntosRetro('snes', { ancho: 256, alto: 224 }).alto).toBe(224)
     expect(puntosRetro('psx', { ancho: 320, alto: 240 }).alto).toBe(240)
     expect(puntosRetro('psx', { ancho: 640, alto: 480 }).alto).toBe(240)
+    // A x1,25, la imagen doble reducida
+    expect(puntosRetro('psx', { ancho: 400, alto: 300 }).alto).toBe(240)
+    expect(puntosRetro('psx', { ancho: 320, alto: 256 }).alto).toBe(256)
     expect(puntosRetro('ps2', { ancho: 640, alto: 448 }).alto).toBe(240)
     expect(puntosRetro('n64', { ancho: 480, alto: 360 }).alto).toBe(240)
     expect(puntosRetro('nds', { ancho: 256, alto: 384 })).toEqual({ ancho: 256, alto: 384 })

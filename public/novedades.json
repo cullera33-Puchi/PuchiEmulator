@@ -1,5 +1,16 @@
 [
   {
+    "version": "0.214.0",
+    "fecha": "31/12/2026",
+    "cambios": [
+      "Plan del año: «Ratos sueltos», al final, para los juegos a los que echas un rato de vez en cuando. Suman horas sin contar en el plan.",
+      "Capturas en la ficha de cada juego: una de la partida y otra del título. En Ajustes, Carátulas, un botón busca las de todos.",
+      "Muchas carátulas que no se encontraban, sobre todo de Mega Drive, ahora sí. Prueba «Buscar ahora las que faltan».",
+      "Plan del año, Nintendo 3DS con «Ahorrar batería» y copias: corregidos los fallos de una revisión a fondo.",
+      "GameCube: algo menos de trabajo para el iPhone."
+    ]
+  },
+  {
     "version": "0.213.0",
     "fecha": "31/12/2026",
     "cambios": [

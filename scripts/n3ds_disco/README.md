@@ -5,7 +5,7 @@
 | Fichero | Contenido |
 | --- | --- |
 | `prueba.c` | El programa: cubos con textura y luz, transparencias, mando, táctil, sonido, partida y las comprobaciones |
-| `ojos.c` | Otro programa: la escena de arriba, dibujada una vez por ojo, y paradas cortas con una imagen quieta (v0.198.0) |
+| `ojos.c` | Otro programa: la escena de arriba, dibujada una vez por ojo, y paradas cortas con una imagen quieta (v0.198.0). Con `VARIANTE` 1 o 2 y `CUANDO`, los dos casos de la v0.214.0: una parada justo después de una imagen saltada y una pausa que usa la última imagen de fondo |
 | `luz.v.pica` y `plano.v.pica` | Sombreadores de vértices de la tarjeta gráfica de la consola |
 | `crt0.S`, `sistema.c`, `enlazar.ld` e `inc` | El arranque, lo que newlib y libctru necesitan del sistema y dónde va cada parte |
 | `generar.py` | Compila y empaqueta: `.cxi` (programa), `.3ds` (cartucho) y `.cia` (paquete) |

@@ -7,6 +7,7 @@ import { Search } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
 import { borrarCaratula, guardarCaratula, leerCaratula, modificarJuego, type Caratula, type Juego, type JuegoFuera } from '../lib/almacen'
 import { buscarCaratulas, descargarCaratula, nombreVisible, reducirImagen, urlCaratula } from '../lib/caratulas'
+import { olvidarCapturas } from '../lib/capturas'
 import { buscarPortadas } from '../lib/portadas'
 import { registrar } from '../lib/registro'
 import { Hoja, useInterfaz } from './Interfaz'
@@ -81,7 +82,8 @@ export function HojaCaratula({ juego, alCerrar, alCambiar }: Props) {
     try {
       const anterior = await leerCaratula(juego.id)
       const datos = await descargarCaratula(url)
-      await poner({ id: juego.id, datos, origen: deFuera ? 'wikipedia' : 'libretro' }, anterior)
+      await poner({ id: juego.id, datos, origen: deFuera ? 'wikipedia' : 'libretro', ...(deFuera ? {} : { de: url }) }, anterior)
+      if (!deFuera) await olvidarCapturas(juego.id).catch(() => undefined)
       registrar('info', 'Carátula descargada')
     } catch (e) {
       registrar('aviso', 'No se pudo descargar la carátula', (e as Error).message)

@@ -354,11 +354,16 @@ if (typeof document === 'undefined' && typeof self !== 'undefined' && typeof (se
     const mandar = (a: AvisoGl, t: Transferable[] = []) => (self as unknown as Worker).postMessage(a, t)
     try {
       if (data.candado) tomarCandado(data.candado)
+      // Sin WebGL 2 en este hilo se dibuja en el del juego, como siempre
+      if (!new OffscreenCanvas(1, 1).getContext('webgl2')) throw new Error('Sin WebGL 2 en el hilo de dibujo')
       const hilo = new HiloGl(data, new OffscreenCanvas(data.ancho, data.alto), mandar)
       mandar({ listo: true })
       hilo.bucle()
     } catch (e) {
       mandar({ error: (e as Error)?.message ?? String(e) })
+      const c = new Int32Array(data.control)
+      Atomics.store(c, C.perdido, 2)
+      for (const k of [C.respuesta, C.leido, C.enviadas]) Atomics.notify(c, k)
     }
     self.close()
   }

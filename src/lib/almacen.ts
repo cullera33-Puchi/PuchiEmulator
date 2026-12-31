@@ -187,6 +187,12 @@ export interface JuegoPlan {
   orden: number
   /** Ya estaba terminado o abandonado al ponerlo: se vuelve a jugar y cuenta desde entonces */
   otraVez?: true
+  /** De ratos sueltos (v0.214.0): suma lo que se juega, sin mes y sin contar para el reparto del año */
+  suelto?: true
+  /** De fuera: las horas que llevaba al ponerlo en el plan (v0.214.0) */
+  llevaba?: number
+  /** De la app: las que llevaba fuera cuando se pasó aquí (v0.214.0) */
+  horasFuera?: number
   /** Marcado como terminado aquí: el que se vuelve a jugar ya estaba en el diario */
   hecho?: number
   anadido: number
@@ -276,6 +282,8 @@ export interface Caratula {
   datos: ArrayBuffer
   origen: 'libretro' | 'propia' | 'wikipedia'
   fecha: number
+  /** De qué imagen del archivo de libretro salió (v0.214.0): sus capturas se llaman igual */
+  de?: string
 }
 
 /**

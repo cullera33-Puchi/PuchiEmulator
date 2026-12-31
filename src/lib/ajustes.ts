@@ -411,20 +411,25 @@ const CLAVE = 'puchiemulator-ajustes'
 let actuales: Ajustes = cargar()
 const oyentes = new Set<() => void>()
 
+/** Lo guardado con una versión anterior, como se lee ahora. También los ajustes que vienen de una copia (v0.214.0) */
+function migrar(leidos: Partial<Ajustes>): void {
+  // v0.51.6: lo guardado con el dibujo rápido por defecto (v0.51.1 a v0.51.5) vuelve a «completo»
+  if (!leidos.migradoDibujo) Object.assign(leidos, { dibujoN64: 'completo', migradoDibujo: true })
+  // v0.51.7: la resolución general de N64 de antes (x2 o «alta») pasa a x1,5
+  if (!leidos.migradoResolucion) {
+    if (leidos.resolucionN64 === undefined || leidos.resolucionN64 === '2' || leidos.resolucionN64 === 'alta') leidos.resolucionN64 = '1.5'
+    leidos.migradoResolucion = true
+  }
+  if (!leidos.migradoHilo3ds) Object.assign(leidos, { hiloDibujo3ds: true, migradoHilo3ds: true })
+  for (const x of [leidos, ...Object.values(leidos.mandos ?? {})]) if (x && typeof x === 'object') deFiltroARetro(x as Record<string, unknown>)
+}
+
 function cargar(): Ajustes {
   try {
     const t = localStorage.getItem(CLAVE)
     if (t) {
       const leidos = JSON.parse(t) as Partial<Ajustes>
-      // v0.51.6: lo guardado con el dibujo rápido por defecto (v0.51.1 a v0.51.5) vuelve a «completo»
-      if (!leidos.migradoDibujo) Object.assign(leidos, { dibujoN64: 'completo', migradoDibujo: true })
-      // v0.51.7: la resolución general de N64 de antes (x2 o «alta») pasa a x1,5
-      if (!leidos.migradoResolucion) {
-        if (leidos.resolucionN64 === undefined || leidos.resolucionN64 === '2' || leidos.resolucionN64 === 'alta') leidos.resolucionN64 = '1.5'
-        leidos.migradoResolucion = true
-      }
-      if (!leidos.migradoHilo3ds) Object.assign(leidos, { hiloDibujo3ds: true, migradoHilo3ds: true })
-      for (const x of [leidos, ...Object.values(leidos.mandos ?? {})]) deFiltroARetro(x as Record<string, unknown>)
+      migrar(leidos)
       return { ...POR_DEFECTO, ...leidos }
     }
   } catch {
@@ -468,6 +473,9 @@ export function ajustesParaCopia(): Partial<Ajustes> {
  */
 export function ponerAjustesDeCopia(copia: Partial<Ajustes>): Ajustes {
   const antes = actuales
+  copia = structuredClone(copia)
+  if (typeof copia.mandos !== 'object') delete copia.mandos
+  migrar(copia)
   const valen = Object.entries(copia).filter(([k, v]) => {
     if (DE_ESTE_IPHONE.includes(k as keyof Ajustes) || v === null || v === undefined) return false
     const suyo = POR_DEFECTO[k as keyof Ajustes]

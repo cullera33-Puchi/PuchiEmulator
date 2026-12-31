@@ -58,7 +58,12 @@ export function seguirTeclado(capa: HTMLElement, hoja: HTMLElement): () => void 
   }
   const recolocar = () => {
     const alto = tapado()
-    if (alto > 100 && conTeclado(document.activeElement)) {
+    const campo = document.activeElement
+    if (alto <= 100 && !conTeclado(campo)) {
+      // Safari no avisa con `focusout` si el campo se ha quitado de la página: la hoja se quedaba levantada (v0.214.0)
+      parar()
+      poner(0)
+    } else if (alto > 100 && conTeclado(campo) && hoja.contains(campo)) {
       poner(alto)
       enVista()
       try {

@@ -4,6 +4,8 @@ Lista viva, pedida el 31/12/2026. Lo que se confirma se quita de aquí y queda e
 
 ## Por decir
 
+- «Ratos sueltos» del plan (v0.214.0): si le sirven así y si los quiere más arriba.
+- Capturas en la ficha de los juegos (v0.214.0): cuántas faltan tras buscarlas todas en Ajustes, Carátulas, y si aparecen las carátulas que faltaban.
 - Plan del año (v0.211.0): si lo jugado del mes frente a lo que tocaba se entiende y no recarga, y si la marca de «Jugando» le gusta. Empieza a verse el 1 de enero.
 - Juegos de la app apuntados fuera (v0.207.0): si era lo que pedía.
 - «Efecto retro»: si gusta así, o más o menos marcado (un juego de PlayStation 2 o GameCube y otro de GBA).
@@ -16,7 +18,7 @@ Lista viva, pedida el 31/12/2026. Lo que se confirma se quita de aquí y queda e
 
 | Qué | Para qué |
 | --- | --- |
-| F-Zero GX y Jak and Daxter o Gran Turismo 4, un rato largo (v0.213.0) | Cuánto baja el trabajo y el calor con los núcleos nuevos |
+| F-Zero GX y Jak and Daxter o Gran Turismo 4, un rato largo (v0.213.0 o posterior) | Cuánto baja el trabajo y el calor con los núcleos nuevos |
 | Un juego de rol de GBA, Super Nintendo o DS (v0.206.0 o posterior) | Medir el ahorro con la imagen quieta |
 | Cerrar varios juegos de PlayStation 2 seguidos (v0.204.0 o posterior) | Que el hilo se cierre siempre |
 | Super Smash Bros. de 3DS en los menús, con un guardado rápido donde se note el tirón | Las lecturas de la pantalla |

@@ -89,7 +89,7 @@ function EditorFuera({ juego, nuevo, imagen, alCambiar, alAnadir, alCerrar, alCa
   const [comentario, setComentario] = useState('')
   const [critica, setCritica] = useState<DatosCritica>()
   const [anadiendo, setAnadiendo] = useState(false)
-  const [enPlan, setEnPlan] = useState<{ ano: number; esta: boolean }>()
+  const [enPlan, setEnPlan] = useState<{ ano: number; esta: boolean; suelto?: boolean }>()
   const hoy = claveDia(Date.now())
   const final = esFinal(j.estado)
 
@@ -283,7 +283,7 @@ function EditorFuera({ juego, nuevo, imagen, alCambiar, alAnadir, alCerrar, alCa
                   void anadirAlPlan([j], enPlan.ano).then(alCambiar, () => avisar('No se ha podido añadir'))
                 }}
               >
-                {enPlan.esta ? `En el plan de ${enPlan.ano}` : `Añadir al plan de ${enPlan.ano}`}
+                {enPlan.suelto ? `En ratos sueltos de ${enPlan.ano}` : enPlan.esta ? `En el plan de ${enPlan.ano}` : `Añadir al plan de ${enPlan.ano}`}
               </button>
               <div className="separador" />
             </>

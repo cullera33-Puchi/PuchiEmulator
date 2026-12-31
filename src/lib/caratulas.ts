@@ -165,8 +165,24 @@ export async function reducirImagen(imagen: Blob, lado = 400): Promise<ArrayBuff
   return blob.arrayBuffer()
 }
 
-export async function descargarCaratula(url: string): Promise<ArrayBuffer> {
+/**
+ * Baja una imagen del archivo. Null si no está. Muchas son enlaces de git a la de otra edición (v0.214.0; en Mega
+ * Drive, una de cada tres): lo que llega entonces es el nombre de la otra, y se baja esa.
+ */
+export async function bajarImagen(url: string, saltos = 3): Promise<Blob | null> {
   const r = await fetch(url, { mode: 'cors' })
-  if (!r.ok) throw new Error(`Carátula no disponible (${r.status})`)
-  return reducirImagen(await r.blob())
+  if (r.status === 404) return null
+  if (!r.ok) throw new Error(`Imagen no disponible (${r.status})`)
+  const b = await r.blob()
+  if (b.size > 500) return b
+  const texto = (await b.text()).trim()
+  if (!/^[^\n\0]+\.(png|jpe?g)$/i.test(texto)) return b
+  if (!saltos) return null
+  return bajarImagen(new URL(texto.split('/').map(encodeURIComponent).join('/'), url).href, saltos - 1)
+}
+
+export async function descargarCaratula(url: string): Promise<ArrayBuffer> {
+  const b = await bajarImagen(url)
+  if (!b) throw new Error('Carátula no disponible (404)')
+  return reducirImagen(b)
 }

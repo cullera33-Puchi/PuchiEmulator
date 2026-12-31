@@ -28,7 +28,8 @@ export const tipoRetro = (s: Sistema): TipoRetro | null => (!conRetro(s) ? null 
 export function puntosRetro(s: Sistema, nativo: { ancho: number; alto: number }): { ancho: number; alto: number } {
   // A más resolución, el núcleo da una imagen más grande que la pantalla de la consola
   if (s === 'psp') return { ancho: 480, alto: 272 }
-  if (EN_3D.includes(s) || nativo.alto > 300) {
+  // La PlayStation, sin doblar, no pasa de 256 líneas: a x1,25 llega con 300 (v0.214.0)
+  if (EN_3D.includes(s) || nativo.alto > (s === 'psx' ? 256 : 300)) {
     if (tipoRetro(s) === 'tele') return { ancho: nativo.ancho, alto: LINEAS_TELE }
   }
   return nativo

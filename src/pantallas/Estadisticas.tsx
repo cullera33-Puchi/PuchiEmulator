@@ -70,7 +70,7 @@ export function Estadisticas({ alJugar, alVolver }: { alJugar: (juego: Juego, re
   const [vista, setVista] = useState<Vista>('tiempo')
   const [periodo, setPeriodo] = useState<Periodo>('semana')
   const [todos, setTodos] = useState(false)
-  const ahora = useMemo(() => Date.now(), [])
+  const [ahora, setAhora] = useState(Date.now)
 
   const cargar = useCallback(async () => {
     const [s, c, j, dia, f, cr] = await Promise.all([listarSesiones(), listarCaratulas(), listarJuegos(), listarDiario(), listarFuera(), listarCritica()])
@@ -89,9 +89,20 @@ export function Estadisticas({ alJugar, alVolver }: { alJugar: (juego: Juego, re
     void cargar()
   }, [cargar])
 
+  // iOS deja la app en la memoria: al volver otro día (o al empezar el año), todo se mira desde hoy (v0.214.0)
+  useEffect(() => {
+    const alVolverAVer = () => {
+      if (document.visibilityState === 'visible') setAhora((antes) => (new Date(antes).toDateString() === new Date().toDateString() ? antes : Date.now()))
+    }
+    document.addEventListener('visibilitychange', alVolverAVer)
+    return () => document.removeEventListener('visibilitychange', alVolverAVer)
+  }, [])
+
   // Al marcar un juego o ponerle nota solo cambian los juegos y el diario: las carátulas se quedan como están
   const recargarJuegos = useCallback(async () => {
-    const [j, dia, f] = await Promise.all([listarJuegos(), listarDiario(), listarFuera()])
+    // Lo que dura un juego puede cambiar de sitio al pasar un pendiente a la app
+    const [j, dia, f, cr] = await Promise.all([listarJuegos(), listarDiario(), listarFuera(), listarCritica()])
+    setCritica(cr)
     setJuegos(j)
     setDiario(dia)
     setFuera(f)

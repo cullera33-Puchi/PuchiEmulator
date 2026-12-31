@@ -1,11 +1,29 @@
 # Cambios
 
+## 0.214.0 (31/12/2026)
+
+Capturas de los juegos en su ficha y «Ratos sueltos» en el plan del año, pedidos por el usuario el 31/12, y las correcciones de una revisión independiente de la v0.196.0 a la v0.213.0.
+
+- Capturas (`src/lib/capturas.ts`, `src/componentes/CapturasJuego.tsx`): en la ficha de cada juego, una de la partida y otra de la pantalla de título, del mismo archivo público que las carátulas. Un toque la enseña a todo lo ancho. Se bajan la primera vez que se abre la ficha, o las de toda la biblioteca con un botón en Ajustes, «Carátulas». Se quedan en el iPhone y no van en la copia de la app, porque se pueden volver a bajar. Con carátula, tienen captura entre el 89 y el 99 % de los juegos; en Game Gear, el 78, y en PS Vita, el 11.
+- Carátulas: las que en el archivo son un enlace a la de otra edición (en Mega Drive, una de cada tres) fallaban siempre. Ahora se siguen (`bajarImagen`).
+- «Ratos sueltos» (`ratosSueltos` en `src/lib/plan.ts`, `src/componentes/RatosSueltos.tsx`): al final del plan, los juegos a los que se echa un rato de vez en cuando. Suman lo que se juega en el año y en el mes, sin mes ni duración, y no gastan horas del plan. Los de la app se cuentan solos; en los de fuera, las horas que se pongan desde que se añaden. Se pasan del plan a ratos sueltos y al revés. «Usar lo que juego de verdad» no los cuenta.
+- Plan del año: un juego de fuera ya terminado que se vuelve a poner no se da por acabado al cambiar otra cosa de su ficha; las horas que ya llevaba de antes no cuentan como jugadas este año; las horas por plataforma de «Resumen» y del plan cuentan también lo ya jugado, y al abrir la app otro día, las cuentas son las de ese día.
+- Al pasar a la app un juego apuntado fuera, sus horas quedan en el comentario y en el plan; si tenía nota puesta, se pregunta. Al juntar los discos sueltos de un juego, lo apuntado en el que se quita pasa al que queda.
+- Los ajustes de una copia antigua pasan por los mismos cambios de versión que los del iPhone.
+- Nintendo 3DS, «Ahorrar batería»: si el juego paraba un momento, podía verse una imagen con trozos vacíos, y al abrir una pausa, el fondo en blanco. Se veía con programas propios; con el arreglo, ninguna imagen mal.
+- Dibujo en otro hilo (Nintendo 3DS): la espera se cuenta en turnos y no por el reloj, para que la app en segundo plano no lo dé por perdido, y si el hilo no puede dibujar se dice al abrir.
+- Efecto retro: en los juegos de PlayStation a 480 líneas, 240 líneas, como en el resto.
+- Teclado: una hoja ya no se queda encogida si el teclado se va sin avisar.
+- GameCube: el núcleo leía el reloj entre 900 y 1.900 veces por imagen para sus medidas, y cada lectura desde WebAssembly es cara. Ahora, una de cada 16.
+- Corregidas las cifras de la v0.213.0, medidas otra vez sin contar el trabajo del propio navegador.
+- Medido y descartado: compilar guiados por el uso los núcleos de Nintendo 64, Nintendo 3DS y Nintendo DS (no ganan, o salen peor).
+
 ## 0.213.0 (31/12/2026)
 
 PlayStation 2 y GameCube con menos trabajo para el procesador, sin cambiar lo que hacen: los núcleos se compilan sabiendo qué partes usan de verdad los juegos.
 
 - Los dos núcleos se han compilado con contadores, se han pasado por guardados de juegos de verdad y se han vuelto a compilar con esos apuntes (`PERFIL` en `nucleos/compilar_ps2.sh` y `nucleos/compilar_gc.sh`; cómo se hace, en `nucleos/README.md`). Los apuntes salen de los guardados del usuario y no van al repositorio.
-- Instrucciones del dibujo por imagen, contadas con capturas: entre un 4 y un 7 % menos en PlayStation 2 y entre un 5 y un 7 % menos en GameCube, también en juegos que no se usaron para los apuntes.
+- Instrucciones del dibujo por imagen, contadas con capturas y sin lo del propio navegador (cifras corregidas en la v0.214.0): un 6 y un 9 % menos en PlayStation 2, y un 4 y un 6 % menos en GameCube.
 - El intérprete del procesador de la PlayStation 2 va siempre aparte (`noinline`): si no, el bucle principal pasaba de 150.000 bytes y Safari no lo optimizaba.
 - La misma imagen que antes en 41 capturas (26 de PlayStation 2 y 15 de GameCube) y en 17 partidas en marcha de diez juegos.
 

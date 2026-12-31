@@ -20,11 +20,12 @@ async function una(j: Juego): Promise<'puesta' | 'sin' | 'fallo'> {
   try {
     const { repo, candidatos } = await buscarCaratulas(j.sistema, j.nombre)
     const elegida = elegirAutomatica(j.nombre, candidatos)
-    const datos = elegida ? await descargarCaratula(urlCaratula(repo, elegida.nombre)) : null
+    const de = elegida ? urlCaratula(repo, elegida.nombre) : undefined
+    const datos = de ? await descargarCaratula(de) : null
     // Mientras se buscaba, el usuario pudo quitar el juego o poner otra carátula: no se pisa
     const actual = await leerJuego(j.id)
     if (!actual) return 'sin'
-    if (datos && !(await leerCaratula(j.id))) await guardarCaratula({ id: j.id, datos, origen: 'libretro', fecha: Date.now() })
+    if (datos && !(await leerCaratula(j.id))) await guardarCaratula({ id: j.id, datos, origen: 'libretro', fecha: Date.now(), de })
     await modificarJuego(j.id, (f) => ({ ...f, caratulaBuscada: true }))
     return datos ? 'puesta' : 'sin'
   } catch {

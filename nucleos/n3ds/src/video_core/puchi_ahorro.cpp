@@ -27,6 +27,7 @@ struct PuchiAhorro::Foto {
     Pica::AttributeBuffer fijos{};
     Pica::PicaCore::ImmediateModeState inmediato;
     Pica::DelayGenerator espera;
+    Pica::PrimitiveAssembler::Montaje montaje;
 
     void Saca(const Pica::PicaCore& p) {
         regs = p.regs;
@@ -38,6 +39,7 @@ struct PuchiAhorro::Foto {
         fijos = p.input_default_attributes;
         inmediato = p.immediate;
         espera = p.delay_generator;
+        montaje = p.PuchiMontador().PuchiSaca();
     }
     void Pon(Pica::PicaCore& p) const {
         p.regs = regs;
@@ -49,6 +51,7 @@ struct PuchiAhorro::Foto {
         p.input_default_attributes = fijos;
         p.immediate = inmediato;
         p.delay_generator = espera;
+        p.PuchiMontador().PuchiPon(montaje);
         // Lo que ya estaba en la tarjeta gráfica es de otro momento
         p.dirty_regs.SetAllDirty();
         p.vs_setup.uniforms_dirty = p.gs_setup.uniforms_dirty = true;
@@ -69,6 +72,8 @@ void PuchiAhorro::Tanda::Vacia() {
 }
 
 void PuchiAhorro::Olvida() {
+    la_pica = nullptr;
+    en_lista = false;
     imagenes = {};
     sustitutas.clear();
     previa.Vacia();
@@ -199,8 +204,11 @@ void PuchiAhorro::Relleno(const Pica::MemoryFillConfig& c) {
     if (Apunta())
         previa.ordenes.push_back({.tipo = Orden::Rellenar, .relleno = c});
     for (Imagen& i : imagenes) {
-        if (i.color && (Pisa(desde, hasta, i.color, i.color_fin) || Pisa(desde, hasta, i.prof, i.prof_fin)))
+        if (i.color && (Pisa(desde, hasta, i.color, i.color_fin) || Pisa(desde, hasta, i.prof, i.prof_fin))) {
             i.limpia = campo;
+            if (i.borrados.size() < 16)
+                i.borrados.push_back(c);
+        }
     }
     Escribe(desde, hasta - desde);
 }
@@ -219,6 +227,7 @@ bool PuchiAhorro::Envio(const Pica::DisplayTransferConfig& c) {
     if (Apunta())
         previa.ordenes.push_back({.tipo = Orden::Enviar, .envio = c});
     const bool nueva = i->empezada;
+    i->borrados.clear();
     if (nueva) {
         i->copias[i->n++ & 31] = campo;
         i->vuelta = vuelta;
@@ -249,14 +258,22 @@ bool PuchiAhorro::Envio(const Pica::DisplayTransferConfig& c) {
 }
 
 void PuchiAhorro::Lee(PAddr desde, u32 bytes) {
+    if (rehaciendo)
+        return;
+    bool alguna = false;
     for (Imagen& i : imagenes) {
         if (i.color && (Pisa(desde, desde + bytes, i.color, i.color_fin) || Pisa(desde, desde + bytes, i.prof, i.prof_fin))) {
             // Le ha faltado lo que no se dibujó: la próxima vez se espera más
             if ((i.debe || i.saltando) && i.leida != campo && i.castigo < 100000)
                 i.castigo *= 4;
             i.leida = campo;
+            alguna |= (i.rehacer = SePuede(i));
         }
     }
+    // Se dibuja antes de que la lea (v0.214.0): el fondo de una pausa salía vacío. Usada como textura no se puede, porque las
+    // órdenes de esa lista ya van por la mitad
+    if (alguna)
+        Rehaz();
 }
 
 void PuchiAhorro::Escribe(PAddr desde, u32 bytes) {
@@ -278,54 +295,70 @@ PAddr PuchiAhorro::Ensenada(PAddr dir) const {
     return dir;
 }
 
+/// Ninguna a medias usa su memoria, ni la del color ni la de la profundidad
+bool PuchiAhorro::SePuede(const Imagen& i) const {
+    return i.debe && la_pica && el_dibujo && !en_lista && !rehaciendo &&
+           std::none_of(imagenes.begin(), imagenes.end(), [&](const Imagen& o) {
+               return o.empezada && (Pisa(i.color, i.color_fin, o.color, o.color_fin) || Pisa(i.color, i.color_fin, o.prof, o.prof_fin) ||
+                                     Pisa(i.prof, i.prof_fin, o.color, o.color_fin) || Pisa(i.prof, i.prof_fin, o.prof, o.prof_fin));
+           });
+}
+
+/// Se dan otra vez las órdenes guardadas, y solo se dibuja lo que va a las que tienen `rehacer`
+void PuchiAhorro::Rehaz() {
+    static Foto ahora;
+    ahora.Saca(*la_pica);
+    rehaciendo = true;
+    std::vector<Pica::MemoryFillConfig> borrados;
+    for (std::size_t k = 0; k < n_registro; k++) {
+        const Tanda& t = registro[k];
+        leyendo = &t;
+        trozo = 0;
+        bool puesta = false;
+        for (const Orden& o : t.ordenes) {
+            if (o.tipo == Orden::Dibujar) {
+                if (!puesta)
+                    t.foto->Pon(*la_pica);
+                puesta = true;
+                la_pica->ProcessCmdList(o.dir, o.bytes);
+            } else if (o.tipo == Orden::Rellenar) {
+                const PAddr desde = o.relleno.GetStartAddress(), hasta = o.relleno.GetEndAddress();
+                if (std::any_of(imagenes.begin(), imagenes.end(), [&](const Imagen& i) {
+                        return i.rehacer && (Pisa(desde, hasta, i.color, i.color_fin) || Pisa(desde, hasta, i.prof, i.prof_fin));
+                    }))
+                    el_dibujo->AccelerateFill(o.relleno);
+            } else if (Imagen* i = Busca(o.envio.GetPhysicalInputAddress(), o.envio.input_height); i && i->rehacer) {
+                el_dibujo->AccelerateDisplayTransfer(o.envio);
+                i->buena = o.envio.GetPhysicalOutputAddress();
+                std::erase_if(sustitutas, [&](const Sustituta& s) { return s.desde == i->buena; });
+                i->debe = i->rehacer = false;
+                borrados.insert(borrados.end(), i->borrados.begin(), i->borrados.end());
+                rehechas++;
+            }
+        }
+    }
+    // El juego ya la había borrado para la siguiente (v0.214.0): sin esto, la siguiente se dibujaría encima de esta
+    for (const auto& c : borrados)
+        el_dibujo->AccelerateFill(c);
+    leyendo = nullptr;
+    rehaciendo = false;
+    ahora.Pon(*la_pica);
+    for (Imagen& i : imagenes)
+        i.debe = i.debe && !i.rehacer, i.rehacer = false;
+}
+
 bool PuchiAhorro::Campo(Pica::PicaCore& pica, RasterizerInterface& rasterizer) {
     campo++;
+    la_pica = &pica;
+    el_dibujo = &rasterizer;
     bool alguna = false, debe = false;
     for (Imagen& i : imagenes) {
-        i.rehacer = i.debe && (campo - i.saltada >= 2 || !pedido) &&
-                    std::none_of(imagenes.begin(), imagenes.end(), [&](const Imagen& o) {
-                        return o.empezada && Pisa(i.color, i.color_fin, o.color, o.color_fin);
-                    });
+        i.rehacer = (campo - i.saltada >= 2 || !pedido) && SePuede(i);
         alguna |= i.rehacer;
         debe |= i.debe && !i.rehacer;
     }
-    if (alguna) {
-        // Se dan otra vez las órdenes guardadas, y solo se dibuja lo que va a esas imágenes
-        static Foto ahora;
-        ahora.Saca(pica);
-        rehaciendo = true;
-        for (std::size_t k = 0; k < n_registro; k++) {
-            const Tanda& t = registro[k];
-            leyendo = &t;
-            trozo = 0;
-            bool puesta = false;
-            for (const Orden& o : t.ordenes) {
-                if (o.tipo == Orden::Dibujar) {
-                    if (!puesta)
-                        t.foto->Pon(pica);
-                    puesta = true;
-                    pica.ProcessCmdList(o.dir, o.bytes);
-                } else if (o.tipo == Orden::Rellenar) {
-                    const PAddr desde = o.relleno.GetStartAddress(), hasta = o.relleno.GetEndAddress();
-                    if (std::any_of(imagenes.begin(), imagenes.end(), [&](const Imagen& i) {
-                            return i.rehacer && (Pisa(desde, hasta, i.color, i.color_fin) || Pisa(desde, hasta, i.prof, i.prof_fin));
-                        }))
-                        rasterizer.AccelerateFill(o.relleno);
-                } else if (Imagen* i = Busca(o.envio.GetPhysicalInputAddress(), o.envio.input_height); i && i->rehacer) {
-                    rasterizer.AccelerateDisplayTransfer(o.envio);
-                    i->buena = o.envio.GetPhysicalOutputAddress();
-                    std::erase_if(sustitutas, [&](const Sustituta& s) { return s.desde == i->buena; });
-                    i->debe = i->rehacer = false;
-                    rehechas++;
-                }
-            }
-        }
-        leyendo = nullptr;
-        rehaciendo = false;
-        ahora.Pon(pica);
-        for (Imagen& i : imagenes)
-            i.debe = i.debe && !i.rehacer, i.rehacer = false;
-    }
+    if (alguna)
+        Rehaz();
     if (!pedido && !debe && sustitutas.empty())
         activo = false;
     return alguna;

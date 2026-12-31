@@ -1,13 +1,13 @@
 import 'fake-indexeddb/auto'
 import { beforeEach, describe, expect, it } from 'vitest'
-import { _reiniciarConexion, guardarJuego, listarFuera, listarPlan, ponerFuera, ponerPlan, type DatosCritica, type Juego, type JuegoFuera, type JuegoPlan } from './almacen'
+import { _reiniciarConexion, guardarJuego, leerNota, listarFuera, listarPlan, ponerFuera, ponerPlan, type DatosCritica, type Juego, type JuegoFuera, type JuegoPlan } from './almacen'
 import { importarCopia, prepararCopia } from './copias'
 import { cambiarEstado } from './diario'
-import { anadirAlPlan, apuntarFuera, guardarDelPlan, terminarDelPlan } from './enElPlan'
+import { anadirAlPlan, apuntarFuera, cambiarASuelto, guardarDelPlan, terminarDelPlan } from './enElPlan'
 import type { SesionJuego } from './estadisticas'
 import { conHorasPuestas, horasDelMes } from './fuera'
 import { pasarALaApp, pendientesEnLaApp } from './pendientes'
-import { anoDelPlan, leTocan, mover, pasarDeAno, planificar, porPlataforma, ritmoReal, ritmoValido, textoAlDia, textoDia, textoHorasPlan, type DatosPlan } from './plan'
+import { anoDelPlan, leTocan, mover, pasarDeAno, planificar, porPlataforma, ratosSueltos, ritmoReal, ritmoValido, textoAlDia, textoDia, textoHorasPlan, type DatosPlan } from './plan'
 
 const id = (c: string) => c.repeat(40)
 const dia = (a: number, m: number, d: number, h = 0) => new Date(a, m - 1, d, h).getTime()
@@ -126,6 +126,19 @@ describe('el reparto por meses', () => {
     const r = planificar(base({ plan, critica: horas({ a: 4, b: 20, c: 3, d: 2 }), diario: [{ id: id('d'), nombre: 'D', sistema: 'gbc', estado: 'terminado', fecha: dia(2027, 1, 2) }], sesiones: [{ juegoId: id('d'), nombre: 'D', sistema: 'gbc', inicio: 1, fin: 2, ms: 1.5 * 3_600_000 }] }))
     expect(porPlataforma(r.meses.slice(0, 1))).toEqual([{ nombre: 'PC', horas: 20 }, { nombre: 'Game Boy y Game Boy Color', horas: 4.5 }, { nombre: 'PlayStation', horas: 4 }])
     expect(porPlataforma(r.meses.slice(1))).toEqual([])
+  })
+
+  it('las del año por plataforma cuentan también lo ya jugado de los que siguen a medias, solo de ese año (v0.214.0)', () => {
+    const s = (c: string, inicio: number, h: number) => ({ juegoId: id(c), nombre: c, sistema: 'psx' as const, inicio, fin: inicio + h * 3_600_000, ms: h * 3_600_000 })
+    const r = planificar(base({ plan: [p('a')], critica: horas({ a: 100 }), sesiones: [s('a', dia(2026, 5, 1), 10), s('a', dia(2027, 2, 1), 60)], ahora: dia(2027, 6, 1) }))
+    expect(porPlataforma(r.meses, r.todos)).toEqual([{ nombre: 'PlayStation', horas: 90 }])
+  })
+
+  it('de fuera y sin fecha, volver a jugarlo no se da por hecho al retocar su ficha (v0.214.0)', () => {
+    const x: JuegoFuera = { id: id('a'), nombre: 'A', estado: 'terminado', anadido: 1, cambiado: dia(2027, 1, 2) }
+    const con = (f: Partial<JuegoFuera>) => planificar(base({ plan: [p('a', { sistema: undefined, otraVez: true })], fuera: [{ ...x, ...f }], critica: horas({ a: 20 }), ahora: dia(2027, 1, 5) })).todos[0]
+    expect(con({})).toMatchObject({ estado: 'por jugar', faltan: 20 })
+    expect(con({ fecha: dia(2027, 1, 4) }).estado).toBe('terminado')
   })
 
   it('las horas de entre semana y las del fin de semana', () => {
@@ -257,6 +270,9 @@ describe('cómo va el mes en curso (v0.211.0)', () => {
     expect(horasDelMes(conHorasPuestas({ ...j, horas: undefined, anadido: dia(2027, 1, 10) }, 30, dia(2027, 1, 10, 5)), dia(2027, 1, 11))).toBe(0)
     const m = marcha({ plan: [p('a', { sistema: undefined })], fuera: [x], critica: horas({ a: 35 }) })
     expect(m.juegos.get(`2027:${id('a')}`)).toEqual({ meta: 30, tocaban: 10, jugadas: 8 })
+    // Puesto en el plan el mismo día 11 con 13 h: lo de antes no cuenta como adelantado (v0.214.0)
+    const tarde = planificar(base({ plan: [p('a', { sistema: undefined, anadido: dia(2027, 1, 11), llevaba: 13 })], fuera: [conHorasPuestas(x, 15, dia(2027, 1, 12))], critica: horas({ a: 35 }), ahora: dia(2027, 1, 13) }))
+    expect(tarde.meses[0].marcha!.juegos.get(`2027:${id('a')}`)!.jugadas).toBe(2)
   })
 })
 
@@ -280,7 +296,7 @@ describe('lo que se guarda', () => {
     await Promise.all([guardarDelPlan(uno, { mes: 3 })])
     await guardarDelPlan(uno, { horas: 7 })
     expect((await listarPlan())[0]).toMatchObject({ mes: 3, horas: 7 })
-    const previsto = { p: uno, jugadas: 0, faltan: 1, estado: 'por jugar' as const, cabe: true }
+    const previsto = { p: uno, jugadas: 0, jugadasAno: 0, faltan: 1, estado: 'por jugar' as const, cabe: true }
     const deshacer = await terminarDelPlan(previsto, juego('a'), undefined)
     expect((await cambiarEstado(id('a'), 'terminado')).entrada).toBeTruthy()
     await deshacer()
@@ -292,11 +308,26 @@ describe('lo que se guarda', () => {
   it('un pendiente de fuera que pasa a la app sigue en el plan', async () => {
     await ponerFuera([fuera])
     await anadirAlPlan([fuera], 2027)
+    // Con 12 horas jugadas fuera, y ya terminado una vez en la app
+    await ponerFuera([{ ...fuera, horas: 12 }])
     const suyo = juego('a', { nombre: 'Xenogears' })
     const deshacer = await pasarALaApp(pendientesEnLaApp([fuera], [suyo]).seguros)
-    expect(await listarPlan()).toMatchObject([{ clave: `2027:${id('a')}`, id: id('a'), sistema: 'psx' }])
+    expect(await listarPlan()).toMatchObject([{ clave: `2027:${id('a')}`, id: id('a'), sistema: 'psx', horasFuera: 12 }])
+    expect(planificar(base({ plan: await listarPlan(), critica: horas({ a: 40 }) })).todos[0]).toMatchObject({ jugadas: 12, faltan: 28 })
+    expect((await leerNota(id('a')))?.texto).toBe('Jugado fuera de la app: 12 h')
     await deshacer()
     expect(await listarPlan()).toMatchObject([{ clave: `2027:${id('f')}`, id: id('f') }])
+  })
+
+  it('si ya estaba terminado en la app, en el plan es volver a jugarlo (v0.214.0)', async () => {
+    await guardarJuego(juego('a', { nombre: 'Xenogears' }))
+    await cambiarEstado(id('a'), 'terminado', dia(2025, 3, 3))
+    await ponerFuera([fuera])
+    await anadirAlPlan([fuera], 2027, dia(2026, 12, 31))
+    await pasarALaApp([{ fuera, juego: juego('a', { nombre: 'Xenogears' }) }])
+    expect(await listarPlan()).toMatchObject([{ id: id('a'), otraVez: true }])
+    // Con nota puesta, se pregunta
+    expect(pendientesEnLaApp([{ ...fuera, nota: 8 }], [juego('a', { nombre: 'Xenogears' })])).toMatchObject({ seguros: [], dudosos: [{}] })
   })
 
   it('los de la app apuntados fuera no se quitan por estar en los dos sitios', async () => {
@@ -307,6 +338,23 @@ describe('lo que se guarda', () => {
     expect(await listarFuera()).toEqual([])
   })
 
+  it('de ratos sueltos al plan y vuelta, y sigue ahí en la copia (v0.214.0)', async () => {
+    await guardarJuego(juego('a'))
+    await guardarJuego(juego('f'))
+    await anadirAlPlan([juego('a')], 2027)
+    await anadirAlPlan([juego('f')], 2027, Date.now(), true)
+    const f = async () => (await listarPlan()).find((x) => x.id === id('f'))!
+    const copia = (await prepararCopia(true, 'x'))!.fichero
+    const deshacer = await cambiarASuelto(await f(), false)
+    expect((await f()).suelto).toBeUndefined()
+    expect(planificar(base({ plan: await listarPlan() })).todos.map((j) => j.p.nombre)).toEqual(['A', 'F'])
+    await deshacer()
+    expect(await f()).toMatchObject({ suelto: true })
+    await ponerPlan([], (await listarPlan()).map((x) => x.clave))
+    await importarCopia(copia)
+    expect(await f()).toMatchObject({ suelto: true })
+  })
+
   it('va en la copia de toda la app, y manda lo más nuevo', async () => {
     await ponerPlan([p('a', { horas: 9, mes: 2, cambiado: 5 }), p('b', { cambiado: 5 })])
     const copia = (await prepararCopia(true, 'x'))!.fichero
@@ -315,5 +363,27 @@ describe('lo que se guarda', () => {
     expect((await listarPlan()).map((x) => [x.nombre, x.mes, x.horas])).toEqual([['A', 2, 9], ['B', 8, undefined]])
     await r.deshacerEstadosYNotas()
     expect(await listarPlan()).toHaveLength(1)
+  })
+})
+
+describe('ratos sueltos (v0.214.0)', () => {
+  const H = 3_600_000
+  const s = (c: string, inicio: number, h: number): SesionJuego => ({ juegoId: id(c), nombre: c, sistema: 'gc', inicio, fin: inicio + h * H, ms: h * H })
+  it('suman lo jugado en el año y no entran en el reparto', () => {
+    const plan = [p('a'), p('f', { suelto: true }), p('b', { suelto: true, sistema: undefined, llevaba: 10 }), p('c', { suelto: true })]
+    const d = base({
+      plan,
+      critica: horas({ a: 40, f: 15, c: 5 }),
+      juegos: [juego('a'), juego('f', { nombre: 'F-Zero GX', sistema: 'gc' }), juego('c')],
+      fuera: [{ id: id('b'), nombre: 'Burnout', plataforma: 'PC', estado: 'jugando', horas: 12, anadido: 1, cambiado: 1 }],
+      sesiones: [s('f', dia(2026, 12, 30), 5), s('f', dia(2027, 1, 5), 2), s('f', dia(2027, 2, 3), 1.5)],
+      ahora: dia(2027, 2, 10),
+    })
+    expect(ratosSueltos(d).map((x) => [x.p.nombre, x.ano, x.mes, x.total])).toEqual([['F-Zero GX', 3.5, 1.5, 8.5], ['Burnout', 2, 0, 12], ['C', 0, 0, 0]])
+    const r = planificar(d)
+    expect(r.todos.map((j) => j.p.nombre)).toEqual(['A'])
+    expect([r.faltan, r.sinHoras.length]).toEqual([40, 0])
+    // Solo con ratos sueltos, en diciembre se abre el año que viene igual
+    expect(anoDelPlan([p('f', { suelto: true, ano: 2026 })], dia(2026, 12, 31))).toBe(2027)
   })
 })

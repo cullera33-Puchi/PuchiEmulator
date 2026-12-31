@@ -1608,6 +1608,68 @@ test('el plan del año: el mes en curso dice lo jugado de lo que tocaba y si se 
   await expect(filas.filter({ hasText: 'Mario Kart World' })).not.toContainText('por detrás')
 })
 
+test('ratos sueltos: suman lo jugado sin entrar en el plan, y se pasan de un sitio a otro (v0.214.0)', async ({ page }, info) => {
+  await page.route(/wikipedia|wikimedia/, (r) => r.abort())
+  await page.clock.setFixedTime(new Date(2027, 5, 15, 12))
+  await page.goto('/')
+  await selector(page).setInputFiles(['prueba.gba', 'prueba.gb'].map(rom))
+  await expect(page.getByText(/2 juegos añadidos/)).toBeVisible()
+  await page.evaluate(async () => {
+    const abrir = indexedDB.open('puchiemulator')
+    const bd = await new Promise<IDBDatabase>((r) => (abrir.onsuccess = () => r(abrir.result)))
+    const tx = bd.transaction(['juegos', 'critica', 'fuera', 'sesiones'], 'readwrite')
+    const juegos = await new Promise<{ id: string; sistema: string }[]>((r) => { const q = tx.objectStore('juegos').getAll(); q.onsuccess = () => r(q.result) })
+    const de = (s: string) => juegos.find((j) => j.sistema === s)!
+    tx.objectStore('juegos').put({ ...de('gba'), nombre: 'F-Zero' })
+    tx.objectStore('juegos').put({ ...de('gb'), nombre: 'Tetris' })
+    tx.objectStore('fuera').put({ id: 'd'.repeat(40), nombre: 'Burnout', plataforma: 'PC', estado: 'jugando', horas: 3, anadido: 1, cambiado: 1 })
+    tx.objectStore('critica').put({ id: de('gb').id, fecha: 1, historia: 10 })
+    // Dos horas de este mes, una de marzo y cuatro del año pasado
+    for (const [t, h] of [[new Date(2027, 5, 3).getTime(), 2], [new Date(2027, 2, 3).getTime(), 1], [new Date(2026, 10, 3).getTime(), 4]])
+      tx.objectStore('sesiones').put({ juegoId: de('gba').id, nombre: 'x', sistema: 'gba', inicio: t, fin: t + h * 3_600_000, ms: h * 3_600_000 })
+    await new Promise((r) => (tx.oncomplete = r))
+    bd.close()
+  })
+  await page.goto('/')
+  await page.getByRole('button', { name: /Estadísticas/ }).click()
+  await page.getByRole('radio', { name: 'Plan', exact: true }).click()
+  const ratos = page.getByTestId('ratos-sueltos')
+  const elegir = page.getByTestId('elegir-juegos')
+  await ratos.getByRole('button', { name: 'Añadir a ratos sueltos' }).click()
+  await elegir.getByRole('checkbox', { name: 'F-Zero' }).click()
+  await elegir.getByRole('checkbox', { name: 'Burnout' }).click()
+  await page.getByRole('button', { name: 'Añadir 2 juegos', exact: true }).click()
+  // Lo jugado este año, y nada en el plan
+  const filas = ratos.getByTestId('fila-rato')
+  await expect(filas).toHaveCount(2)
+  await expect(filas.nth(0)).toContainText(/F-Zero.*2 h este mes3 h/)
+  await expect(filas.nth(1)).toContainText(/Burnout.*Sin jugar/)
+  await expect(page.getByTestId('plan-vacio')).toBeVisible()
+  await info.attach('ratos', { body: await page.screenshot({ fullPage: true }), contentType: 'image/png' })
+
+  // De fuera, las que se ponen desde que está aquí
+  await filas.nth(1).click()
+  const editor = page.getByTestId('editor-rato')
+  await editor.getByLabel('Horas jugadas').fill('4,5')
+  await expect(editor).toContainText('Llevas 1,5 h en 2027 y 4,5 h en total')
+  await editor.getByLabel('Horas jugadas').blur()
+  await editor.getByRole('button', { name: 'Quitar de ratos sueltos' }).click()
+  await expect(filas).toHaveCount(1)
+  await page.getByRole('button', { name: 'Deshacer' }).click()
+  await expect(filas).toHaveCount(2)
+
+  // Al plan y de vuelta
+  await filas.nth(0).click()
+  await expect(editor).toContainText('Llevas 3 h en 2027 y 7 h en total')
+  await editor.getByRole('button', { name: 'Pasarlo al plan de 2027' }).click()
+  await expect(page.getByTestId('plan-sin-horas')).toContainText('F-Zero')
+  await expect(filas).toHaveCount(1)
+  await page.getByTestId('plan-sin-horas').getByRole('button', { name: /F-Zero/ }).click()
+  await page.getByTestId('editor-plan').getByRole('button', { name: 'Pasarlo a ratos sueltos' }).click()
+  await expect(filas).toHaveCount(2)
+  await expect(page.getByTestId('plan-vacio')).toBeVisible()
+})
+
 test('el plan del año: se eligen juegos de la app y de fuera, se reparten por meses, se resta lo jugado y dice si da tiempo (v0.207.0)', async ({ page }, info) => {
   await page.route(/wikipedia|wikimedia/, (r) => r.abort())
   await page.goto('/')
@@ -3030,6 +3092,61 @@ test.describe('mando', () => {
     await page.getByRole('button', { name: 'Seguir jugando' }).click()
     expect((await caja('Cruceta'))!.width).toBeGreaterThan(tamNormal)
   })
+})
+
+test('capturas en la ficha del juego: se bajan al abrirla o todas desde Ajustes, y se quedan', async ({ page }) => {
+  const pedidas: string[] = []
+  await page.route('https://raw.githubusercontent.com/**', (r) => {
+    const u = decodeURIComponent(r.request().url())
+    if (/Named_(Snaps|Titles)/.test(u)) pedidas.push(u.slice(u.indexOf('Named_')))
+    // Tetris no tiene la del título, y la de la partida es un enlace a la de otra edición
+    if (u.includes('Named_Titles/Tetris')) return r.fulfill({ status: 404, body: '404: Not Found', headers: { 'access-control-allow-origin': '*' } })
+    if (u.endsWith('Named_Snaps/Tetris (World) (Rev 1).png')) return r.fulfill({ body: 'Tetris (World).png', contentType: 'text/plain', headers: { 'access-control-allow-origin': '*' } })
+    return r.fulfill({ path: rom('../../public/icono-512.png'), contentType: 'image/png', headers: { 'access-control-allow-origin': '*' } })
+  })
+  await page.goto('/')
+  await selector(page).setInputFiles([
+    { name: 'Advance Wars (Europe) (En,Fr,De,Es).gba', mimeType: 'application/octet-stream', buffer: readFileSync(rom('prueba.gba')) },
+    { name: 'Tetris (World) (Rev 1).gb', mimeType: 'application/octet-stream', buffer: readFileSync(rom('prueba.gb')) },
+  ])
+  await expect(page.getByText(/carátulas puestas/i)).toBeVisible()
+  expect(pedidas).toEqual([])
+
+  // Al abrir la ficha, las dos; un toque la enseña grande y otro la deja como estaba
+  await entrar(page, 'Game Boy Advance')
+  await page.getByRole('button', { name: /Opciones de/ }).click()
+  const partida = page.getByRole('button', { name: 'Captura de la partida' })
+  await expect(partida).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Pantalla de título' })).toBeVisible()
+  expect(pedidas).toEqual(['Named_Snaps/Advance Wars (Europe) (En,Fr,De,Es).png', 'Named_Titles/Advance Wars (Europe) (En,Fr,De,Es).png'])
+  const ancho = (await partida.boundingBox())!.width
+  await partida.click()
+  await expect.poll(async () => (await partida.boundingBox())!.width).toBeGreaterThan(ancho * 1.8)
+  await partida.click()
+  await expect.poll(async () => (await partida.boundingBox())!.width).toBeCloseTo(ancho, 0)
+
+  // Todas de una vez: solo la que falta, siguiendo el enlace
+  await page.goto('/')
+  pedidas.length = 0
+  await page.getByRole('button', { name: 'Ajustes' }).click()
+  await page.getByRole('button', { name: /^Carátulas/ }).click()
+  const todas = page.getByRole('button', { name: 'Buscar las capturas de todos los juegos' })
+  await todas.click()
+  await expect(page.getByText('1 juego con capturas nuevas')).toBeVisible()
+  expect(pedidas.slice(0, 2)).toEqual(['Named_Snaps/Tetris (World) (Rev 1).png', 'Named_Snaps/Tetris (World).png'])
+  expect(pedidas.some((p) => p.includes('Advance Wars'))).toBe(false)
+  await expect(todas).toBeEnabled()
+  await todas.click()
+  await expect(page.getByText('No falta ninguna captura')).toBeVisible()
+
+  // Y sin conexión siguen ahí
+  await page.goto('/')
+  pedidas.length = 0
+  await entrar(page, 'Game Boy y Game Boy Color')
+  await page.getByRole('button', { name: /Opciones de/ }).click()
+  await expect(partida).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Pantalla de título' })).toHaveCount(0)
+  expect(pedidas).toEqual([])
 })
 
 test('carátulas automáticas: se ponen al añadir, no vuelven si se quitan y se pueden buscar las que faltan', async ({ page }) => {
@@ -12484,8 +12601,12 @@ test('Nintendo 3DS: ni la imagen del ojo derecho ni, con «Ahorrar batería», l
   // Un estado guardado entre dos imágenes sigue bien al cargarlo
   await page.getByRole('button', { name: 'Guardar rápido' }).click()
   await expect.poll(async () => (await deRegistro(page, 'Guardado rápido')).length, { timeout: 30_000 }).toBeGreaterThan(0)
-  await page.getByRole('button', { name: 'Cargar rápido' }).click()
-  await expect.poll(async () => (await deRegistro(page, 'Estado cargado')).length, { timeout: 30_000 }).toBeGreaterThan(0)
+  // Varias veces, en momentos distintos: con una imagen pendiente de dibujar, la carga fallaba una de cada tres (v0.214.0)
+  for (let vez = 1; vez <= 6; vez++) {
+    await page.waitForTimeout(500 + vez * 37)
+    await page.getByRole('button', { name: 'Cargar rápido' }).click()
+    await expect.poll(async () => (await deRegistro(page, 'Estado cargado')).length, { timeout: 15_000 }).toBeGreaterThanOrEqual(vez)
+  }
   await expect.poll(colores, { timeout: 20_000 }).toEqual([true, true])
   // Y se pueden pedir las dos, sin cerrar el juego
   await page.getByRole('button', { name: 'Menú' }).click()
