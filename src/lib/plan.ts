@@ -9,7 +9,7 @@
  */
 import type { DatosCritica, EntradaDiario, Juego, JuegoFuera, JuegoPlan } from './almacen'
 import type { SesionJuego } from './estadisticas'
-import { lugarDe } from './fuera'
+import { horasDelMes, lugarDe } from './fuera'
 import { esFinal } from './notaJuego'
 
 const HORA = 3_600_000
@@ -86,6 +86,23 @@ export interface MesPlan {
   horas: number
   disponibles: number
   estado: 'pasado' | 'en curso' | 'futuro'
+  /** Solo en el mes en curso, si había algo que jugar */
+  marcha?: MarchaMes
+}
+
+/** Horas de un mes: las que tocaban en total, las que tocaban hasta ayer y las jugadas */
+export interface Marcha {
+  meta: number
+  tocaban: number
+  jugadas: number
+}
+
+/** Cómo va el mes frente a lo que tocaba al empezarlo (v0.211.0, pedido por el usuario) */
+export interface MarchaMes extends Marcha {
+  /** De cada juego, por su clave del plan */
+  juegos: Map<string, Marcha>
+  /** Horas por detrás (en negativo) o por delante; 0, al día */
+  ventaja: number
 }
 
 export interface PlanAno {
@@ -153,7 +170,8 @@ const horasEntre = (de: number, a: number, r: HorasDia): number => {
   return n
 }
 
-function preparar(d: DatosPlan): Previsto[] {
+/** Con `corte`, como estaba todo al empezar ese día: sin lo que se ha jugado ni terminado después */
+function preparar(d: DatosPlan, corte = Infinity): Previsto[] {
   const deApp = new Map(d.juegos.map((j) => [j.id, j]))
   const deFuera = new Map(d.fuera.map((j) => [j.id, j]))
   const diario = new Map(d.diario.map((e) => [e.id, e]))
@@ -165,12 +183,13 @@ function preparar(d: DatosPlan): Previsto[] {
       // El nombre y el sitio, los de ahora: pueden haber cambiado
       const actual: JuegoPlan = fuera ? { ...p, nombre: fuera.nombre, plataforma: fuera.plataforma } : suyo ? { ...p, nombre: suyo.nombre } : p
       const [dura, segun] = p.horas ? ([p.horas, 'mano'] as const) : c?.historia ? ([c.historia, 'historia'] as const) : c?.completo ? ([c.completo, 'completo'] as const) : []
-      const ms = d.sesiones.reduce((n, s) => (s.juegoId === p.id && (!p.otraVez || s.fin > p.anadido) ? n + s.ms : n), 0)
+      const ms = d.sesiones.reduce((n, s) => (s.juegoId === p.id && s.inicio < corte && (!p.otraVez || s.fin > p.anadido) ? n + s.ms : n), 0)
       // De fuera solo se sabe el total: al volver a jugarlo, no dice lo de esta vez
-      const jugadas = fuera ? (p.otraVez ? 0 : (fuera.horas ?? 0)) : ms / HORA
+      const jugadas = fuera ? (p.otraVez ? 0 : (fuera.horas ?? 0) - (corte < Infinity ? horasDelMes(fuera, d.ahora) : 0)) : ms / HORA
       const final = fuera ? (esFinal(fuera.estado) ? { estado: fuera.estado, fecha: fuera.fecha ?? fuera.cambiado } : undefined) : entrada
       // Ya estaba terminado al ponerlo en el plan: cuenta la próxima vez, o lo que diga el usuario
-      const vale = p.hecho ? { estado: 'terminado' as const, fecha: p.hecho } : final && (!p.otraVez || final.fecha > p.anadido) ? final : undefined
+      const hecho = p.hecho ? { estado: 'terminado' as const, fecha: p.hecho } : final && (!p.otraVez || final.fecha > p.anadido) ? final : undefined
+      const vale = hecho && hecho.fecha < corte ? hecho : undefined
       return {
         p: actual,
         ...(dura ? { dura, segun } : {}),
@@ -197,6 +216,8 @@ interface Turno {
   j: Previsto
   falta: number
   mes?: number
+  /** No entra antes de ese día */
+  desde?: number
 }
 
 /**
@@ -207,10 +228,12 @@ interface Turno {
 function jugarDia(dia: Dia, van: Turno[], conMes: Turno[], aLaVez: number, juega: (x: Turno, horas: number) => void, llenar?: (quedan: number) => void) {
   // Un día sin horas no se juega, tampoco para empezar. Las cuentas con decimales dejan restos de milésimas de segundo
   for (let quedan = dia.horas; quedan > MINIMO; ) {
-    while (conMes.length && conMes[0].mes! <= dia.mes && van.filter((x) => x.mes).length < aLaVez) {
+    while (van.filter((x) => x.mes).length < aLaVez) {
+      const k = conMes.findIndex((x) => x.mes! <= dia.mes && !(x.desde! > dia.t))
+      if (k < 0) break
       // A principios de su mes, si van todos los que caben y alguno acaba en unos días, lo espera
-      if (van.length >= aLaVez && conMes[0].mes === dia.mes && Math.min(...van.map((x) => x.falta)) * van.length <= dia.espera) break
-      van.push(conMes.shift()!)
+      if (van.length >= aLaVez && conMes[k].mes === dia.mes && Math.min(...van.map((x) => x.falta)) * van.length <= dia.espera) break
+      van.push(...conMes.splice(k, 1))
     }
     llenar?.(quedan)
     if (!van.length) break
@@ -224,8 +247,11 @@ function jugarDia(dia: Dia, van: Turno[], conMes: Turno[], aLaVez: number, juega
   }
 }
 
-/** Coloca los juegos día a día desde `desde`: pone cuándo empieza y acaba cada uno, y lo que toca cada mes */
-function repartir(porJugar: Previsto[], meses: MesPlan[], { ano, ritmo }: DatosPlan, desde: number) {
+/**
+ * Coloca los juegos día a día desde `desde`: pone cuándo empieza y acaba cada uno, y lo que toca cada mes. Con `alJugar`, solo
+ * dice lo que toca cada día hasta `fin`, y ninguno entra antes del día en que se puso en el plan
+ */
+function repartir(porJugar: Previsto[], meses: MesPlan[], { ano, ritmo }: DatosPlan, desde: number, fin = Infinity, alJugar?: (j: Previsto, t: number, horas: number) => void) {
   const hasta = new Date(ano + 1, 0, 1).getTime()
   // Lo de un año que ya ha pasado no se reparte: no queda dónde
   if (desde >= hasta) return
@@ -236,7 +262,7 @@ function repartir(porJugar: Previsto[], meses: MesPlan[], { ano, ritmo }: DatosP
     dias.push({ t, horas: horasDelDia(t, ritmo), mes: t < hasta ? f.getMonth() + 1 : 13, espera: 0 })
   }
   for (let k = dias.length - 1; k >= 0; k--) if (new Date(dias[k].t).getDate() <= DIAS_DE_ESPERA) dias[k].espera = dias[k].horas + (dias[k + 1]?.espera ?? 0)
-  const turno = (j: Previsto): Turno => ({ j, falta: j.faltan, ...(j.p.mes ? { mes: j.p.mes } : {}) })
+  const turno = (j: Previsto): Turno => ({ j, falta: j.faltan, ...(j.p.mes ? { mes: j.p.mes } : {}), ...(alJugar ? { desde: inicioDia(j.p.anadido) } : {}) })
   const conMes = porJugar.filter((j) => j.p.mes).sort((a, b) => a.p.mes! - b.p.mes! || enOrden(a.p, b.p)).map(turno)
   const sinMes = porJugar.filter((j) => !j.p.mes).map(turno)
   const van: Turno[] = []
@@ -272,14 +298,14 @@ function repartir(porJugar: Previsto[], meses: MesPlan[], { ano, ritmo }: DatosP
   let sinSitio = ''
   // Los que van desde hoy no esperan al mes que viene: son los que está jugando
   let primero = true
-  for (let i = 0; i < dias.length && (van.length || conMes.length || sinMes.length); i++) {
+  for (let i = 0; i < dias.length && dias[i].t < fin && (van.length || conMes.length || sinMes.length); i++) {
     const dia = dias[i]
     const m = dia.mes <= 12 ? meses[dia.mes - 1] : undefined
     const llenar = (quedan: number) => {
       while (van.length < ritmo.aLaVez && sinMes.length) {
-        const estado = `${dia.mes} ${van.map((x) => x.j.p.clave).join()} ${conMes.length}`
+        const estado = `${alJugar ? i : dia.mes} ${van.map((x) => x.j.p.clave).join()} ${conMes.length}`
         if (estado === sinSitio) return
-        const pueden = sinMes.filter((x) => primero || merece(x, i, quedan))
+        const pueden = sinMes.filter((x) => !(x.desde! > dia.t) && (primero || merece(x, i, quedan)))
         const cuantos = pueden.map((x) => juntos(x, i, quedan))
         // El primero de la lista que va del tirón sin pasar de los que lleva a la vez. Si no hay ninguno, las horas son para los
         // que ya van; y si no va ninguno, con uno más cuando lleguen los de un mes, si compensa
@@ -295,6 +321,7 @@ function repartir(porJugar: Previsto[], meses: MesPlan[], { ano, ritmo }: DatosP
     jugarDia(dia, van, conMes, ritmo.aLaVez, (x, horas) => {
       x.j.empieza ??= dia.t
       if (x.falta < MINIMO) x.j.acaba = dia.t
+      alJugar?.(x.j, dia.t, horas)
       if (!m) return
       let suya = m.partes.find((q) => q.juego === x.j)
       if (!suya) m.partes.push((suya = { juego: x.j, horas: 0, empieza: x.j.empieza >= new Date(ano, m.mes - 1, 1).getTime(), acaba: false }))
@@ -304,6 +331,47 @@ function repartir(porJugar: Previsto[], meses: MesPlan[], { ano, ritmo }: DatosP
     }, llenar)
     if (dia.horas > MINIMO) primero = false
   }
+}
+
+/**
+ * Lo que tocaba este mes, con el plan de ahora visto desde el día 1 (o desde que hay plan), frente a lo que se ha jugado. No se
+ * guarda nada: si cambia el plan o el ritmo, cambia lo que tocaba. El que se termina antes de tiempo ahorra las horas que le
+ * quedaban, y las que se juegan por encima de lo que dura no adelantan nada.
+ */
+function marchaDelMes(d: DatosPlan, todos: Previsto[], hoy: number): MarchaMes | undefined {
+  const f = new Date(hoy)
+  const [primero, fin] = [new Date(d.ano, f.getMonth(), 1).getTime(), new Date(d.ano, f.getMonth() + 1, 1).getTime()]
+  const suyos = d.plan.filter((p) => p.ano === d.ano)
+  if (!suyos.length) return undefined
+  const desde = Math.min(hoy, Math.max(primero, inicioDia(Math.min(...suyos.map((p) => p.anadido)))))
+  const juegos = new Map<string, Marcha>()
+  const de = (clave: string) => juegos.get(clave) ?? (juegos.set(clave, { meta: 0, tocaban: 0, jugadas: 0 }), juegos.get(clave)!)
+  const vacios = MESES.map((_, i): MesPlan => ({ mes: i + 1, partes: [], hechos: [], horas: 0, disponibles: 0, estado: 'futuro' }))
+  repartir(preparar(d, desde).filter((j) => j.estado === 'por jugar' && j.dura), vacios, d, desde, fin, (j, t, horas) => {
+    const suya = de(j.p.clave)
+    suya.meta += horas
+    if (t < hoy) suya.tocaban += horas
+  })
+  const total: Marcha = { meta: 0, tocaban: 0, jugadas: 0 }
+  for (const j of todos) {
+    if (!j.dura) continue
+    const fuera = d.fuera.find((x) => x.id === j.p.id)
+    const ms = d.sesiones.reduce((n, s) => (s.juegoId === j.p.id && s.inicio >= desde && (!j.p.otraVez || s.fin > j.p.anadido) ? n + s.ms : n), 0)
+    const jugadas = fuera ? (j.p.otraVez ? 0 : horasDelMes(fuera, d.ahora)) : ms / HORA
+    if (!juegos.has(j.p.clave) && jugadas < MINIMO) continue
+    const suya = de(j.p.clave)
+    suya.jugadas = jugadas
+    const utiles = Math.max(0, jugadas - Math.max(0, j.jugadas - j.dura))
+    const ahorro = j.estado !== 'por jugar' ? Math.max(0, suya.meta - utiles) : 0
+    total.meta += suya.meta - ahorro
+    total.tocaban += suya.tocaban - ahorro
+    total.jugadas += utiles
+  }
+  if (total.meta < MINIMO) return undefined
+  // Un día de más o de menos es ir al día
+  const margen = Math.max(1, (5 * d.ritmo.semana + 2 * d.ritmo.finde) / 7)
+  const ventaja = total.jugadas - total.tocaban
+  return { ...total, tocaban: Math.max(0, total.tocaban), juegos, ventaja: Math.abs(ventaja) > margen + MINIMO ? ventaja : 0 }
 }
 
 export function planificar(d: DatosPlan): PlanAno {
@@ -326,6 +394,8 @@ export function planificar(d: DatosPlan): PlanAno {
   const porJugar = todos.filter((j) => j.estado === 'por jugar' && j.dura)
   const sinHoras = todos.filter((j) => j.estado === 'por jugar' && !j.dura)
   if (ritmo.semana > 0 || ritmo.finde > 0) repartir(porJugar, meses, d, pasado ? hasta : Math.max(desde, hoy))
+  const enCurso = meses.find((m) => m.estado === 'en curso')
+  if (enCurso) enCurso.marcha = marchaDelMes(d, todos, hoy)
   for (const j of porJugar) j.cabe = j.acaba !== undefined && j.acaba < hasta
 
   const faltan = porJugar.reduce((n, j) => n + j.faltan, 0)

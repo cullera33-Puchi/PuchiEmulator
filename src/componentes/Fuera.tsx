@@ -12,7 +12,7 @@ import { claveDia } from '../lib/estadisticas'
 import { plural } from '../lib/formato'
 import { anadirAlPlan, apuntarFuera, sitioEnElPlan } from '../lib/enElPlan'
 import { juntarJuegos } from '../lib/explorar'
-import { ESTADOS_FUERA, idNuevo, leerListaFuera, lugarDe, MAXIMO_HORAS, MAXIMO_NOMBRE, MAXIMO_PLATAFORMA, PLATAFORMAS_APP, PLATAFORMAS_FUERA, PLATAFORMAS_HABITUALES, plataformaDe, repartirFuera, textoFecha } from '../lib/fuera'
+import { conHorasPuestas, ESTADOS_FUERA, idNuevo, leerListaFuera, lugarDe, MAXIMO_HORAS, MAXIMO_NOMBRE, MAXIMO_PLATAFORMA, PLATAFORMAS_APP, PLATAFORMAS_FUERA, PLATAFORMAS_HABITUALES, plataformaDe, repartirFuera, textoFecha } from '../lib/fuera'
 import { pasarALaApp, pendientesEnLaApp } from '../lib/pendientes'
 import { ponerPortadas, quitarPortadas } from '../lib/portadas'
 import { registrar } from '../lib/registro'
@@ -237,7 +237,8 @@ function EditorFuera({ juego, nuevo, imagen, alCambiar, alAnadir, alCerrar, alCa
             value={horas}
             onChange={(e) => {
               setHoras(e.target.value)
-              cambiar({ horas: horasDeTexto(e.target.value) })
+              const suyas = horasDeTexto(e.target.value)
+              cambiar(nuevo ? { horas: suyas } : conHorasPuestas(j, suyas))
             }}
           />
         </label>

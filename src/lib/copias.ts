@@ -482,6 +482,7 @@ function leerFuera(v: unknown): JuegoFuera[] {
       ...(vale(j.fecha) ? { fecha: j.fecha, ...(j.precision === 'mes' || j.precision === 'ano' ? { precision: j.precision } : {}) } : {}),
       ...(typeof j.nota === 'number' && Number.isFinite(j.nota) ? { nota: ajustarNota(j.nota) } : {}),
       ...(vale(j.horas) ? { horas: Math.min(j.horas, MAXIMO_HORAS) } : {}),
+      ...(j.antesDelMes && /^\d{4}-\d{2}$/.test(j.antesDelMes.mes) && (j.antesDelMes.horas === 0 || vale(j.antesDelMes.horas)) ? { antesDelMes: { mes: j.antesDelMes.mes, horas: Math.min(j.antesDelMes.horas, MAXIMO_HORAS) } } : {}),
       ...(j.tambienEnApp === true ? { tambienEnApp: true as const } : {}),
       anadido: Number(j.anadido) || 0,
       cambiado: Number(j.cambiado) || 0,

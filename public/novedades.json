@@ -1,5 +1,16 @@
 [
   {
+    "version": "0.211.0",
+    "fecha": "31/12/2026",
+    "cambios": [
+      "Plan: el mes en curso dice las horas que has jugado de las que tocaban, en total y en cada juego, y si vas por detrás, al día o por delante.",
+      "La raya de la barra es por dónde tendrías que ir hoy.",
+      "Los juegos que tienes como «Jugando» salen marcados en el plan.",
+      "Las horas por consola se ven solo del año entero, debajo de los meses.",
+      "En los de Switch, PlayStation 5 o PC, pon las horas que llevas de vez en cuando: lo que suban es lo jugado este mes."
+    ]
+  },
+  {
     "version": "0.210.0",
     "fecha": "31/12/2026",
     "cambios": [

@@ -135,6 +135,22 @@ export const lugarDe = (e: Pick<EntradaVista, 'sistema' | 'plataforma'>): string
 
 const deNombre = (a: { nombre: string }, b: { nombre: string }) => a.nombre.localeCompare(b.nombre, 'es', { numeric: true, sensitivity: 'base' })
 
+export const claveMes = (t: number): string => `${new Date(t).getFullYear()}-${String(new Date(t).getMonth() + 1).padStart(2, '0')}`
+
+/**
+ * Le pone las horas jugadas. De fuera solo se sabe el total: al cambiarlo se apunta lo que llevaba al empezar el mes, y lo que
+ * suba es lo de este mes (v0.211.0). Las que se ponen el mismo día que se añade son las de antes.
+ */
+export function conHorasPuestas(j: JuegoFuera, horas: number | undefined, ahora = Date.now()): JuegoFuera {
+  const mes = claveMes(ahora)
+  const recien = new Date(j.anadido).toDateString() === new Date(ahora).toDateString()
+  const antes = recien ? (horas ?? 0) : j.antesDelMes?.mes === mes ? j.antesDelMes.horas : (j.horas ?? 0)
+  return { ...j, horas, antesDelMes: { mes, horas: antes } }
+}
+
+/** Las que lleva este mes, según lo que se ha ido poniendo */
+export const horasDelMes = (j: JuegoFuera, ahora: number): number => (j.antesDelMes?.mes === claveMes(ahora) ? Math.max(0, (j.horas ?? 0) - j.antesDelMes.horas) : 0)
+
 /** Los de fuera por estado, para «Mis juegos» */
 export function repartirFuera(fuera: JuegoFuera[]): { jugando: JuegoFuera[]; pendientes: JuegoFuera[]; sinPlataforma: JuegoFuera[] } {
   return {

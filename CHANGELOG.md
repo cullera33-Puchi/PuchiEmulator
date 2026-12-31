@@ -1,5 +1,16 @@
 # Cambios
 
+## 0.211.0 (31/12/2026)
+
+El plan del año, con tres peticiones del usuario del 31/12: las horas por consola solo del año, los juegos que está jugando marcados y, en el mes en curso, lo que ha jugado de lo que tocaba, para ver si va con retraso.
+
+- Fuera las horas por consola de cada mes, que rompían la lista. Siguen las del año, debajo de los meses.
+- Los juegos marcados como «Jugando», de la app o de fuera, llevan su marca y el fondo de color en el plan, también al editar.
+- Mes en curso (`marchaDelMes` en `src/lib/plan.ts`): horas jugadas de las que tocaban en el mes y en cada juego, una raya en la barra por dónde habría que ir hoy, y una frase: cuánto se va por detrás o por delante, o al día, y lo que queda.
+- Lo que tocaba sale del plan de ahora visto desde el día 1: no se guarda, y cambia si cambian los juegos o las horas al día. El que se pone a mitad de mes cuenta desde ese día. Un día de más o de menos es ir al día.
+- El que se acaba antes de lo que dura ahorra las horas que le quedaban; las que pasan de lo que dura no adelantan nada.
+- De los juegos de fuera solo se sabía el total: al cambiar sus horas se apunta lo que llevaban al empezar el mes (`antesDelMes`, `conHorasPuestas`), también en la copia. Las que se ponen el mismo día que se añade son las de antes.
+
 ## 0.210.0 (31/12/2026)
 
 El plan del año, con los juegos del tirón, y las horas por plataforma, pedidos por el usuario el 31/12 con una captura (Wind Waker en mayo, nada en junio y el final en julio).

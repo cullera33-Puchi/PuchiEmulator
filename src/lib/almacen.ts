@@ -158,6 +158,8 @@ export interface JuegoFuera {
   nota?: number
   /** Horas jugadas, puestas a mano */
   horas?: number
+  /** Las que llevaba al empezar el mes en el que se cambiaron por última vez («2027-01»), para saber las de ese mes (v0.211.0) */
+  antesDelMes?: { mes: string; horas: number }
   /** El usuario lo ha elegido de la app para apuntarlo también fuera (v0.207.0): no se quita por estar en los dos sitios */
   tambienEnApp?: true
   anadido: number

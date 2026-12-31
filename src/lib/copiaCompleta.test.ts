@@ -41,7 +41,7 @@ const id = (c: string) => c.repeat(40)
 const bytes = (...n: number[]) => new Uint8Array(n).buffer
 const texto = (b: ArrayBuffer | undefined) => b && [...new Uint8Array(b)]
 const disco: Juego = { id: id('a'), nombre: 'Disco', sistema: 'psx', titulo: 'D', nombreFichero: 'disco.cue', tam: 5, anadido: 1, favorito: true, disco: { carpeta: 'c', principal: 'discos.m3u', ficheros: [], discos: 3 } as unknown as Juego['disco'] }
-const deFuera: JuegoFuera = { id: id('b'), nombre: 'Hades', plataforma: 'PC', estado: 'terminado', fecha: 5, precision: 'ano', nota: 9, horas: 60, anadido: 1, cambiado: 10 }
+const deFuera: JuegoFuera = { id: id('b'), nombre: 'Hades', plataforma: 'PC', estado: 'terminado', fecha: 5, precision: 'ano', nota: 9, horas: 60, antesDelMes: { mes: '2027-01', horas: 0 }, anadido: 1, cambiado: 10 }
 
 async function llenar() {
   await guardarJuego(disco)

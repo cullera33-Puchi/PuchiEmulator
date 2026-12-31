@@ -4,6 +4,8 @@ import { _reiniciarConexion, guardarJuego, listarFuera, listarPlan, ponerFuera, 
 import { importarCopia, prepararCopia } from './copias'
 import { cambiarEstado } from './diario'
 import { anadirAlPlan, apuntarFuera, guardarDelPlan, terminarDelPlan } from './enElPlan'
+import type { SesionJuego } from './estadisticas'
+import { conHorasPuestas, horasDelMes } from './fuera'
 import { pasarALaApp, pendientesEnLaApp } from './pendientes'
 import { anoDelPlan, leTocan, mover, pasarDeAno, planificar, porPlataforma, ritmoReal, ritmoValido, textoAlDia, textoDia, textoHorasPlan, type DatosPlan } from './plan'
 
@@ -201,6 +203,61 @@ it('lo que se juega de verdad y los textos', () => {
   expect([0, 2.6, 9, NaN].map((aLaVez) => ritmoValido({ aLaVez }).aLaVez)).toEqual([1, 3, 3, 2])
   expect([textoAlDia(1.25), textoAlDia(0.5), textoAlDia(2), textoAlDia(0)]).toEqual(['1 h 15 min', '30 min', '2 h', 'Nada'])
   expect([textoHorasPlan(7.5), textoHorasPlan(38.2), textoHorasPlan(0.5), textoHorasPlan(0)]).toEqual(['7,5 h', '38 h', '30 min', '0 h'])
+})
+
+describe('cómo va el mes en curso (v0.211.0)', () => {
+  const jugada = (c: string, d: number, h: number): SesionJuego => ({ juegoId: id(c), nombre: 'x', sistema: 'psx', inicio: dia(2027, 1, d, 20), fin: dia(2027, 1, d, 20) + 1, ms: h * 3_600_000 })
+  const ritmo = { semana: 1, finde: 1, aLaVez: 1 }
+  const marcha = (x: Partial<DatosPlan>) => planificar(base({ ritmo, plan: [p('a'), p('b')], critica: horas({ a: 20, b: 40 }), ahora: dia(2027, 1, 11, 12), ...x })).meses[0].marcha!
+
+  it('lo jugado frente a lo que tocaba hasta ayer: por detrás, al día y por delante', () => {
+    const detras = marcha({ sesiones: [jugada('a', 2, 4)] })
+    // Del 1 al 10 tocaban diez horas de A; en todo el mes, 20 de A y 11 de B
+    expect([detras.meta, detras.tocaban, detras.jugadas, detras.ventaja]).toEqual([31, 10, 4, -6])
+    expect(detras.juegos.get(`2027:${id('a')}`)).toEqual({ meta: 20, tocaban: 10, jugadas: 4 })
+    expect(detras.juegos.get(`2027:${id('b')}`)).toEqual({ meta: 11, tocaban: 0, jugadas: 0 })
+    // Un día de menos es ir al día, y lo de antes de enero no cuenta
+    expect(marcha({ sesiones: [jugada('a', 2, 9)] }).ventaja).toBe(0)
+    expect(marcha({ sesiones: [jugada('a', 2, 15)] }).ventaja).toBe(5)
+    const antes = marcha({ sesiones: [{ ...jugada('a', 1, 5), inicio: dia(2026, 12, 20) }, jugada('a', 3, 10)] })
+    expect(antes.juegos.get(`2027:${id('a')}`)).toEqual({ meta: 15, tocaban: 10, jugadas: 10 })
+  })
+
+  it('el que se acaba antes de tiempo ahorra lo que le quedaba, y pasarse de lo que dura no adelanta', () => {
+    const acabado = marcha({ sesiones: [jugada('a', 5, 12)], diario: [{ id: id('a'), nombre: 'A', sistema: 'psx', estado: 'terminado', fecha: dia(2027, 1, 9) }] })
+    // 12 horas de las 20: van 10 días y es como haber hecho 20
+    expect([acabado.meta, acabado.jugadas, acabado.ventaja]).toEqual([23, 12, 10])
+    expect(marcha({ sesiones: [jugada('a', 5, 30)] })).toMatchObject({ jugadas: 20, ventaja: 10 })
+  })
+
+  it('el que se pone a mitad de mes no va con retraso, ni tampoco un plan que empieza ese día', () => {
+    const tarde = marcha({ plan: [p('a', { mes: 1, anadido: dia(2027, 1, 9) }), p('b')], sesiones: [jugada('b', 4, 8)] })
+    // Hasta el 9, B solo; desde ese día, a medias
+    expect(tarde.juegos.get(`2027:${id('a')}`)).toMatchObject({ tocaban: 1 })
+    expect(tarde.juegos.get(`2027:${id('b')}`)).toMatchObject({ tocaban: 9 })
+    const nuevo = marcha({ plan: [p('a', { anadido: dia(2027, 1, 11, 9) })] })
+    expect(nuevo).toMatchObject({ meta: 20, tocaban: 0, ventaja: 0 })
+  })
+
+  it('solo en el mes en curso y si había algo que jugar', () => {
+    const r = planificar(base({ plan: [p('a')], critica: horas({ a: 20 }), ahora: dia(2027, 2, 3) }))
+    expect(r.meses.map((m) => !!m.marcha)).toEqual([false, true, ...Array<boolean>(10).fill(false)])
+    expect(planificar(base({ plan: [p('a')], ahora: dia(2027, 2, 3) })).meses[1].marcha).toBeUndefined()
+    expect(planificar(base({ plan: [p('a')], critica: horas({ a: 20 }) })).meses.every((m) => !m.marcha)).toBe(true)
+  })
+
+  it('de fuera, lo que suben las horas puestas este mes', () => {
+    const j: JuegoFuera = { id: id('a'), nombre: 'A', plataforma: 'Nintendo Switch 2', estado: 'jugando', horas: 5, anadido: 1, cambiado: 1 }
+    // Se escribe cifra a cifra, y pasa por vacío
+    let x = conHorasPuestas(j, undefined, dia(2027, 1, 6))
+    for (const n of [1, 11, 13]) x = conHorasPuestas(x, n, dia(2027, 1, 10))
+    expect([x.horas, horasDelMes(x, dia(2027, 1, 11)), horasDelMes(x, dia(2027, 2, 1))]).toEqual([13, 8, 0])
+    expect(horasDelMes(conHorasPuestas(x, 15, dia(2027, 2, 2)), dia(2027, 2, 3))).toBe(2)
+    // Las que se ponen al añadirlo son las de antes
+    expect(horasDelMes(conHorasPuestas({ ...j, horas: undefined, anadido: dia(2027, 1, 10) }, 30, dia(2027, 1, 10, 5)), dia(2027, 1, 11))).toBe(0)
+    const m = marcha({ plan: [p('a', { sistema: undefined })], fuera: [x], critica: horas({ a: 35 }) })
+    expect(m.juegos.get(`2027:${id('a')}`)).toEqual({ meta: 30, tocaban: 10, jugadas: 8 })
+  })
 })
 
 describe('lo que se guarda', () => {

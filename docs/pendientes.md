@@ -4,7 +4,7 @@ Lista viva, pedida el 31/12/2026. Lo que se confirma se quita de aquí y queda e
 
 ## Por decir
 
-- Plan del año (v0.210.0, juegos del tirón y horas por plataforma): si el reparto por meses ya le cuadra y si las horas por consola son lo que quería.
+- Plan del año (v0.211.0): si lo jugado del mes frente a lo que tocaba se entiende y no recarga, y si la marca de «Jugando» le gusta. Empieza a verse el 1 de enero.
 - Juegos de la app apuntados fuera (v0.207.0): si era lo que pedía.
 - «Efecto retro»: si gusta así, o más o menos marcado (un juego de PlayStation 2 o GameCube y otro de GBA).
 - «Intermedia» y botón de disposiciones en DS y 3DS: si el tamaño y Select con la palanca derecha resultan cómodos.

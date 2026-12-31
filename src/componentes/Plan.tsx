@@ -2,7 +2,7 @@
  * «Plan» de Estadísticas (v0.207.0, pedido por el usuario): los juegos que quiere jugar este año, de la app o de fuera, repartidos
  * por meses según lo que duran y lo que juega al día, para ver si le da tiempo. Las cuentas, en `src/lib/plan.ts`.
  */
-import { CalendarDays, Check, ChevronDown, ChevronLeft, ChevronRight, Minus, Plus } from 'lucide-react'
+import { CalendarDays, Check, ChevronDown, ChevronLeft, ChevronRight, Minus, Play, Plus } from 'lucide-react'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { listarPlan, ponerFuera, ponerPlan, type DatosCritica, type EntradaDiario, type Juego, type JuegoFuera, type JuegoPlan, type Ranura } from '../lib/almacen'
 import { cambiarAjustes, useAjustes } from '../lib/ajustes'
@@ -11,7 +11,7 @@ import { anadirAlPlan, crearParaPlan, guardarDelPlan, terminarDelPlan } from '..
 import type { SesionJuego } from '../lib/estadisticas'
 import { juntarJuegos } from '../lib/explorar'
 import { plural } from '../lib/formato'
-import { lugarDe, MAXIMO_HORAS } from '../lib/fuera'
+import { conHorasPuestas, lugarDe, MAXIMO_HORAS } from '../lib/fuera'
 import {
   anoDelPlan,
   MAXIMO_DIA,
@@ -30,6 +30,8 @@ import {
   textoHorasPlan,
   type MesPlan,
   type PlanAno,
+  type Marcha,
+  type MarchaMes,
   type Previsto,
   type RitmoPlan,
 } from '../lib/plan'
@@ -58,6 +60,8 @@ interface Props {
 
 const conMayuscula = (t: string) => t[0].toUpperCase() + t.slice(1)
 const h = textoHorasPlan
+/** «8 de 20 h» */
+const jugadasDe = (m: Marcha) => `${m.jugadas > 0 && m.jugadas < 1 ? h(m.jugadas) : h(m.jugadas).replace(' h', '')} de ${h(m.meta)}`
 
 /** Lo que dice de verdad el plan, en una frase y con sus cuentas */
 function veredicto(r: PlanAno): { titulo: string; detalle: string; bien: boolean } {
@@ -102,20 +106,43 @@ function VistaAno({ r }: { r: PlanAno }) {
   )
 }
 
-/** Las horas de un mes en cada consola o plataforma, también las de fuera (v0.210.0). Con una sola, ya lo dice la lista */
-function PorPlataforma({ meses }: { meses: MesPlan[] }) {
-  const filas = porPlataforma(meses)
-  if (filas.length < 2) return null
+/** Los que el usuario ha marcado como «Jugando», en la app o fuera (v0.211.0, pedido por el usuario) */
+function EtiquetaJugando() {
   return (
-    <ul className="flex flex-wrap gap-1.5 px-4 pt-2.5 pb-1.5" aria-label="Horas por plataforma" data-testid="plan-plataformas">
-      {filas.map((x) => (
-        <li key={x.nombre} className="max-w-full rounded-lg bg-zinc-100 px-2 py-1 texto-13 leading-snug text-zinc-600 dark:bg-zinc-800 dark:text-zinc-300">
-          {x.nombre} <span className="font-semibold whitespace-nowrap text-black tabular-nums dark:text-white">{h(x.horas)}</span>
-        </li>
-      ))}
-    </ul>
+    <span className="mt-1 inline-flex w-fit items-center gap-1 rounded-full bg-acento px-2 py-0.5 texto-11 leading-snug font-semibold text-white">
+      <Play size={9} fill="currentColor" strokeWidth={0} aria-hidden />
+      Jugando
+    </span>
   )
 }
+
+/** Lo que se retrasa un juego antes de decirlo: con dos a la vez, unos días va más uno que otro */
+const HORAS_DETRAS = 2
+const DETRAS = 'text-[#C93400] dark:text-[#FF9F0A]'
+
+/** Cómo va el mes en curso (v0.211.0, pedido por el usuario): lo jugado de lo que tocaba, con una raya donde tendría que ir hoy */
+function MarchaDelMes({ marcha: m }: { marcha: MarchaMes }) {
+  const parte = (n: number) => `${Math.min(100, (100 * n) / m.meta)}%`
+  const quedan = Math.max(0, m.meta - m.jugadas)
+  const como = m.ventaja < 0 ? `Vas ${h(-m.ventaja)} por detrás` : m.ventaja > 0 ? `Vas ${h(m.ventaja)} por delante` : 'Vas al día'
+  return (
+    <div className="px-4 pt-3 pb-1.5" data-testid="plan-marcha">
+      <div className="relative" aria-hidden>
+        <div className="h-1.5 overflow-hidden rounded-full bg-zinc-100 dark:bg-zinc-800">
+          <div className="h-full rounded-full bg-acento dark:bg-acento-oscuro" style={{ width: parte(m.jugadas) }} />
+        </div>
+        {m.tocaban > 0 && <span className="absolute -top-1 h-3.5 w-0.5 -translate-x-1/2 rounded-full bg-zinc-500 dark:bg-zinc-300" style={{ left: parte(m.tocaban) }} />}
+      </div>
+      <p className="mt-2 texto-13 leading-snug text-zinc-500 tabular-nums">
+        {(m.tocaban > 0 || m.jugadas > 0) && <span className={`font-semibold ${m.ventaja < 0 ? DETRAS : 'text-[#248A3D] dark:text-[#30D158]'}`}>{como}. </span>}
+        {quedan > 0 ? `Te quedan ${h(quedan)} este mes.` : 'Ya has jugado lo de este mes.'}
+      </p>
+    </div>
+  )
+}
+
+/** El fondo de su fila, para verlos de un vistazo */
+const FONDO_JUGANDO = 'bg-acento/8 dark:bg-acento-oscuro/15'
 
 function Paso({ titulo, valor, alCambiar }: { titulo: string; valor: number; alCambiar: (v: number) => void }) {
   const boton = 'grid size-9 shrink-0 place-items-center rounded-full bg-zinc-100 text-acento disabled:opacity-35 dark:bg-zinc-800 dark:text-acento-oscuro'
@@ -138,10 +165,12 @@ function Paso({ titulo, valor, alCambiar }: { titulo: string; valor: number; alC
   )
 }
 
-function Fila({ juego: { p, jugadas, dura, faltan }, imagen, detalle, derecha, hecho, alTocar }: { juego: Previsto; imagen?: string; detalle: string; derecha?: string; hecho?: boolean; alTocar: () => void }) {
-  const llevas = !hecho && jugadas > 0 && faltan > 0
+function Fila({ juego: { p, jugadas, dura, faltan }, imagen, detalle, derecha, hecho, jugando, marcha, alTocar }: { juego: Previsto; imagen?: string; detalle: string; derecha?: string; hecho?: boolean; marcha?: Marcha; jugando: boolean; alTocar: () => void }) {
+  // En el mes en curso, si todo lo que lleva es de este mes, ya lo dice a la derecha
+  const llevas = !hecho && jugadas > 0 && faltan > 0 && !(marcha && Math.abs(jugadas - marcha.jugadas) < 0.05)
+  const detras = marcha && faltan > 0 && marcha.tocaban - marcha.jugadas >= HORAS_DETRAS ? `${h(marcha.tocaban - marcha.jugadas)} por detrás` : ''
   return (
-    <button className="flex w-full items-center gap-3 px-4 py-2 text-left active:bg-zinc-100 dark:active:bg-zinc-800" data-testid="fila-plan" onClick={alTocar}>
+    <button className={`flex w-full items-center gap-3 px-4 py-2 text-left active:bg-zinc-100 dark:active:bg-zinc-800 ${jugando ? FONDO_JUGANDO : ''}`} data-testid="fila-plan" onClick={alTocar}>
       <span className="relative grid shrink-0">
         <Caratula sistema={p.sistema} plataforma={p.plataforma} imagen={imagen} />
         {hecho && (
@@ -152,10 +181,13 @@ function Fila({ juego: { p, jugadas, dura, faltan }, imagen, detalle, derecha, h
       </span>
       <span className="min-w-0 flex-1">
         <span className="line-clamp-2 texto-16 leading-tight">{p.nombre}</span>
+        {jugando && <EtiquetaJugando />}
         <span className="mt-0.5 block texto-12 leading-snug text-zinc-500">{detalle}</span>
-        {llevas && (
+        {(llevas || detras) && (
           <span className="block texto-12 leading-snug text-zinc-500 tabular-nums">
-            Llevas {h(jugadas)} de {h(dura!)}
+            {llevas && `Llevas ${h(jugadas)} de ${h(dura!)}${marcha ? ' en total' : ''}`}
+            {llevas && detras && ', '}
+            {detras && <span className={`font-medium ${DETRAS}`}>{detras}</span>}
           </span>
         )}
       </span>
@@ -165,16 +197,19 @@ function Fila({ juego: { p, jugadas, dura, faltan }, imagen, detalle, derecha, h
 }
 
 /** La fila al editar la lista (v0.208.0, pedido por el usuario): quitarlo con un toque y cambiarle el mes, sin abrirlo */
-function FilaEditar({ juego: { p, estado }, imagen, alQuitar, alMes }: { juego: Previsto; imagen?: string; alQuitar: () => void; alMes?: () => void }) {
+function FilaEditar({ juego: { p, estado }, imagen, jugando, alQuitar, alMes }: { juego: Previsto; imagen?: string; jugando: boolean; alQuitar: () => void; alMes?: () => void }) {
   return (
-    <div className="flex items-center gap-3 py-2 pr-3 pl-1" data-testid="fila-editar">
+    <div className={`flex items-center gap-3 py-2 pr-3 pl-1 ${jugando ? FONDO_JUGANDO : ''}`} data-testid="fila-editar">
       <button className="grid size-11 shrink-0 place-items-center" aria-label={`Quitar ${p.nombre}`} onClick={alQuitar}>
         <span className="grid size-6 place-items-center rounded-full bg-[#FF3B30] text-white">
           <Minus size={16} strokeWidth={3.5} aria-hidden />
         </span>
       </button>
       <Caratula sistema={p.sistema} plataforma={p.plataforma} imagen={imagen} />
-      <span className="line-clamp-2 min-w-0 flex-1 texto-16 leading-tight">{p.nombre}</span>
+      <span className="min-w-0 flex-1">
+        <span className="line-clamp-2 texto-16 leading-tight">{p.nombre}</span>
+        {jugando && <EtiquetaJugando />}
+      </span>
       {alMes && estado === 'por jugar' && (
         <button className="flex min-h-10 shrink-0 items-center gap-1 rounded-full bg-zinc-100 pr-2.5 pl-3.5 texto-15 font-medium text-acento dark:bg-zinc-800 dark:text-acento-oscuro" aria-label={`Mes de ${p.nombre}: ${p.mes ? MESES[p.mes - 1] : 'sin fijar'}`} onClick={alMes}>
           {p.mes ? conMayuscula(MESES[p.mes - 1]) : 'Mes'}
@@ -402,6 +437,7 @@ export function Plan({ juegos, fuera, critica, diario, sesiones, caratulas, ahor
   const ano = elegido ?? anoDelPlan(plan ?? [], ahora)
   const r = useMemo(() => planificar({ plan: plan ?? [], ano, ritmo, juegos, fuera, diario, critica: deCritica, sesiones, ahora }), [plan, ano, ritmo, juegos, fuera, diario, deCritica, sesiones, ahora])
   const real = useMemo(() => ritmoReal(sesiones, ahora), [sesiones, ahora])
+  const jugando = useMemo(() => new Set([...juegos, ...fuera].filter((j) => j.estado === 'jugando').map((j) => j.id)), [juegos, fuera])
   const paraElegir = useMemo(() => juntarJuegos(juegos, fuera, critica, diario).filter((j) => !j.quitado), [juegos, fuera, critica, diario])
   // Para decir al elegir lo que suman de verdad: lo que queda de cada uno
   const jugadas = useMemo(() => {
@@ -456,12 +492,17 @@ export function Plan({ juegos, fuera, critica, diario, sesiones, caratulas, ahor
       registrar('info', 'Juegos quitados del plan', { cuantos: lista.length })
       return () => ponerPlan(lista)
     }, texto)
-  const fila = (j: Previsto, detalle: string, derecha?: string, hecho?: boolean) =>
+  const suMarcha = (m: MesPlan, j: Previsto) => {
+    const x = m.marcha?.juegos.get(j.p.clave)
+    return x && x.meta > 0 ? x : undefined
+  }
+  const fila = (j: Previsto, detalle: string, derecha?: string, hecho?: boolean, marcha?: Marcha) =>
     editar ? (
       <FilaEditar
         key={j.p.clave}
         juego={j}
         imagen={caratulas.get(j.p.id)}
+        jugando={jugando.has(j.p.id)}
         alMes={r.pasado ? undefined : () => setMoviendo(j.p.clave)}
         alQuitar={() => {
           if (performance.now() - ultimoQuitado.current < 350) return
@@ -470,7 +511,7 @@ export function Plan({ juegos, fuera, critica, diario, sesiones, caratulas, ahor
         }}
       />
     ) : (
-      <Fila key={j.p.clave} juego={j} imagen={caratulas.get(j.p.id)} detalle={detalle} derecha={derecha} hecho={hecho} alTocar={() => setAbierto(j.p.clave)} />
+      <Fila key={j.p.clave} juego={j} imagen={caratulas.get(j.p.id)} detalle={detalle} derecha={derecha} hecho={hecho} jugando={!hecho && jugando.has(j.p.id)} marcha={marcha} alTocar={() => setAbierto(j.p.clave)} />
     )
   const delAno = porPlataforma(r.meses)
   const flecha = 'grid size-10 place-items-center rounded-full text-acento disabled:opacity-25 dark:text-acento-oscuro'
@@ -578,22 +619,26 @@ export function Plan({ juegos, fuera, critica, diario, sesiones, caratulas, ahor
             <section key={m.mes} id={`plan-mes-${m.mes}`} className="mb-5" data-testid={`plan-mes-${m.mes}`}>
               <div className="cabecera-grupo flex items-baseline justify-between">
                 <span>{conMayuscula(MESES[m.mes - 1])}</span>
-                {m.estado !== 'pasado' && (
-                  <span className="normal-case tabular-nums">
-                    {h(m.horas)} de {h(m.disponibles)}
-                    {m.estado === 'en curso' ? ' que quedan' : ''}
-                  </span>
+                {m.marcha ? (
+                  <span className="normal-case tabular-nums">{jugadasDe(m.marcha)}</span>
+                ) : (
+                  m.estado !== 'pasado' && (
+                    <span className="normal-case tabular-nums">
+                      {h(m.horas)} de {h(m.disponibles)}
+                      {m.estado === 'en curso' ? ' que quedan' : ''}
+                    </span>
+                  )
                 )}
               </div>
               <div className="lista">
-                {m.estado !== 'pasado' && m.horas > 0 && (
+                {m.marcha && <MarchaDelMes marcha={m.marcha} />}
+                {!m.marcha && m.estado !== 'pasado' && m.horas > 0 && (
                   <div className="px-4 pt-3 pb-1" aria-hidden>
                     <div className="h-1.5 overflow-hidden rounded-full bg-zinc-100 dark:bg-zinc-800">
                       <div className="h-full rounded-full bg-acento dark:bg-acento-oscuro" style={{ width: `${Math.min(100, (100 * m.horas) / m.disponibles)}%` }} />
                     </div>
                   </div>
                 )}
-                {!editar && <PorPlataforma meses={[m]} />}
                 {m.hechos.map((j, i) => (
                   <div key={j.p.clave}>
                     {i > 0 && <div className="separador" />}
@@ -605,8 +650,10 @@ export function Plan({ juegos, fuera, critica, diario, sesiones, caratulas, ahor
                     {(i > 0 || m.hechos.length > 0) && <div className="separador" />}
                     {fila(
                       x.juego,
-                      `${lugarDe(x.juego.p)}, ${x.acaba ? (x.juego.faltan ? `lo acabas hacia el ${new Date(x.juego.acaba!).getDate()}` : 'ya llevas lo que dura') : `${x.empieza ? 'lo empiezas y ' : ''}${m.mes < 12 ? 'sigue el mes que viene' : 'sigue el año que viene'}`}${x.empieza || !x.acaba ? '' : `, viene de ${m.mes > 1 ? MESES[m.mes - 2] : 'antes'}`}`,
-                      x.juego.faltan ? h(x.horas) : '¿Terminado?',
+                      `${lugarDe(x.juego.p)}, ${x.acaba ? (x.juego.faltan ? `lo acabas hacia el ${new Date(x.juego.acaba!).getDate()}` : 'ya llevas lo que dura') : `${x.empieza && !x.juego.jugadas ? 'lo empiezas y ' : ''}${m.mes < 12 ? 'sigue el mes que viene' : 'sigue el año que viene'}`}${x.empieza || !x.acaba ? '' : `, viene de ${m.mes > 1 ? MESES[m.mes - 2] : 'antes'}`}`,
+                      x.juego.faltan ? (suMarcha(m, x.juego) ? jugadasDe(suMarcha(m, x.juego)!) : h(x.horas)) : '¿Terminado?',
+                      false,
+                      suMarcha(m, x.juego),
                     )}
                   </div>
                 ))}
@@ -659,7 +706,7 @@ export function Plan({ juegos, fuera, critica, diario, sesiones, caratulas, ahor
         </div>
       )}
 
-      <p className="pie-grupo mb-4">{r.todos.length > 0 && !editar ? 'Toca un juego para cambiarle el mes, las horas o el orden; con «Editar», quítalos y cámbialos de mes de un toque. ' : ''}{ritmo.aLaVez > 1 ? `Vas con ${ritmo.aLaVez === 2 ? 'dos' : 'tres'} juegos a la vez, en tu orden: las horas de cada día se reparten entre ellos y, cuando acabas uno, entra el siguiente. El que empiezas va del tirón hasta que lo acabas: si iba a chocar con los que has puesto en un mes, espera a que haya sitio. A final de mes no empieza ninguno para menos de 3 horas: ese rato es para los que ya llevas.` : 'Los juegos van uno detrás de otro, en tu orden y del tirón. A final de mes no empieza ninguno para menos de 3 horas.'} Lo que juegas en la app se resta solo; de los de fuera, las horas jugadas que pongas en cada uno.</p>
+      <p className="pie-grupo mb-4">{r.todos.length > 0 && !editar ? 'Toca un juego para cambiarle el mes, las horas o el orden; con «Editar», quítalos y cámbialos de mes de un toque. ' : ''}{ritmo.aLaVez > 1 ? `Vas con ${ritmo.aLaVez === 2 ? 'dos' : 'tres'} juegos a la vez, en tu orden: las horas de cada día se reparten entre ellos y, cuando acabas uno, entra el siguiente. El que empiezas va del tirón hasta que lo acabas: si iba a chocar con los que has puesto en un mes, espera a que haya sitio. A final de mes no empieza ninguno para menos de 3 horas: ese rato es para los que ya llevas.` : 'Los juegos van uno detrás de otro, en tu orden y del tirón. A final de mes no empieza ninguno para menos de 3 horas.'} Lo que juegas en la app se resta solo; de los de fuera, las horas jugadas que pongas en cada uno. En el mes en curso, la raya de la barra es por dónde tendrías que ir hoy.</p>
 
       <Hoja abierta={eligiendo} alCerrar={() => setEligiendo(false)} titulo={`Juegos para ${ano}`}>
         {eligiendo && (
@@ -733,7 +780,7 @@ export function Plan({ juegos, fuera, critica, diario, sesiones, caratulas, ahor
             alPonerJugadas={(() => {
               // Al volver a jugar uno, las de su ficha son las de la otra vez
               const suyo = juego.p.otraVez ? undefined : fuera.find((x) => x.id === juego.p.id)
-              return suyo && ((horas) => void hacer(() => ponerFuera([{ ...suyo, horas, cambiado: Date.now() }]), undefined, true))
+              return suyo && ((horas) => void hacer(() => ponerFuera([{ ...conHorasPuestas(suyo, horas), cambiado: Date.now() }]), undefined, true))
             })()}
             alTerminar={() => {
               setAbierto(null)
