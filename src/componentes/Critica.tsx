@@ -2,9 +2,9 @@
  * La nota de la crítica, lo que dura y el impacto histórico de un juego, dibujados (v0.194.0, petición del usuario: antes eran un
  * texto seguido). En pequeño para las bibliotecas y en un panel para la ficha de cada juego.
  */
-import { Clock, Star } from 'lucide-react'
+import { Clock, Pointer, Star } from 'lucide-react'
 import type { DatosCritica } from '../lib/almacen'
-import { conAlgo, horasDe, textoCritica, textoHoras } from '../lib/critica'
+import { conAlgo, horasDe, NOMBRE_TACTIL, textoCritica, textoHoras } from '../lib/critica'
 import { NOMBRE_IMPACTO } from '../lib/explorar'
 import { puntos, textoNota } from '../lib/notaJuego'
 
@@ -85,9 +85,38 @@ export function DatosCortos({ critica: d, mia, className = '' }: { critica?: Dat
   )
 }
 
+/** Lo fácil que es con los controles de la pantalla (v0.212.0): cinco puntos y lo que quiere decir */
+export function PuntosTactil({ tactil }: { tactil: number }) {
+  return (
+    <span className="inline-flex shrink-0 items-center gap-[3px]" role="img" aria-label={`Controles táctiles ${tactil} de 5`}>
+      {[1, 2, 3, 4, 5].map((n) => (
+        <span key={n} className={`size-2 rounded-full ${n <= tactil ? 'bg-acento dark:bg-acento-oscuro' : 'bg-zinc-300 dark:bg-zinc-600'}`} />
+      ))}
+    </span>
+  )
+}
+
+/** ¿Hay algo que enseñar en el panel? */
+export const hayPanel = (d: DatosCritica | undefined, mia?: number): boolean => conAlgo(d) || d?.tactil !== undefined || mia !== undefined
+
+function FilaTactil({ critica: d }: { critica: DatosCritica }) {
+  return (
+    <div className="flex gap-2.5 px-4 py-3" data-testid="tactil-juego">
+      <Pointer size={18} className="mt-0.5 shrink-0 text-zinc-500" aria-hidden />
+      <div className="min-w-0 flex-1">
+        <span className="flex items-center justify-between gap-3">
+          <span className="texto-15 leading-snug font-medium">{NOMBRE_TACTIL[d.tactil!]}</span>
+          <PuntosTactil tactil={d.tactil!} />
+        </span>
+        {d.tactilPorque && <span className="mt-0.5 block texto-13 leading-snug text-zinc-500">{d.tactilPorque}</span>}
+      </div>
+    </div>
+  )
+}
+
 /** Todo lo que se sabe, en un panel, para la ficha de un juego */
 export function PanelCritica({ critica, mia }: { critica?: DatosCritica; mia?: number }) {
-  if (!conAlgo(critica) && mia === undefined) return null
+  if (!hayPanel(critica, mia)) return null
   const d: DatosCritica = critica ?? { id: '', fecha: 0 }
   // Lo que va de la mía a la de la crítica
   const van = mia === undefined || d.nota === undefined ? null : puntos(mia) - d.nota
@@ -103,7 +132,7 @@ export function PanelCritica({ critica, mia }: { critica?: DatosCritica; mia?: n
   ].filter((c) => !!c)
   return (
     <div className="lista" data-testid="critica-juego">
-      <div className="grid divide-x divide-zinc-200 py-3.5 dark:divide-zinc-800" style={{ gridTemplateColumns: `repeat(${columnas.length}, minmax(0, 1fr))` }}>
+      {columnas.length > 0 && <div className="grid divide-x divide-zinc-200 py-3.5 dark:divide-zinc-800" style={{ gridTemplateColumns: `repeat(${columnas.length}, minmax(0, 1fr))` }}>
         {columnas.map((c) => (
           <div key={c.titulo} className="flex flex-col items-center px-2 text-center">
             <span className="texto-11 font-medium text-zinc-500">{c.titulo}</span>
@@ -111,11 +140,17 @@ export function PanelCritica({ critica, mia }: { critica?: DatosCritica; mia?: n
             <span className="texto-11 leading-tight text-zinc-500">{c.pie}</span>
           </div>
         ))}
-      </div>
+      </div>}
       {d.porque && (
         <>
           <div className="mx-4 border-t border-zinc-200 dark:border-zinc-800" />
           <p className="px-4 py-3 texto-15 leading-snug">{d.porque}</p>
+        </>
+      )}
+      {d.tactil !== undefined && (
+        <>
+          {columnas.length > 0 && <div className="mx-4 border-t border-zinc-200 dark:border-zinc-800" />}
+          <FilaTactil critica={d} />
         </>
       )}
     </div>

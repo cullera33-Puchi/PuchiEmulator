@@ -31,6 +31,7 @@ Lista viva, pedida el 31/12/2026. Lo que se confirma se quita de aquí y queda e
 - PuchiSincro en la ROG Ally, un juego en cada sentido.
 - Final Fantasy IX de PlayStation: falta un `.sbi` por disco, con el mismo nombre que el disco.
 - Lista de juegos para la nota, la duración y el impacto, y carátulas de los de fuera.
+- Lista de «Fáciles sin mando» (v0.212.0): pasarla al otro proyecto, pegar la respuesta y ver si los valores cuadran.
 - Resident Evil de GameCube: que el segundo disco se ponga solo.
 - Botones traseros del Kishi asignados a L3 y R3.
 

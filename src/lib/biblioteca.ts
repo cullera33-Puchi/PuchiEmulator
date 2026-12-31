@@ -717,7 +717,7 @@ export async function revisarRoms(seguir: () => boolean): Promise<void> {
   if (borradas) registrar('info', 'ROMs sin juego borradas', { borradas })
 }
 
-export type OrdenBiblioteca = 'reciente' | 'nombre' | 'tiempo' | 'anadido' | 'nota' | 'tamano' | 'critica' | 'duracion' | 'impacto'
+export type OrdenBiblioteca = 'reciente' | 'nombre' | 'tiempo' | 'anadido' | 'nota' | 'tamano' | 'critica' | 'duracion' | 'impacto' | 'tactil'
 
 /** Los órdenes de la biblioteca (v0.178.0): su nombre y cómo se dice cada sentido, el de siempre y el contrario */
 export const ORDENES: { orden: OrdenBiblioteca; nombre: string; sentidos: [string, string] }[] = [
@@ -727,6 +727,7 @@ export const ORDENES: { orden: OrdenBiblioteca; nombre: string; sentidos: [strin
   { orden: 'nota', nombre: 'Mi nota', sentidos: ['De mejor a peor', 'De peor a mejor'] },
   { orden: 'critica', nombre: 'Metacritic', sentidos: ['De mejor a peor', 'De peor a mejor'] },
   { orden: 'impacto', nombre: 'Impacto histórico', sentidos: ['De mayor a menor', 'De menor a mayor'] },
+  { orden: 'tactil', nombre: 'Fácil sin mando', sentidos: ['De más fácil a más difícil', 'De más difícil a más fácil'] },
   { orden: 'duracion', nombre: 'Duración', sentidos: ['De más corto a más largo', 'De más largo a más corto'] },
   { orden: 'anadido', nombre: 'Fecha en que se añadieron', sentidos: ['Primero el último', 'Primero el más antiguo'] },
   { orden: 'tamano', nombre: 'Tamaño', sentidos: ['De mayor a menor', 'De menor a mayor'] },
@@ -760,6 +761,7 @@ export function ordenarJuegos(juegos: Juego[], { orden = 'reciente', inverso = f
     if (orden === 'nota') return notas.get(j.id)
     if (orden === 'critica') return critica.get(j.id)?.nota
     if (orden === 'impacto') return critica.get(j.id)?.impacto
+    if (orden === 'tactil') return critica.get(j.id)?.tactil
     if (orden === 'duracion') return horasDe(critica.get(j.id))
     if (orden === 'tiempo') return tiempos.get(j.id) || undefined
     return (orden === 'anadido' ? j.anadido : orden === 'tamano' ? j.tam : j.ultimaVez) || undefined

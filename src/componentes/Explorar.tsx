@@ -20,8 +20,9 @@ const EJES: [Eje, string][] = [
   ['critica', 'Metacritic'],
   ['mia', 'Mi nota'],
   ['duracion', 'Duración'],
+  ['tactil', 'Sin mando'],
 ]
-const NOMBRE_EJE: Record<Eje, string> = { impacto: 'Impacto histórico', critica: 'Nota de Metacritic', mia: 'Mi nota', duracion: 'Lo que duran' }
+const NOMBRE_EJE: Record<Eje, string> = { impacto: 'Impacto histórico', critica: 'Nota de Metacritic', mia: 'Mi nota', duracion: 'Lo que duran', tactil: 'Lo fácil que es sin mando' }
 /** Cuántos de cada grupo se ven antes de «Ver los N» */
 const A_LA_VISTA = 6
 
@@ -82,6 +83,7 @@ function Fila({ juego: j, eje, imagen, alTocar }: { juego: JuegoExplorado; eje: 
           {j.lugar}, {NOMBRE_ESTADO[j.estado].toLowerCase()}
         </span>
         <DatosCortos critica={j.critica} mia={j.mia} className="mt-1" />
+        {eje === 'tactil' && j.critica?.tactilPorque && <span className="mt-1 line-clamp-2 texto-13 leading-snug text-zinc-600 dark:text-zinc-400">{j.critica.tactilPorque}</span>}
         {eje === 'impacto' && j.critica?.porque && <span className="mt-1 line-clamp-2 texto-13 leading-snug text-zinc-600 dark:text-zinc-400">{j.critica.porque}</span>}
       </span>
     </button>
@@ -173,7 +175,7 @@ export function Explorar({ juegos, fuera, critica, diario, caratulas, alJugar, a
         })}
       </div>
       <p className="pie-grupo mb-4">
-        Toca una línea para ver solo esos juegos, y se suma a lo que elijas en las otras tres.
+        Toca una línea para ver solo esos juegos, y se suma a lo que elijas en las otras vistas.
         {r.sinDato ? ` ${plural(r.sinDato, 'juego no tiene este dato y no sale', 'juegos no tienen este dato y no salen')}.` : ''}
       </p>
 

@@ -1,5 +1,15 @@
 # Cambios
 
+## 0.212.0 (31/12/2026)
+
+Juegos fáciles de jugar sin mando, pedido por el usuario el 31/12: una lista de la biblioteca para pasarla a otro proyecto, que devuelve lo cómodo que es cada juego con los controles de la pantalla, y un filtro con ese dato.
+
+- Ajustes, «Tu biblioteca y Claude», «Fáciles sin mando»: su propia lista (`textoTactil`), solo con los juegos de la app que faltan por valorar. El texto explica cómo son los controles, para un chat que no sabe nada de la app.
+- Vuelve un valor de 1 a 5 y el porqué (`tactil`, `tactilPorque`), en el mismo cuadro donde se pega lo demás. No borra lo que había, y pedir solo esto no da por buscadas la nota ni las horas (`soloTactil`).
+- La lista de siempre pide también este dato para los juegos nuevos. Las respuestas de antes, sin él, siguen valiendo.
+- Bibliotecas y «Todos los juegos»: filtro «Para jugar sin mando» («Se puede», «Fáciles» e «Ideales») y orden «Fácil sin mando». En la ficha del juego, el valor con su porqué; en «Explorar», una vista más.
+- Va en la copia de toda la app y en el texto para recomendar.
+
 ## 0.211.0 (31/12/2026)
 
 El plan del año, con tres peticiones del usuario del 31/12: las horas por consola solo del año, los juegos que está jugando marcados y, en el mes en curso, lo que ha jugado de lo que tocaba, para ver si va con retraso.

@@ -24,7 +24,7 @@ import { altavoz } from '../emulador/audio'
 import { cambiarAjustes, leerAjustes, useAjustes } from '../lib/ajustes'
 import { hayEstado, listarCaratulas, listarCritica, listarDiario, listarJuegos, listarSesiones, type DatosCritica, type EstadoJuego, type Juego, type Ranura } from '../lib/almacen'
 import { buscarDiscosSueltos, conNumerosGc, ESTADOS, estadoDe, juegosJugados, juntarDiscosSueltos, NOMBRE_ESTADO, ordenarConsolas, ORDENES, prepararBiblioteca, resumenEstados, type DiscosSueltos, type OrdenBiblioteca } from '../lib/biblioteca'
-import { conAlgo, IMPACTOS, NOTAS_MINIMAS, TRAMOS, type FiltroCritica } from '../lib/critica'
+import { conAlgo, IMPACTOS, NOTAS_MINIMAS, TACTILES, TRAMOS, type FiltroCritica } from '../lib/critica'
 import { duracion, duracionCorta, porJuego } from '../lib/estadisticas'
 import { cuandoCorto, plural, tamano } from '../lib/formato'
 import { registrar } from '../lib/registro'
@@ -259,10 +259,12 @@ export function Biblioteca({ consola, alJugar, alVolver, alCambiarConsola }: Pro
   }
   // Sin ningún dato en esta biblioteca no se enseñan sus filtros, y uno que quedara puesto no puede dejarla vacía
   const hayCritica = !!juegos?.some((j) => conAlgo(critica.get(j.id)))
+  // Los controles, aparte: se pueden haber pedido solos (v0.212.0)
+  const hayTactil = !!juegos?.some((j) => critica.get(j.id)?.tactil !== undefined)
   // Mi nota, aparte: la hay sin haber pasado la lista a Claude (v0.196.0)
   const hayMias = !!juegos?.some((j) => notas.has(j.id))
-  const filtroPuesto: FiltroCritica = { ...(hayCritica ? { ...deCritica, mia: undefined } : {}), ...(hayMias && deCritica.mia ? { mia: deCritica.mia } : {}) }
-  const textoFiltro = [filtroPuesto.mia ? `mi nota ${filtroPuesto.mia} o más` : '', filtroPuesto.minima ? `Metacritic ${filtroPuesto.minima} o más` : '', filtroPuesto.impacto ? `impacto ${filtroPuesto.impacto}${filtroPuesto.impacto < 5 ? ' o más' : ''}` : '', TRAMOS.find((t) => t.tramo === filtroPuesto.tramo)?.nombre ?? ''].filter(Boolean).join(', ')
+  const filtroPuesto: FiltroCritica = { ...(hayCritica ? { ...deCritica, mia: undefined, tactil: undefined } : {}), ...(hayTactil && deCritica.tactil ? { tactil: deCritica.tactil } : {}), ...(hayMias && deCritica.mia ? { mia: deCritica.mia } : {}) }
+  const textoFiltro = [filtroPuesto.tactil ? `sin mando, ${TACTILES.find(([n]) => n === filtroPuesto.tactil)?.[1].toLowerCase()}` : '', filtroPuesto.mia ? `mi nota ${filtroPuesto.mia} o más` : '', filtroPuesto.minima ? `Metacritic ${filtroPuesto.minima} o más` : '', filtroPuesto.impacto ? `impacto ${filtroPuesto.impacto}${filtroPuesto.impacto < 5 ? ' o más' : ''}` : '', TRAMOS.find((t) => t.tramo === filtroPuesto.tramo)?.nombre ?? ''].filter(Boolean).join(', ')
   const preparada = juegos ? prepararBiblioteca(juegos, { critica, filtro: filtroPuesto, texto: busqueda, orden, inverso: ordenInverso, estado: filtro, notas, tiempos: new Map([...tiempos].map(([id, t]) => [id, t.ms])) }) : null
   // En la vista de consola, los favoritos van los primeros sin apartado propio: en horizontal ocupaba media pantalla (v0.95.0)
   const vista = preparada && vistaMando ? { favoritos: [], resto: [...preparada.favoritos, ...preparada.resto] } : preparada
@@ -462,7 +464,13 @@ export function Biblioteca({ consola, alJugar, alVolver, alCambiarConsola }: Pro
         </>
       )}
 
-      <Hoja abierta={ordenando} alCerrar={() => setOrdenando(false)} titulo={hayCritica || hayMias ? 'Ordenar y filtrar' : 'Ordenar los juegos'}>
+      <Hoja abierta={ordenando} alCerrar={() => setOrdenando(false)} titulo={hayCritica || hayMias || hayTactil ? 'Ordenar y filtrar' : 'Ordenar los juegos'}>
+        {hayTactil && (
+          <div className="mb-5">
+            <p className="cabecera-grupo">Para jugar sin mando</p>
+            <Segmentado etiqueta="Para jugar sin mando" valor={filtroPuesto.tactil ?? 0} opciones={[[0, 'Todos'], ...TACTILES.map(([n, nombre]) => [n, nombre] as [number, string])]} alCambiar={(n) => filtrar({ ...filtroPuesto, tactil: n || undefined })} />
+          </div>
+        )}
         {hayMias && (
           <div className="mb-5">
             <p className="cabecera-grupo">Mi nota</p>
@@ -480,9 +488,9 @@ export function Biblioteca({ consola, alJugar, alVolver, alCambiarConsola }: Pro
             <p className="pie-grupo">Un juego sin el dato no sale al filtrar por él. La duración es la de la historia principal.</p>
           </div>
         )}
-        {(hayCritica || hayMias) && <p className="cabecera-grupo">Orden</p>}
+        {(hayCritica || hayMias || hayTactil) && <p className="cabecera-grupo">Orden</p>}
         <div className="lista" role="radiogroup" aria-label="Ordenar los juegos">
-          {ORDENES.filter((o) => hayCritica || !DE_CRITICA.includes(o.orden)).map((o, i) => (
+          {ORDENES.filter((o) => (o.orden === 'tactil' ? hayTactil : hayCritica || !DE_CRITICA.includes(o.orden))).map((o, i) => (
             <div key={o.orden}>
               {i > 0 && <div className="separador" />}
               <button className="fila" role="radio" aria-checked={o.orden === orden} aria-label={o.nombre} onClick={() => ordenar(o.orden)}>

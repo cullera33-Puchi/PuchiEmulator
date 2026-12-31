@@ -1,15 +1,15 @@
 /**
  * «Explorar» de Estadísticas (v0.194.0, pedido por el usuario): todos los juegos juntos, los de la app y los de fuera, repartidos
- * por su impacto histórico, por la nota de la crítica, por la mía (v0.196.0) o por lo que duran.
+ * por su impacto histórico, por la nota de la crítica, por la mía (v0.196.0), por lo que duran o por lo fáciles que son sin mando (v0.212.0).
  */
 import type { DatosCritica, EntradaDiario, EstadoJuego, Juego, JuegoFuera } from './almacen'
 import { estadoDe, normalizar } from './biblioteca'
-import { conAlgo, horasDe } from './critica'
+import { conAlgo, horasDe, NOMBRE_TACTIL } from './critica'
 import { lugarDe } from './fuera'
 import { esFinal, puntos } from './notaJuego'
 import type { Sistema } from './sistemas'
 
-export type Eje = 'impacto' | 'critica' | 'mia' | 'duracion'
+export type Eje = 'impacto' | 'critica' | 'mia' | 'duracion' | 'tactil'
 
 /** Qué quiere decir cada valor del impacto: los mismos cinco que se le piden a Claude */
 export const NOMBRE_IMPACTO: Record<number, string> = {
@@ -31,6 +31,7 @@ const DE_NOTA = [
 /** Los tramos de cada eje, en el orden en que se ven. La clave es desde dónde empieza */
 export const TRAMOS_DE: Record<Eje, { clave: number; nombre: string }[]> = {
   impacto: [5, 4, 3, 2, 1].map((clave) => ({ clave, nombre: NOMBRE_IMPACTO[clave] })),
+  tactil: [5, 4, 3, 2, 1].map((clave) => ({ clave, nombre: NOMBRE_TACTIL[clave] })),
   critica: DE_NOTA,
   mia: DE_NOTA,
   duracion: [
@@ -44,6 +45,7 @@ export const TRAMOS_DE: Record<Eje, { clave: number; nombre: string }[]> = {
 /** En qué tramo cae un juego, o null si no se sabe */
 export function tramoDe(eje: Eje, { critica: d, mia }: Pick<JuegoExplorado, 'critica' | 'mia'>): number | null {
   if (eje === 'impacto') return d?.impacto ?? null
+  if (eje === 'tactil') return d?.tactil ?? null
   if (eje === 'critica' || eje === 'mia') {
     const n = eje === 'critica' ? d?.nota : mia === undefined ? undefined : puntos(mia)
     return n === undefined ? null : DE_NOTA.find((t) => n >= t.clave)!.clave
@@ -137,4 +139,4 @@ export function lugaresDe(juegos: JuegoExplorado[]): [string, number][] {
   return [...n].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0], 'es'))
 }
 
-export const hayDatos = (juegos: JuegoExplorado[]): boolean => juegos.some((j) => conAlgo(j.critica) || j.mia !== undefined)
+export const hayDatos = (juegos: JuegoExplorado[]): boolean => juegos.some((j) => conAlgo(j.critica) || j.critica?.tactil !== undefined || j.mia !== undefined)

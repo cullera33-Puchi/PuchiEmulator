@@ -19,7 +19,22 @@ export const TRAMOS: { tramo: TramoHoras; nombre: string; desde: number; hasta: 
 export const NOTAS_MINIMAS = [90, 80, 70] as const
 
 export const IMPACTOS = [3, 4, 5] as const
-/** La frase del impacto, como mucho */
+/** Lo fácil que es con los controles de la pantalla (v0.212.0, pedido por el usuario, para cuando no lleva el mando) */
+export const NOMBRE_TACTIL: Record<number, string> = {
+  5: 'Ideal sin mando',
+  4: 'Fácil sin mando',
+  3: 'Se puede sin mando',
+  2: 'Incómodo sin mando',
+  1: 'Mejor con mando',
+}
+/** El filtro: desde cuánto */
+export const TACTILES = [
+  [3, 'Se puede'],
+  [4, 'Fáciles'],
+  [5, 'Ideales'],
+] as const
+
+/** La frase del impacto y la de los controles, como mucho */
 export const MAXIMO_PORQUE = 200
 
 export interface FiltroCritica {
@@ -28,13 +43,16 @@ export interface FiltroCritica {
   mia?: number
   /** Impacto histórico desde este */
   impacto?: number
+  /** Controles táctiles desde este */
+  tactil?: number
   tramo?: TramoHoras
 }
 
 /** Un juego sin el dato que se filtra no sale: no se sabe si cumple */
-export function pasaFiltro(d: DatosCritica | undefined, { minima, mia, tramo, impacto }: FiltroCritica, nota?: number): boolean {
+export function pasaFiltro(d: DatosCritica | undefined, { minima, mia, tramo, impacto, tactil }: FiltroCritica, nota?: number): boolean {
   if (mia !== undefined && !(nota !== undefined && puntos(nota) >= mia)) return false
   if (impacto !== undefined && !(d?.impacto !== undefined && d.impacto >= impacto)) return false
+  if (tactil !== undefined && !(d?.tactil !== undefined && d.tactil >= tactil)) return false
   if (minima !== undefined && !(d?.nota !== undefined && d.nota >= minima)) return false
   if (tramo) {
     const h = horasDe(d)
@@ -58,6 +76,7 @@ export function resumenCritica(d: DatosCritica | undefined): string {
     d.historia === undefined ? '' : textoHoras(d.historia),
     d.completo === undefined ? '' : `${textoHoras(d.completo)} al completo`,
     d.impacto === undefined ? '' : `impacto histórico ${d.impacto} de 5`,
+    d.tactil === undefined ? '' : `controles táctiles ${d.tactil} de 5`,
   ]
     .filter(Boolean)
     .join(', ')
@@ -80,21 +99,45 @@ const limpio = (t: string) => t.replace(/\s+/g, ' ').replace(/\|/g, '/').trim()
 export type JuegoDeLista = Pick<Juego, 'id' | 'nombre'> & { sistema?: Juego['sistema']; plataforma?: string }
 const plataforma = (j: JuegoDeLista): string => (j.sistema ? SISTEMAS[j.sistema].nombre : limpio(j.plataforma ?? '-'))
 
+/** Qué se pregunta de los controles. Va entero en las dos listas: puede ir a un chat que no sabe nada de la app */
+const PEDIR_TACTIL = `Controles táctiles: de 1 a 5, lo fácil y cómodo que es jugarlo en un iPhone solo con la pantalla, sin mando, y por qué en una frase corta. Los juego con un emulador que dibuja encima de la pantalla la cruceta o la palanca y los botones de su consola: no se notan al tacto, los pulgares tapan parte de la imagen y cuesta pulsar varios a la vez o con precisión. En Nintendo DS y 3DS, la pantalla táctil de la consola se toca con el dedo. 5, ideal: por turnos, de menús, puzles o de tocar; 4, fácil: ritmo tranquilo y pocos botones; 3, se puede, con paciencia; 2, incómodo: acción rápida, saltos precisos o muchos botones; 1, mejor con mando: dos palancas, gatillos o reflejos`
+const DEVUELVE = (columnas: string) => `Devuélvemelo en un bloque de código, una línea por juego, con el código sin cambiar y así, para pegarlo en mi app:
+${columnas}
+Si son muchos, hazlo por partes: puedo pegarlas una a una.`
+
+const enLineas = (juegos: JuegoDeLista[], todos: JuegoDeLista[]): string => {
+  const codigo = codigos(todos)
+  return [...juegos]
+    .sort((a, b) => plataforma(a).localeCompare(plataforma(b), 'es') || a.nombre.localeCompare(b.nombre, 'es', { numeric: true }))
+    .map((j) => `${codigo.get(j.id)} | ${limpio(j.nombre)} | ${plataforma(j)}`)
+    .join('\n')
+}
+
+/** Solo los controles (v0.212.0): los juegos de la app que ya tienen lo demás. Los de fuera no se juegan en la pantalla */
+export function textoTactil(juegos: JuegoDeLista[], todos: JuegoDeLista[] = juegos): string {
+  return `Dime lo fácil que es jugar con los controles táctiles, sin mando, a ${juegos.length === 1 ? 'este juego' : `estos ${juegos.length} juegos`} de mi biblioteca, cada uno en su consola:
+- ${PEDIR_TACTIL}.
+- Piensa en cada juego, no solo en su género: a un juego de rol con combates por turnos le va bien, y a uno de acción de la misma consola, no.
+- Un guion si no conoces el juego.
+
+${DEVUELVE('código | controles táctiles | por qué | nombre')}
+
+${enLineas(juegos, todos)}
+`
+}
+
 /** La lista para el chat, con lo que se pide y cómo tiene que volver */
 export function textoParaRellenar(juegos: JuegoDeLista[], todos: JuegoDeLista[] = juegos): string {
-  const codigo = codigos(todos)
-  const lista = [...juegos].sort((a, b) => plataforma(a).localeCompare(plataforma(b), 'es') || a.nombre.localeCompare(b.nombre, 'es', { numeric: true }))
-  return `Busca la nota, la duración y el impacto histórico de ${juegos.length === 1 ? 'este juego' : `estos ${juegos.length} juegos`} de mi biblioteca, cada uno en su plataforma (con un guion, no está indicada: la versión más conocida):
+  const conTactil = juegos.some((j) => j.sistema)
+  return `Busca la nota, la duración${conTactil ? ',' : ' y'} el impacto histórico${conTactil ? ' y lo fácil que es jugar sin mando' : ''} de ${juegos.length === 1 ? 'este juego' : `estos ${juegos.length} juegos`} de mi biblioteca, cada uno en su plataforma (con un guion, no está indicada: la versión más conocida):
 - Nota: la de la crítica en Metacritic, de 0 a 100. Si el juego no está allí (los anteriores a 1996 o así no suelen estar), pon una aproximada con las críticas que encuentres y una ~ delante, como ~85.
 - Horas: las de HowLongToBeat, la historia principal y todo al completo.
-- Impacto histórico: tu valoración de 1 a 5 de lo que supuso para los videojuegos, y por qué en una frase corta, sin contar la trama. 5, cambió la industria o creó un género; 4, muy influyente; 3, importante en su género o en su consola; 2, recordado por sus jugadores; 1, poca huella.
+- Impacto histórico: tu valoración de 1 a 5 de lo que supuso para los videojuegos, y por qué en una frase corta, sin contar la trama. 5, cambió la industria o creó un género; 4, muy influyente; 3, importante en su género o en su consola; 2, recordado por sus jugadores; 1, poca huella.${conTactil ? `\n- ${PEDIR_TACTIL}.${juegos.every((j) => j.sistema) ? '' : ' En los de Switch, PlayStation 5, PC y demás, que no juego en el iPhone, un guion.'}` : ''}
 - Un guion si no hay dato. No te inventes notas ni horas.
 
-Devuélvemelo en un bloque de código, una línea por juego, con el código sin cambiar y así, para pegarlo en mi app:
-código | nota | horas de la historia | horas al completo | impacto | por qué | nombre
-Si son muchos, hazlo por partes: puedo pegarlas una a una.
+${DEVUELVE(`código | nota | horas de la historia | horas al completo | impacto | por qué | ${conTactil ? 'controles táctiles | por qué | ' : ''}nombre`)}
 
-${lista.map((j) => `${codigo.get(j.id)} | ${limpio(j.nombre)} | ${plataforma(j)}`).join('\n')}
+${enLineas(juegos, todos)}
 `
 }
 
@@ -130,6 +173,14 @@ export function leerRespuesta(texto: string, juegos: Pick<Juego, 'id' | 'nombre'
     porNombre.set(n, porNombre.has(n) ? null : j.id)
   }
   const datos = new Map<string, DatosCritica>()
+  /** La cabecera dice si las líneas son solo de los controles; sin ella, se sabe por lo que traen */
+  let soloControles: boolean | undefined
+  const deUnoACinco = (t: string | undefined) => {
+    const n = leerNumero((t ?? '').replace(/\/\s*5$/, ''), 5)
+    // De 1 a 5: lo demás no es una valoración
+    return typeof n === 'number' ? (n >= 1 ? Math.round(n) : null) : n
+  }
+  const conPorque = (t: string) => (VACIO.test(t) ? undefined : t.slice(0, MAXIMO_PORQUE))
   let sinJuego = 0
   let malas = 0
   for (const cruda of texto.split(/\r?\n/)) {
@@ -141,12 +192,32 @@ export function leerRespuesta(texto: string, juegos: Pick<Juego, 'id' | 'nombre'
       .map((c) => c.trim())
     if (campos.length < 4) continue
     const codigo = campos[0].toLowerCase()
+    if (/^c[oó]digo$/.test(codigo)) soloControles = /t[aá]ctil/i.test(campos[1])
     if (!codigo || /^:?-+:?$/.test(codigo) || /^c[oó]digo$/.test(codigo)) continue
+    const buscar = (nombre: string[]) => {
+      const suyos = codigo.length >= 6 ? ids.filter((id) => id.startsWith(codigo)) : []
+      return suyos.length === 1 ? suyos[0] : porNombre.get(normalizar(nombre.join(' / ')))
+    }
+    // «código | 4 | por qué | nombre»: en las otras, detrás de la nota van horas
+    const sonControles = soloControles ?? (campos.length < 6 && deUnoACinco(campos[1]) !== null && (leerNumero(campos[2], 5000) === null || leerNumero(campos[3], 5000) === null))
+    if (sonControles) {
+      const id = buscar(campos.slice(3))
+      const tactil = deUnoACinco(campos[1])
+      if (!id) sinJuego++
+      else if (tactil === null) malas++
+      else {
+        const antes = datos.get(id)
+        const tactilPorque = conPorque(campos[2])
+        datos.set(id, { ...(antes ?? { id, fecha: ahora, soloTactil: true as const }), ...(tactil ? { tactil, ...(tactilPorque ? { tactilPorque } : {}) } : {}) })
+      }
+      continue
+    }
     // Sin las dos columnas del impacto también vale
     const impacto = leerNumero(campos[4]?.replace(/\/\s*5$/, '') ?? '', 5)
     const conImpacto = campos.length >= 6 && impacto !== null
-    const suyos = codigo.length >= 6 ? ids.filter((id) => id.startsWith(codigo)) : []
-    const id = suyos.length === 1 ? suyos[0] : porNombre.get(normalizar(campos.slice(conImpacto ? 6 : 4).join(' / ')))
+    // Y sin las dos de los controles (v0.212.0)
+    const tactil = conImpacto && campos.length >= 9 ? deUnoACinco(campos[6]) : null
+    const id = buscar(campos.slice(tactil !== null ? 8 : conImpacto ? 6 : 4))
     if (!id) {
       sinJuego++
       continue
@@ -155,23 +226,29 @@ export function leerRespuesta(texto: string, juegos: Pick<Juego, 'id' | 'nombre'
     const historia = leerNumero(campos[2], 5000)
     const completo = leerNumero(campos[3], 5000)
     if (nota === null || historia === null || completo === null) malas++
+    const [porque, tactilPorque] = [conImpacto ? conPorque(campos[5]) : undefined, tactil ? conPorque(campos[7]) : undefined]
+    const { tactil: suyoTactil, tactilPorque: suPorque } = datos.get(id) ?? {}
     // Una hora a cero es que no hay dato
     datos.set(id, {
       id,
       fecha: ahora,
+      // Lo que ya venía de los controles en otra línea se queda
+      ...(suyoTactil ? { tactil: suyoTactil, ...(suPorque ? { tactilPorque: suPorque } : {}) } : {}),
       ...(typeof nota === 'number' ? { nota: Math.round(nota), ...(campos[1].includes('~') ? { estimada: true as const } : {}) } : {}),
       ...(historia ? { historia } : {}),
       ...(completo ? { completo } : {}),
-      ...(conImpacto && impacto ? { impacto: Math.round(impacto), ...(VACIO.test(campos[5]) ? {} : { porque: campos[5].slice(0, MAXIMO_PORQUE) }) } : {}),
+      ...(conImpacto && impacto ? { impacto: Math.round(impacto), ...(porque ? { porque } : {}) } : {}),
+      ...(tactil ? { tactil, ...(tactilPorque ? { tactilPorque } : {}) } : {}),
     })
   }
   const lista = [...datos.values()]
-  return { datos: lista, conDatos: lista.filter(conAlgo).length, sinJuego, malas }
+  return { datos: lista, conDatos: lista.filter((d) => conAlgo(d) || d.tactil !== undefined).length, sinJuego, malas }
 }
 
 /** Lo nuevo encima de lo que había: un guion no borra un dato que ya se tenía */
 export function juntarCritica(antes: DatosCritica | undefined, nuevo: DatosCritica): DatosCritica {
   if (!antes) return nuevo
-  const { nota, estimada, ...resto } = antes
-  return { ...resto, ...(nuevo.nota === undefined && nota !== undefined ? { nota, ...(estimada ? { estimada } : {}) } : {}), ...nuevo }
+  const { nota, estimada, soloTactil, ...resto } = antes
+  const { soloTactil: soloNuevo, ...lo } = nuevo
+  return { ...resto, ...(soloTactil && soloNuevo ? { soloTactil } : {}), ...(nuevo.nota === undefined && nota !== undefined ? { nota, ...(estimada ? { estimada } : {}) } : {}), ...lo }
 }

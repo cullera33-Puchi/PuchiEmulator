@@ -7,7 +7,7 @@ import { useCallback, useEffect, useMemo, useState } from 'react'
 import { ChevronRight } from 'lucide-react'
 import { listarCritica, listarDiario, listarFuera, listarJuegos, listarNotas, listarSesiones, ponerCritica, type DatosCritica, type JuegoFuera } from '../lib/almacen'
 import { compartirFicheros } from '../lib/copias'
-import { juntarCritica, leerRespuesta, textoParaRellenar, type JuegoDeLista } from '../lib/critica'
+import { juntarCritica, leerRespuesta, textoParaRellenar, textoTactil, type JuegoDeLista } from '../lib/critica'
 import { plural } from '../lib/formato'
 import { textoParaRecomendar, type DatosBiblioteca } from '../lib/paraRecomendar'
 import { copiarTexto, registrar } from '../lib/registro'
@@ -47,12 +47,19 @@ function NotaYDuracion({ juegos, critica, alCambiar }: { juegos: JuegoDeLista[];
   const [soloFaltan, setSoloFaltan] = useState(true)
   const [pegado, setPegado] = useState('')
   const tengo = useMemo(() => new Map(critica.map((c) => [c.id, c])), [critica])
-  const faltan = juegos.filter((j) => !tengo.has(j.id))
+  // El que solo tiene los controles no se ha buscado
+  const faltan = juegos.filter((j) => !tengo.has(j.id) || tengo.get(j.id)!.soloTactil)
   const conDatos = juegos.length - faltan.length
   // Con todos buscados, la lista vuelve a llevarlos todos
   const soloLosQueFaltan = soloFaltan && conDatos > 0 && faltan.length > 0
   const lista = soloLosQueFaltan ? faltan : juegos
   const texto = () => textoParaRellenar(lista, juegos)
+  // Los controles (v0.212.0): solo los de la app. Con todos valorados, la lista vuelve a llevarlos todos
+  const deApp = juegos.filter((j) => j.sistema)
+  const sinValorar = deApp.filter((j) => tengo.get(j.id)?.tactil === undefined)
+  const paraValorar = sinValorar.length ? sinValorar : deApp
+  const soloAlgunos = sinValorar.length > 0 && sinValorar.length < deApp.length
+  const mandarTactil = (como: (texto: string) => Promise<string | null>) => void como(textoTactil(paraValorar, juegos)).then((r) => r && registrar('info', 'Lista de controles táctiles para el chat', { como: r, juegos: paraValorar.length }))
 
   const guardar = async () => {
     const r = leerRespuesta(pegado, juegos, Date.now())
@@ -102,7 +109,31 @@ function NotaYDuracion({ juegos, critica, alCambiar }: { juegos: JuegoDeLista[];
           {soloLosQueFaltan ? 'Enviarlos como fichero' : 'Enviar la lista como fichero'}
         </button>
       </div>
-      <div className="lista mt-3">
+      {conDatos > 0 && <p className="pie-grupo">{faltan.length ? 'Lleva solo los juegos que aún no has pasado, como los que añadas después. Para pedirlos todos otra vez, apaga «Solo los que faltan».' : 'No falta ninguno. Cuando añadas juegos, la lista llevará solo los nuevos; ahora los lleva todos.'}</p>}
+      {deApp.length > 0 && (
+        <>
+          <p className="cabecera-grupo mt-6">Fáciles sin mando</p>
+          <div className="lista">
+            <div className="fila justify-between">
+              <span>Juegos valorados</span>
+              <span className="text-zinc-500" data-testid="juegos-valorados">
+                {deApp.length - sinValorar.length} de {deApp.length}
+              </span>
+            </div>
+            <div className="separador" />
+            <button className="fila text-acento dark:text-acento-oscuro" onClick={() => mandarTactil(sacar.copiar)}>
+              {soloAlgunos ? `Copiar ${sinValorar.length === 1 ? 'el que falta' : `los ${sinValorar.length} que faltan`} por valorar` : 'Copiar la lista de controles'}
+            </button>
+            <div className="separador" />
+            <button className="fila text-acento dark:text-acento-oscuro" onClick={() => mandarTactil((t) => sacar.enviar(t, 'Controles'))}>
+              Enviar la lista de controles como fichero
+            </button>
+          </div>
+          <p className="pie-grupo">Claude dice de 1 a 5 lo fácil que es cada juego solo con la pantalla, y en las bibliotecas podrás ver los que van bien sin mando. Los de fuera de la app no van.</p>
+        </>
+      )}
+      <p className="cabecera-grupo mt-6">Lo que devuelve Claude</p>
+      <div className="lista">
         <textarea
           aria-label="Respuesta del chat"
           className="block w-full resize-none bg-transparent px-4 py-3 font-mono texto-13 outline-none"
@@ -119,7 +150,7 @@ function NotaYDuracion({ juegos, critica, alCambiar }: { juegos: JuegoDeLista[];
           Guardar los datos
         </button>
       </div>
-      <p className="pie-grupo">{conDatos > 0 ? (faltan.length ? 'La lista lleva solo los juegos que aún no has pasado, como los que añadas después. Para pedirlos todos otra vez, apaga «Solo los que faltan». ' : 'No falta ninguno. Cuando añadas juegos, la lista llevará solo los nuevos; ahora los lleva todos. ') : ''}Copia la lista, pégala en el chat y trae la respuesta. Si viene por partes, pégalas una a una. Después, en cada biblioteca puedes ordenar y filtrar por la nota de Metacritic, por las horas de HowLongToBeat y por el impacto histórico, que es la valoración de Claude de 1 a 5.</p>
+      <p className="pie-grupo">Copia una de las dos listas, pégala en el chat y trae aquí la respuesta. Si viene por partes, pégalas una a una. Después, en cada biblioteca puedes ordenar y filtrar por la nota de Metacritic, por las horas de HowLongToBeat y por el impacto histórico, que es la valoración de Claude de 1 a 5.</p>
     </>
   )
 }

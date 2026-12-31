@@ -555,8 +555,8 @@ function leerResto(a: { version?: number; fecha?: unknown; sesiones?: unknown; n
   for (const c of Array.isArray(a.critica) ? (a.critica as DatosCritica[]) : []) {
     if (!idValido(c?.id)) throw danada()
     const [nota, historia, completo] = [numero(c.nota, 100), numero(c.historia, 5000), numero(c.completo, 5000)]
-    const impacto = numero(c.impacto, 5)
-    critica.push({ id: c.id, fecha: Number(c.fecha) || Date.now(), ...(nota === undefined ? {} : { nota, ...(c.estimada ? { estimada: true as const } : {}) }), ...(historia === undefined ? {} : { historia }), ...(completo === undefined ? {} : { completo }), ...(impacto ? { impacto, ...(typeof c.porque === 'string' ? { porque: c.porque.slice(0, MAXIMO_PORQUE) } : {}) } : {}) })
+    const [impacto, tactil] = [numero(c.impacto, 5), numero(c.tactil, 5)]
+    critica.push({ id: c.id, fecha: Number(c.fecha) || Date.now(), ...(nota === undefined ? {} : { nota, ...(c.estimada ? { estimada: true as const } : {}) }), ...(historia === undefined ? {} : { historia }), ...(completo === undefined ? {} : { completo }), ...(impacto ? { impacto, ...(typeof c.porque === 'string' ? { porque: c.porque.slice(0, MAXIMO_PORQUE) } : {}) } : {}), ...(tactil ? { tactil, ...(typeof c.tactilPorque === 'string' ? { tactilPorque: c.tactilPorque.slice(0, MAXIMO_PORQUE) } : {}) } : {}), ...(c.soloTactil === true ? { soloTactil: true as const } : {}) })
   }
   return { sesiones, notas, fichas, diario, critica, fuera: leerFuera(a.fuera), plan: leerPlan(a.plan), trucos: leerListaTrucos(a.trucos), creada: Number.isFinite(a.fecha) ? (a.fecha as number) : undefined }
 }

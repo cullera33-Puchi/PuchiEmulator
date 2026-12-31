@@ -37,7 +37,6 @@ import { compartirFichero } from '../lib/copias'
 import { cambiarEstado as ponerEstado } from '../lib/diario'
 import { anadirAlPlan, sitioEnElPlan } from '../lib/enElPlan'
 import { duracion, porJuego } from '../lib/estadisticas'
-import { conAlgo } from '../lib/critica'
 import { cuando, cuandoCorto, plural, tamano } from '../lib/formato'
 import { avisoTamano, extensionPartida, nombreFicheroPartida, partidaEnCarpeta, problemaPartida } from '../lib/partidaFichero'
 import { registrar } from '../lib/registro'
@@ -45,7 +44,7 @@ import { crearCopia } from '../lib/seguridad'
 import { SISTEMAS } from '../lib/sistemas'
 import { BorrarEstados, elegibles, nombreDeRanura } from './BorrarEstados'
 import { CapturaEstado } from './CapturaEstado'
-import { InsigniaMia, PanelCritica } from './Critica'
+import { hayPanel, InsigniaMia, PanelCritica } from './Critica'
 import { HojaCaratula } from './HojaCaratula'
 import { HojaPasar } from './JuegosEnNube'
 import { Hoja, Interruptor, useInterfaz } from './Interfaz'
@@ -287,7 +286,7 @@ export function useOpcionesJuego({ alJugar, alCambiar }: Opciones): { abrir: (ju
         {detalle && (
           <>
             <CabeceraFicha detalle={detalle} />
-            {(conAlgo(detalle.critica) || detalle.diario?.nota !== undefined) && (
+            {hayPanel(detalle.critica, detalle.diario?.nota) && (
               <div className="mb-5">
                 <PanelCritica critica={detalle.critica} mia={detalle.diario?.nota} />
               </div>

@@ -1,5 +1,15 @@
 [
   {
+    "version": "0.212.0",
+    "fecha": "31/12/2026",
+    "cambios": [
+      "Juegos fáciles sin mando: en Ajustes, «Tu biblioteca y Claude», hay una lista nueva para que Claude valore cada juego con los controles de la pantalla.",
+      "Pega la respuesta en el mismo cuadro de siempre: no borra las notas ni las horas que ya tienes.",
+      "En cada biblioteca, «Ordenar y filtrar» tiene «Para jugar sin mando»: se puede, fáciles o ideales.",
+      "La ficha del juego dice lo cómodo que es y por qué, y en Estadísticas, «Explorar», los ves todos juntos."
+    ]
+  },
+  {
     "version": "0.211.0",
     "fecha": "31/12/2026",
     "cambios": [

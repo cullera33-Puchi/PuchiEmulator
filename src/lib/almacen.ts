@@ -218,6 +218,11 @@ export interface DatosCritica {
   /** Impacto histórico, de 1 a 5, y por qué, en una frase: es la opinión de Claude */
   impacto?: number
   porque?: string
+  /** Lo fácil que es jugarlo con los controles de la pantalla, sin mando, de 1 a 5, y por qué (v0.212.0): también lo dice Claude */
+  tactil?: number
+  tactilPorque?: string
+  /** Solo se ha preguntado por los controles: la nota, las horas y el impacto siguen sin buscar */
+  soloTactil?: true
 }
 
 export interface Truco {
