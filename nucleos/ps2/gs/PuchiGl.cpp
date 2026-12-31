@@ -272,6 +272,8 @@ namespace PuchiGl
 		u32 tamPuesto = 0;		//y cuánto: un bloque más corto que el del sombreador no dibuja nada (v0.170.0)
 		struct { u32 desde = NADA, tam = 0; } antes[8];
 		u32 turno = 0;
+		uint64_t suma = 0;		//la de sus datos, solo si `sumado` (v0.216.0)
+		bool sumado = false;
 	};
 	static Bloque s_bloques[2];
 
@@ -485,6 +487,7 @@ namespace PuchiGl
 		b.tam = tam;
 		memcpy(b.datos, datos, tam);
 		b.nuevo = true;
+		b.sumado = false;
 	}
 	static void SincronizarParametros()
 	{
@@ -567,11 +570,17 @@ namespace PuchiGl
 	}
 	//Lo de cada triángulo, sin importar por qué vértice empieza
 	static std::vector<uint64_t> s_sumas;
-	static void Sumar(const u8* v, u32 cuantos, u32 paso, const u32* indices, u32 n)
+	static const uint64_t* Puntos(const u8* v, u32 cuantos, u32 paso)
 	{
 		static std::vector<uint64_t> puntos;
-		puntos.resize(cuantos);
-		for(u32 i = 0; i < cuantos; i++) puntos[i] = Punto(v + i * paso);
+		if(puntos.size() < cuantos) puntos.resize(cuantos * 2);
+		uint64_t* const p = puntos.data();
+		for(u32 i = 0; i < cuantos; i++) p[i] = Punto(v + i * paso);
+		return p;
+	}
+	static void Sumar(const u8* v, u32 cuantos, u32 paso, const u32* indices, u32 n)
+	{
+		const uint64_t* const puntos = Puntos(v, cuantos, paso);
 		const u32 triangulos = (n ? n : cuantos) / 3;
 		s_sumas.resize(triangulos);
 		if(n)
@@ -705,10 +714,22 @@ namespace PuchiGl
 		uint64_t h = s_quiere.programa;
 		const auto mete = [&h](uint64_t v) { h = (h ^ v) * 0x9E3779B97F4A7C15ull, h ^= h >> 29; };
 		for(u32 k = 0; k < UNIDAD_SUBIDAS; k++) mete(s_quiere.texturas[k]);
-		for(const auto& b : s_bloques)
+		//Los parámetros se repiten de un dibujo a otro, sobre todo los de uno de los dos bloques: su suma se guarda (v0.216.0)
+		for(auto& b : s_bloques)
 		{
-			uint64_t v;
-			for(u32 i = 0; i + 8 <= b.tam; i += 8) memcpy(&v, b.datos + i, 8), mete(v);
+			if(!b.sumado)
+			{
+				uint64_t g = b.tam, v[2];
+				for(u32 i = 0; i + 16 <= b.tam; i += 16)
+				{
+					memcpy(v, b.datos + i, 16);
+					g = ((g ^ v[0]) * 0x9E3779B97F4A7C15ull) ^ (v[1] * 0xD6E8FEB86659FD93ull);
+					g ^= g >> 29;
+				}
+				b.suma = g;
+				b.sumado = true;
+			}
+			mete(b.suma);
 		}
 		return h;
 	}
@@ -791,10 +812,17 @@ namespace PuchiGl
 		while(cual > 0 && !EsDe(s_montones[cual - 1], suma)) cual--;
 		cual = cual ? cual - 1 : NADA;
 		bool repetido = false;
-		Sumar(v, cuantos, paso, indices, n);
-		const u32 triangulos = n / 3;
-		for(u32 i = 0; i < triangulos && s_usadosMonton.size() < MAXIMO_MUESTRA; i++)
-			if(!i || i + 1 == triangulos || !((s_sumas[i] >> 8) & 15)) repetido |= ApuntarMonton(s_sumas[i]);
+		//De los triángulos, el primero, el último y uno de cada 16, elegidos por su suma para que sean los mismos si se repiten
+		const uint64_t* const puntos = Puntos(v, cuantos, paso);
+		const auto suma3 = [&](u32 i) { return (puntos[indices[i]] + puntos[indices[i + 1]] + puntos[indices[i + 2]]) | 1; };
+		const auto apunta = [&](uint64_t t) {
+			if(s_usadosMonton.size() < MAXIMO_MUESTRA) repetido |= ApuntarMonton(t);
+		};
+		const u32 ultimo = n / 3 * 3 - 3;
+		apunta(suma3(0));
+		for(u32 i = 3; i < ultimo; i += 3)
+			if(const uint64_t t = suma3(i); !((t >> 8) & 15)) [[unlikely]] apunta(t);
+		if(ultimo) apunta(suma3(ultimo));
 		if(repetido && cual != NADA && cual + 1 != s_nMontones) cual = NADA;
 		g_cuenta.dibujos++;
 		if(cual == NADA)

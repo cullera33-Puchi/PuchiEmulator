@@ -1,5 +1,16 @@
 # Cambios
 
+## 0.216.0 (31/12/2026)
+
+Menos trabajo del procesador en PlayStation 2, dentro de lo prioritario para el usuario (bajar el consumo). La imagen no cambia. Cuentas en instrucciones, hechas aquí con el motor de Chrome.
+
+- Triángulos (`cortos` en `PuchiTriangulos`, `ps2_ajuste` 121, bit 4): los juegos mandan casi todos los vértices con el mismo formato, y ahora se recorren en un bucle con todo decidido antes de entrar, que pasa de una tira a la siguiente sin salir. En Jak and Daxter, unos 136.000 vértices por campo: de 31,4 a 19,8 millones de instrucciones en esa parte.
+- Dibujos por montones (`PuchiGl.cpp`): la suma de los parámetros se guarda mientras no cambien y los triángulos de muestra se eligen en una sola vuelta. En Jak and Daxter, de 11,3 a 8,1 millones por campo.
+- Traductor del procesador principal (`EeTraductor.cpp`): las listas de registros de cada salida se ordenan por un número y no comparando textos. El código traducido es idéntico. Se nota al abrir un juego y al entrar en zonas nuevas.
+- En total, una partida de Jak and Daxter pasa aquí de 186,9 a 113,5 millones por campo, pero buena parte es de traducir código, que en el iPhone casi desaparece tras el arranque: sin eso, se calcula alrededor de un 10 % menos. Al dibujar, entre un 1 y un 7 % menos en cuatro capturas de otros juegos.
+- `nucleos/ps2/banco/vertices.mjs` prueba también lo nuevo y el color suelto que llega con cada paquete.
+- Apuntes de uso rehechos con el código nuevo.
+
 ## 0.215.0 (31/12/2026)
 
 Menos trabajo del procesador al dibujar en PlayStation 2 y al mandar órdenes a la tarjeta gráfica en GameCube, dentro de lo prioritario para el usuario (bajar el consumo). La imagen no cambia.

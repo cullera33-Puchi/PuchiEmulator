@@ -18,7 +18,7 @@ Lista viva, pedida el 31/12/2026. Lo que se confirma se quita de aquí y queda e
 
 | Qué | Para qué |
 | --- | --- |
-| F-Zero GX y Jak and Daxter o Gran Turismo 4, un rato largo (v0.215.0 o posterior) | Cuánto baja el trabajo y el calor con los núcleos nuevos |
+| Jak and Daxter o Gran Turismo 4, un rato largo (v0.216.0 o posterior) | Cuánto baja el trabajo y el calor con los núcleos nuevos |
 | Un juego de rol de GBA, Super Nintendo o DS (v0.206.0 o posterior) | Medir el ahorro con la imagen quieta |
 | Cerrar varios juegos de PlayStation 2 seguidos (v0.204.0 o posterior) | Que el hilo se cierre siempre |
 | Super Smash Bros. de 3DS en los menús, con un guardado rápido donde se note el tirón | Las lecturas de la pantalla |

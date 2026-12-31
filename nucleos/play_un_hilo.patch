@@ -5901,7 +5901,7 @@ index e2b43c9..612cfc3 100644
  	void Reset() override;
  
 diff --git a/Source/gs/GSH_OpenGL/GSH_OpenGL.cpp b/Source/gs/GSH_OpenGL/GSH_OpenGL.cpp
-index 7eb9460..083baf2 100644
+index 7eb9460..72d1243 100644
 --- a/Source/gs/GSH_OpenGL/GSH_OpenGL.cpp
 +++ b/Source/gs/GSH_OpenGL/GSH_OpenGL.cpp
 @@ -7,6 +7,7 @@
@@ -11298,7 +11298,7 @@ index 7eb9460..083baf2 100644
  
  	assert(srcX1 >= srcX0);
  	assert(srcY1 >= srcY0);
-@@ -1902,33 +6649,866 @@ void CGSH_OpenGL::CopyToFb(
+@@ -1902,33 +6649,959 @@ void CGSH_OpenGL::CopyToFb(
  	float sizeX = static_cast<float>(srcX1 - srcX0) / static_cast<float>(srcWidth);
  	float sizeY = static_cast<float>(srcY1 - srcY0) / static_cast<float>(srcHeight);
  
@@ -11372,6 +11372,7 @@ index 7eb9460..083baf2 100644
 +//(TEX0, TEX2, TEXCLUT, TEXFLUSH y los de las transferencias). 0x7F es el que no hace nada (ps2_ajuste 121, bit 1)
 +bool g_puchiRepetidos = true;
 +bool g_puchiGrupos = true;	//los vértices, por grupos (bit 2)
++bool g_puchiCortos = true;	//los grupos que llegan todos iguales, en su propio bucle (bit 4, v0.216.0)
 +static inline bool PuchiSoloGuarda(uint32 reg)
 +{
 +	constexpr uint64 bajos = (1ull << 0x08) | (1ull << 0x09) | (1ull << 0x14) | (1ull << 0x15) | (1ull << 0x18) | (1ull << 0x19) |
@@ -11711,7 +11712,7 @@ index 7eb9460..083baf2 100644
 +		switch(reg)
 +		{
 +		case GS_REG_ST:
-+			if(conGrupos && ((fin - escrito) >= 4))
++			if(conGrupos && ((fin - escrito) >= 3))
 +			{
 +				//(v0.215.0) Casi todo llega en grupos: ST, RGBAQ si cambia, FOG si hay y el vértice. Cada grupo se lee de golpe y se
 +				//convierte en su sitio del búfer. Los tres vértices de un triángulo van siempre seguidos, y de los que aún no ha usado
@@ -11756,8 +11757,98 @@ index 7eb9460..083baf2 100644
 +					}
 +				}
 +				const bool tira = tipo == PRIM_TRIANGLESTRIP;
-+				while((fin - p) >= 4)
++				//(v0.216.0) Lo normal es que lleguen decenas de grupos iguales (ST, RGBAQ y el vértice), en tiras cortas con la misma
++				//figura (unos 7 vértices en Jak and Daxter). Aquí va todo decidido antes de entrar: solo se mira que el grupo siga
++				//siendo así y si el vértice dibuja, y se pasa de una tira a la siguiente sin salir
++				const bool conCortos = g_puchiCortos && tira;
++				const auto cortos = [&]<bool TEXTURA, bool BRUMA>() {
++					const uint32 dibuja = p[2].first;	//XYZF2 o XYZ2; si no dibuja, 8 más
++					const v128_t mascara = (dibuja & 1) ? wasm_i32x4_const(-1, -1, -1, -1) : wasm_i32x4_const(-1, 0x00FFFFFF, -1, -1);
++					float fijo;
++					if(conNiebla) fijo = niebla[bruma];
++					else memcpy(&fijo, &nivel, 4);
++					const v128_t sinTextura = wasm_f32x4_make(0, 0, 1, fijo);
++					const RegisterWrite *ultimo2 = nullptr, *ultimo3 = nullptr;
++					uint32 n = d - base, cuantos = 0;
++					uint32 primeros = 2 - hay;	//los que faltan para que la tira empiece a dibujar
++				otraTira:
++					do
++					{
++						const v128_t posicion = wasm_v128_load64_zero(&p[2].second);
++						const v128_t tal = wasm_v128_load64_lane(&p[1].second, wasm_v128_and(posicion, mascara), 1);
++						const v128_t xy = wasm_f32x4_sub(wasm_f32x4_mul(wasm_f32x4_convert_i32x4(wasm_u32x4_extend_low_u16x8(posicion)), entre16), origen);
++						v128_t otros = sinTextura;
++						if constexpr(TEXTURA)
++						{
++							otros = wasm_v128_load64_zero(&p[0].second);
++							otros = wasm_v128_load32_lane(reinterpret_cast<const uint8*>(&p[1].second) + 4, otros, 2);
++							if constexpr(!BRUMA) otros = wasm_i32x4_shuffle(otros, sinTextura, 0, 1, 2, 7);
++						}
++						if constexpr(BRUMA) otros = wasm_v128_load32_lane(&niebla[p[2].second >> 56], otros, 3);
++						if((p[2].first & 8) && (sueltos == 2)) [[unlikely]]
++						{
++							//Tres seguidos sin dibujar: el primero ya no hace falta
++							wasm_v128_store(d - 2, wasm_v128_load(d - 1));
++							wasm_v128_store(&d[-2].s, wasm_v128_load(&d[-1].s));
++							d--;
++							n--;
++							sueltos = 1;
++						}
++						wasm_v128_store(d, wasm_i32x4_shuffle(xy, tal, 0, 1, 5, 6));
++						wasm_v128_store(&d->s, otros);
++						d++;
++						n++;
++						cuantos++;
++						if(!((p[2].first & 8) | primeros)) [[likely]]
++						{
++							//El cuarto se pisa con el triángulo siguiente: hay sitio de sobra, porque cada vértice gasta tres registros
++							wasm_v128_store(indice, wasm_i32x4_add(wasm_i32x4_splat(n), wasm_i32x4_const(-3, -2, -1, 0)));
++							indice += 3;
++							sueltos = 0;
++							ultimo2 = p;
++						}
++						else
++						{
++							sueltos++;
++							primeros -= (primeros != 0);
++							if(p[2].first & 8) ultimo3 = p;
++							else ultimo2 = p;
++						}
++						p += 3;
++					} while(((fin - p) >= 3) && (p[0].first == GS_REG_ST) && (p[1].first == GS_REG_RGBAQ) && ((p[2].first & 0xF7) == dibuja));
++					if(((fin - p) >= 4) && (p[1].first == GS_REG_ST) && (p[2].first == GS_REG_RGBAQ) && ((p[3].first & 0xF7) == dibuja))
++					{
++						//Un color que se pisa antes de usarse: el que llega con cada paquete (Jak and Daxter)
++						if(p[0].first == GS_REG_RGBAQ)
++						{
++							p++;
++							goto otraTira;
++						}
++						if((p[0].first == GS_REG_PRIM) && (p[0].second == prim))
++						{
++							p++;
++							d -= sueltos;
++							n -= sueltos;
++							sueltos = 0;
++							primeros = 2;
++							goto otraTira;
++						}
++					}
++					puestos += cuantos;
++					hay = 2 - primeros;
++					colorQ = p[-2].second;
++					if(ultimo2) m_nReg[dibuja] = ultimo2[2].second;
++					if(ultimo3) m_nReg[dibuja | 8] = ultimo3[2].second;
++				};
++				while((fin - p) >= 3)
 +				{
++					if(conCortos && (p->first == GS_REG_ST) && (p[1].first == GS_REG_RGBAQ) && ((p[2].first & 0xFE) == GS_REG_XYZF2))
++					{
++						const bool suya = conNiebla && !(p[2].first & 1);
++						if(conTextura) suya ? cortos.template operator()<true, true>() : cortos.template operator()<true, false>();
++						else suya ? cortos.template operator()<false, true>() : cortos.template operator()<false, false>();
++						continue;
++					}
 +					if(p->first != GS_REG_ST) [[unlikely]]
 +					{
 +						const uint32 otro = p->first;
@@ -11768,6 +11859,7 @@ index 7eb9460..083baf2 100644
 +							d -= sueltos;
 +							sueltos = 0;
 +						}
++						else if(conCortos && (otro == GS_REG_RGBAQ)) colorQ = p->second;
 +						else if(!conRepetidos || !PuchiSoloGuarda(otro) || (m_nReg[otro] != p->second)) break;
 +						p++;
 +						continue;
@@ -11781,6 +11873,7 @@ index 7eb9460..083baf2 100644
 +					}
 +					if(p[k].first == GS_REG_FOG)
 +					{
++						if((fin - p) < static_cast<ptrdiff_t>(k + 2)) break;
 +						suBruma = p[k].second >> 56;
 +						hayBruma = true;
 +						k++;
@@ -12183,7 +12276,7 @@ index 7eb9460..083baf2 100644
  
  void CGSH_OpenGL::WriteRegisterImpl(uint8 nRegister, uint64 nData)
  {
-@@ -1987,6 +7567,7 @@ void CGSH_OpenGL::VertexKick(uint8 nRegister, uint64 nValue)
+@@ -1987,6 +7660,7 @@ void CGSH_OpenGL::VertexKick(uint8 nRegister, uint64 nValue)
  	}
  
  	if(m_nVtxCount == 0) return;
@@ -12191,7 +12284,7 @@ index 7eb9460..083baf2 100644
  
  	bool nDrawingKick = (nRegister == GS_REG_XYZ2) || (nRegister == GS_REG_XYZF2);
  	bool nFog = (nRegister == GS_REG_XYZF2) || (nRegister == GS_REG_XYZF3);
-@@ -2023,6 +7604,31 @@ void CGSH_OpenGL::VertexKick(uint8 nRegister, uint64 nValue)
+@@ -2023,6 +7697,31 @@ void CGSH_OpenGL::VertexKick(uint8 nRegister, uint64 nValue)
  			m_PrimitiveMode <<= m_nReg[GS_REG_PRMODE];
  		}
  
@@ -12223,7 +12316,7 @@ index 7eb9460..083baf2 100644
  		if(nDrawingKick)
  		{
  			// Fast skip if nothing relevant changed since last draw
-@@ -2060,76 +7666,825 @@ void CGSH_OpenGL::VertexKick(uint8 nRegister, uint64 nValue)
+@@ -2060,76 +7759,825 @@ void CGSH_OpenGL::VertexKick(uint8 nRegister, uint64 nValue)
  			if(needCtx) SetRenderingContext(m_PrimitiveMode);
  		}
  
@@ -13099,7 +13192,7 @@ index 7eb9460..083baf2 100644
  	//This is constrained to work only with ps2autotest, will be unconstrained later
  
  	auto bltBuf = make_convertible<BITBLTBUF>(m_nReg[GS_REG_BITBLTBUF]);
-@@ -2176,8 +8531,161 @@ void CGSH_OpenGL::ProcessLocalToHostTransfer()
+@@ -2176,8 +8624,161 @@ void CGSH_OpenGL::ProcessLocalToHostTransfer()
  	delete[] pixels;
  }
  
@@ -13261,7 +13354,7 @@ index 7eb9460..083baf2 100644
  	auto bltBuf = make_convertible<BITBLTBUF>(m_nReg[GS_REG_BITBLTBUF]);
  	auto srcFramebufferIterator = std::find_if(m_framebuffers.begin(), m_framebuffers.end(),
  	                                           [&](const FramebufferPtr& framebuffer) {
-@@ -2192,6 +8700,21 @@ void CGSH_OpenGL::ProcessLocalToLocalTransfer()
+@@ -2192,6 +8793,21 @@ void CGSH_OpenGL::ProcessLocalToLocalTransfer()
  
  	bool foundSrc = srcFramebufferIterator != std::end(m_framebuffers);
  	bool foundDest = dstFramebufferIterator != std::end(m_framebuffers);
@@ -13283,7 +13376,7 @@ index 7eb9460..083baf2 100644
  
  	if(foundSrc && foundDest)
  	{
-@@ -2200,18 +8723,37 @@ void CGSH_OpenGL::ProcessLocalToLocalTransfer()
+@@ -2200,18 +8816,37 @@ void CGSH_OpenGL::ProcessLocalToLocalTransfer()
  
  		const auto& srcFramebuffer = (*srcFramebufferIterator);
  		const auto& dstFramebuffer = (*dstFramebufferIterator);
@@ -13323,7 +13416,7 @@ index 7eb9460..083baf2 100644
  	}
  	else if(foundSrc && !foundDest)
  	{
-@@ -2220,15 +8762,15 @@ void CGSH_OpenGL::ProcessLocalToLocalTransfer()
+@@ -2220,15 +8855,15 @@ void CGSH_OpenGL::ProcessLocalToLocalTransfer()
  
  		auto trxPos = make_convertible<TRXPOS>(m_nReg[GS_REG_TRXPOS]);
  		auto trxReg = make_convertible<TRXREG>(m_nReg[GS_REG_TRXREG]);
@@ -13344,7 +13437,7 @@ index 7eb9460..083baf2 100644
  		auto [transferAddress, transferSize] = GsTransfer::GetDstRange(bltBuf, trxReg, trxPos);
  		m_textureCache.InvalidateRange(transferAddress, transferSize);
  
-@@ -2239,8 +8781,13 @@ void CGSH_OpenGL::ProcessLocalToLocalTransfer()
+@@ -2239,8 +8874,13 @@ void CGSH_OpenGL::ProcessLocalToLocalTransfer()
  			{
  				for(uint32 x = 0; x < trxReg.nRRW; x++)
  				{
@@ -13359,7 +13452,7 @@ index 7eb9460..083baf2 100644
  				}
  			}
  		}
-@@ -2253,7 +8800,7 @@ void CGSH_OpenGL::ProcessLocalToLocalTransfer()
+@@ -2253,7 +8893,7 @@ void CGSH_OpenGL::ProcessLocalToLocalTransfer()
  
  void CGSH_OpenGL::ProcessClutTransfer(uint32 csa, uint32)
  {
@@ -13368,7 +13461,7 @@ index 7eb9460..083baf2 100644
  	m_renderState.isTextureStateValid = false;
  	PalCache_Invalidate(csa);
  }
-@@ -2310,8 +8857,8 @@ Framework::CBitmap CGSH_OpenGL::GetFramebufferImpl(uint64 frameReg)
+@@ -2310,8 +8950,8 @@ Framework::CBitmap CGSH_OpenGL::GetFramebufferImpl(uint64 frameReg)
  	else
  	{
  		glBindFramebuffer(GL_FRAMEBUFFER, framebuffer->m_framebuffer);
@@ -13379,7 +13472,7 @@ index 7eb9460..083baf2 100644
  		glBindFramebuffer(GL_FRAMEBUFFER, 0);
  		return imgbuffer;
  	}
-@@ -2397,7 +8944,7 @@ Framework::CBitmap CGSH_OpenGL::GetTextureImpl(uint64 tex0Reg, uint32 maxMip, ui
+@@ -2397,7 +9037,7 @@ Framework::CBitmap CGSH_OpenGL::GetTextureImpl(uint64 tex0Reg, uint32 maxMip, ui
  
  int CGSH_OpenGL::GetFramebufferScale()
  {
@@ -13388,7 +13481,7 @@ index 7eb9460..083baf2 100644
  }
  
  const CGSHandler::VERTEX* CGSH_OpenGL::GetInputVertices() const
-@@ -2442,18 +8989,20 @@ void CGSH_OpenGL::SetAlphaTestingEnabled(bool alphaTestingEnabled)
+@@ -2442,18 +9082,20 @@ void CGSH_OpenGL::SetAlphaTestingEnabled(bool alphaTestingEnabled)
  // Framebuffer
  /////////////////////////////////////////////////////////////
  
@@ -13411,7 +13504,7 @@ index 7eb9460..083baf2 100644
  	CHECKGLERROR();
  
  	if(multisampled)
-@@ -2461,7 +9010,7 @@ CGSH_OpenGL::CFramebuffer::CFramebuffer(uint32 basePtr, uint32 width, uint32 hei
+@@ -2461,7 +9103,7 @@ CGSH_OpenGL::CFramebuffer::CFramebuffer(uint32 basePtr, uint32 width, uint32 hei
  		//We also need an attachment for multisampled color
  		m_colorBufferMs = Framework::OpenGl::CRenderbuffer::Create();
  		glBindRenderbuffer(GL_RENDERBUFFER, m_colorBufferMs);
@@ -13420,7 +13513,7 @@ index 7eb9460..083baf2 100644
  		CHECKGLERROR();
  	}
  
-@@ -2491,28 +9040,187 @@ CGSH_OpenGL::CFramebuffer::CFramebuffer(uint32 basePtr, uint32 width, uint32 hei
+@@ -2491,28 +9133,187 @@ CGSH_OpenGL::CFramebuffer::CFramebuffer(uint32 basePtr, uint32 width, uint32 hei
  	glBindFramebuffer(GL_FRAMEBUFFER, 0);
  }
  
@@ -13614,7 +13707,7 @@ index 7eb9460..083baf2 100644
  	framebuffer->m_resolveNeeded = true;
  
  	CHECKGLERROR();
-@@ -2531,7 +9239,7 @@ void CGSH_OpenGL::CommitFramebufferDirtyPages(const FramebufferPtr& framebuffer,
+@@ -2531,7 +9332,7 @@ void CGSH_OpenGL::CommitFramebufferDirtyPages(const FramebufferPtr& framebuffer,
  
  			glActiveTexture(GL_TEXTURE0);
  			glBindTexture(GL_TEXTURE_2D, copyToFbTexture);
@@ -13623,7 +13716,7 @@ index 7eb9460..083baf2 100644
  			             0, GL_RGBA, GL_UNSIGNED_BYTE, nullptr);
  			glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
  			glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
-@@ -2548,9 +9256,20 @@ void CGSH_OpenGL::CommitFramebufferDirtyPages(const FramebufferPtr& framebuffer,
+@@ -2548,9 +9349,20 @@ void CGSH_OpenGL::CommitFramebufferDirtyPages(const FramebufferPtr& framebuffer,
  	};
  
  	auto& cachedArea = framebuffer->m_cachedArea;
@@ -13644,7 +13737,7 @@ index 7eb9460..083baf2 100644
  	CCopyToFbEnabler copyToFbEnabler;
  	while(cachedArea.HasDirtyPages())
  	{
-@@ -2563,26 +9282,57 @@ void CGSH_OpenGL::CommitFramebufferDirtyPages(const FramebufferPtr& framebuffer,
+@@ -2563,26 +9375,57 @@ void CGSH_OpenGL::CommitFramebufferDirtyPages(const FramebufferPtr& framebuffer,
  		uint32 texWidth = dirtyRect.width * texturePageSize.first;
  		uint32 texHeight = dirtyRect.height * texturePageSize.second;
  
@@ -13706,7 +13799,7 @@ index 7eb9460..083baf2 100644
  		copyToFbEnabler.EnableCopyToFb(framebuffer, m_copyToFbTexture);
  
  		((this)->*(m_textureUpdater[framebuffer->m_psm]))(framebuffer->m_basePtr, framebuffer->m_width / 64,
-@@ -2590,19 +9340,28 @@ void CGSH_OpenGL::CommitFramebufferDirtyPages(const FramebufferPtr& framebuffer,
+@@ -2590,19 +9433,28 @@ void CGSH_OpenGL::CommitFramebufferDirtyPages(const FramebufferPtr& framebuffer,
  
  		CopyToFb(
  		    texX, texY, (texX + texWidth), (texY + texHeight),
@@ -13738,7 +13831,7 @@ index 7eb9460..083baf2 100644
  {
  	if(!framebuffer->m_resolveNeeded) return;
  
-@@ -2624,22 +9383,23 @@ void CGSH_OpenGL::ResolveFramebufferMultisample(const FramebufferPtr& framebuffe
+@@ -2624,22 +9476,23 @@ void CGSH_OpenGL::ResolveFramebufferMultisample(const FramebufferPtr& framebuffe
  // Depthbuffer
  /////////////////////////////////////////////////////////////
  

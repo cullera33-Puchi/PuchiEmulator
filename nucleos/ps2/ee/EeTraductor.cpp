@@ -453,28 +453,47 @@ namespace PuchiEe
 			std::string clave;
 			u8 tipo = 0, r = 0, m = 0, vv = 0, vd = 0;
 			u64 k = 0;
+			u32 puesto = ~0u;	//el de su clave, de más a menos repetida
 		};
 		typedef std::vector<Suelto> Guardado;
-		struct Eslabon { Suelto x; s32 sigue = -1; std::map<std::string, s32> antes; };
+		struct Eslabon
+		{
+			Suelto x;
+			s32 sigue = -1;
+			std::vector<std::pair<u32, s32>> antes;		//por el puesto; casi siempre, uno o dos
+			s32 Busca(u32 puesto) const
+			{
+				for(auto& [q, k] : antes) if(q == puesto) return k;
+				return -1;
+			}
+		};
 		std::vector<Guardado> guardados;
-		std::unordered_map<std::string, u32> veces;
+		std::unordered_map<std::string, u32> puestos;
 		std::vector<Eslabon> eslabones;		//cada uno, detrás del que le sigue
 
-		//De más a menos repetido
+		//De más a menos repetido. Las claves se comparan una vez por región y no en cada salida (v0.216.0): en una con
+		//cientos de accesos a memoria, ordenarlas en cada una era lo que más costaba de traducirla
 		void Ordena(Guardado& g) const
 		{
-			auto v = [&](const std::string& x) { const auto i = veces.find(x); return i == veces.end() ? 0u : i->second; };
-			std::sort(g.begin(), g.end(), [&](const Suelto& a, const Suelto& b) {
-				const u32 x = v(a.clave), y = v(b.clave);
-				return x != y ? x > y : a.clave < b.clave;
+			for(auto& x : g)
+				if(const auto i = puestos.find(x.clave); i != puestos.end()) x.puesto = i->second;
+			std::sort(g.begin(), g.end(), [](const Suelto& a, const Suelto& b) {
+				return a.puesto != b.puesto ? a.puesto < b.puesto : a.clave < b.clave;
 			});
 		}
 		void PreparaEslabones()
 		{
-			veces.clear();
+			puestos.clear();
 			eslabones.clear();
 			for(auto& g : guardados)
-				for(auto& x : g) veces[x.clave]++;
+				for(auto& x : g) puestos[x.clave]++;	//de momento, cuántas veces
+			std::vector<std::pair<const std::string, u32>*> v;
+			v.reserve(puestos.size());
+			for(auto& x : puestos) v.push_back(&x);
+			std::sort(v.begin(), v.end(), [](const auto* a, const auto* b) {
+				return a->second != b->second ? a->second > b->second : a->first < b->first;
+			});
+			for(size_t i = 0; i < v.size(); i++) v[i]->second = static_cast<u32>(i);
 			eslabones.emplace_back();	//la raíz: ya está todo guardado
 			for(auto& g : guardados)
 			{
@@ -482,9 +501,15 @@ namespace PuchiEe
 				s32 k = 0;
 				for(auto& x : g)
 				{
-					const auto [i, nuevo] = eslabones[k].antes.emplace(x.clave, static_cast<s32>(eslabones.size()));
-					const s32 sig = i->second;
-					if(nuevo) { eslabones.emplace_back(); eslabones.back().x = x; eslabones.back().sigue = k; }
+					s32 sig = eslabones[k].Busca(x.puesto);
+					if(sig < 0)
+					{
+						sig = static_cast<s32>(eslabones.size());
+						eslabones[k].antes.push_back({x.puesto, sig});
+						eslabones.emplace_back();
+						eslabones.back().x = x;
+						eslabones.back().sigue = k;
+					}
 					k = sig;
 				}
 			}
@@ -2152,9 +2177,9 @@ namespace PuchiEe
 			size_t i = 0;
 			for(; i < g.size(); i++)
 			{
-				const auto f = t.eslabones[k].antes.find(g[i].clave);
-				if(f == t.eslabones[k].antes.end()) break;
-				k = f->second;
+				const s32 sig = t.eslabones[k].Busca(g[i].puesto);
+				if(sig < 0) break;
+				k = sig;
 			}
 			for(; i < g.size(); i++) t.Guarda(g[i]);
 		}

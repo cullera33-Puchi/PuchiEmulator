@@ -1,7 +1,7 @@
 // vertices.mjs [semilla] [cuántas] [carpeta del núcleo]: secuencias de vértices y registros de la GS al azar (v0.215.0)
 // Cada una se dibuja dos veces con el núcleo de un hilo (play.js) sobre un WebGL de mentira: con los atajos de los vértices quitados
-// (ps2_ajuste 121 a 0) y puestos (3). Todo lo que se le manda a WebGL, con los vértices y los índices, tiene que ser idéntico: «malas 0».
-// VER=1 dice en qué orden se separan, GUARDA=<fichero> deja la última secuencia y ATAJOS=1 o 2 pone solo uno (registros repetidos o grupos)
+// (ps2_ajuste 121 a 0) y puestos (7). Todo lo que se le manda a WebGL, con los vértices y los índices, tiene que ser idéntico: «malas 0».
+// VER=1 dice en qué orden se separan, GUARDA=<fichero> deja la última secuencia y ATAJOS=1, 3 o 7 pone los primeros (registros repetidos, grupos y grupos iguales)
 import { readFileSync, writeFileSync } from 'node:fs'
 import { pathToFileURL } from 'node:url'
 import { resolve } from 'node:path'
@@ -49,6 +49,7 @@ function volcado(semilla) {
     let forma = de(['QC', 'QC', 'QC', 'Q', 'QCF', 'C', 'UC', 'CQ', 'F', 'QCU', 'QF', ''])
     const [dibuja, salta] = de([[4, 12], [5, 13], [4, 12], [4, 13], [5, 12]]), fuera = de([0, 0, 0.2, 0.5, 0.95]), color = u32()
     for (let v = 0, n = de([1, 2, 3, 4, 5, 8, 20, 60]); v < n; v++) {
+      if (azar() < 0.08) w(1, par(u32(), f32(1))) // un color que casi siempre se pisa antes de usarse, como el de cada paquete de Jak and Daxter (v0.216.0)
       for (const l of forma) {
         if (l === 'Q') w(2, par(f32(azar() * 2), f32(azar() * 2)))
         if (l === 'C') w(1, par(azar() < 0.5 ? u32() : color, f32(de([1, 0.5, azar() + 0.1]))))
@@ -111,7 +112,7 @@ async function dibuja(datos, atajos) {
 }
 let malas = 0, total = 0
 for (let i = primera; i < primera + cuantas; i++) {
-  const d = volcado(i), a = await dibuja(d, 0), b = await dibuja(d, +(process.env.ATAJOS ?? 3))
+  const d = volcado(i), a = await dibuja(d, 0), b = await dibuja(d, +(process.env.ATAJOS ?? 7))
   if (process.env.GUARDA) writeFileSync(process.env.GUARDA, d)
   total += a.dibujos
   if (a.suma === b.suma) continue
