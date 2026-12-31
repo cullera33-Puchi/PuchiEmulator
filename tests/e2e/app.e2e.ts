@@ -387,8 +387,7 @@ for (const vertical of [false, true])
         await expect(page.getByText(/añadido/i)).toBeVisible({ timeout: 30_000 })
         const pasos = ['apiladas', 'lado', ...(consola === 'Nintendo 3DS' ? ['intermedia'] : []), 'grande', 'una-arriba', 'una-abajo']
         await page.evaluate(async ([pasos, primera]) => {
-          const nombre = (await indexedDB.databases()).find((d) => d.name?.startsWith('puchiemulator'))!.name!
-          const bd = await new Promise<IDBDatabase>((r) => { const p = indexedDB.open(nombre); p.onsuccess = () => r(p.result) })
+          const bd = await new Promise<IDBDatabase>((r) => { const p = indexedDB.open('puchiemulator'); p.onsuccess = () => r(p.result) })
           const [j] = await new Promise<{ id: string }[]>((r) => { const p = bd.transaction('juegos').objectStore('juegos').getAll(); p.onsuccess = () => r(p.result) })
           bd.close()
           const a = JSON.parse(localStorage.getItem('puchiemulator-ajustes') ?? '{}')
