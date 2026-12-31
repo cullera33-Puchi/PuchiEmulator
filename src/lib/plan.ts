@@ -1,7 +1,9 @@
 /**
  * El plan de juegos de un año (v0.207.0, pedido por el usuario): qué juegos quiere jugar, los de la app y los de fuera, repartidos
- * por meses según lo que dura cada uno y las horas que juega al día, para ver si le da tiempo. Funciones puras. Los juegos se
- * juegan uno detrás de otro, en el orden de la lista: el que no tiene mes se coloca solo, y el que tiene uno no empieza antes.
+ * por meses según lo que dura cada uno y las horas que juega al día, para ver si le da tiempo. Funciones puras. Se juegan
+ * en el orden de la lista, uno, dos o tres a la vez (v0.208.0): las horas de cada día van a partes iguales y, al acabar uno, entra el
+ * siguiente. El que no tiene mes se coloca solo; el que tiene uno empieza ese mes, y el
+ * que iba sin mes le deja el sitio y sigue después.
  */
 import type { DatosCritica, EntradaDiario, Juego, JuegoFuera, JuegoPlan } from './almacen'
 import type { SesionJuego } from './estadisticas'
@@ -14,13 +16,19 @@ export const MAXIMO_DIA = 12
 export const PASO_DIA = 0.25
 /** Después del año del plan se sigue contando estos, para decir cuándo se acabaría lo que no cabe */
 const AÑOS_DE_MAS = 5
+const MINIMO = 1e-6
+/** Cuántos a la vez, como mucho. De partida, dos: el usuario siempre lleva dos o tres */
+export const MAXIMO_A_LA_VEZ = 3
 
 export interface RitmoPlan {
   /** Horas al día de lunes a viernes */
   semana: number
   /** Y los sábados y los domingos */
   finde: number
+  /** Los juegos que lleva a la vez */
+  aLaVez: number
 }
+export type HorasDia = Pick<RitmoPlan, 'semana' | 'finde'>
 
 export const MESES = ['enero', 'febrero', 'marzo', 'abril', 'mayo', 'junio', 'julio', 'agosto', 'septiembre', 'octubre', 'noviembre', 'diciembre'] as const
 export const MESES_CORTOS = ['Ene', 'Feb', 'Mar', 'Abr', 'May', 'Jun', 'Jul', 'Ago', 'Sep', 'Oct', 'Nov', 'Dic'] as const
@@ -28,7 +36,7 @@ export const MESES_CORTOS = ['Ene', 'Feb', 'Mar', 'Abr', 'May', 'Jun', 'Jul', 'A
 /** El ritmo guardado, con sus límites: puede venir de una copia */
 export function ritmoValido(r: Partial<RitmoPlan> | undefined): RitmoPlan {
   const vale = (n: unknown, sin: number) => (typeof n === 'number' && Number.isFinite(n) ? Math.min(MAXIMO_DIA, Math.max(0, n)) : sin)
-  return { semana: vale(r?.semana, 1), finde: vale(r?.finde, 2) }
+  return { semana: vale(r?.semana, 1), finde: vale(r?.finde, 2), aLaVez: Math.round(Math.min(MAXIMO_A_LA_VEZ, Math.max(1, typeof r?.aLaVez === 'number' && Number.isFinite(r.aLaVez) ? r.aLaVez : 2))) }
 }
 
 export const clavePlan = (ano: number, id: string): string => `${ano}:${id}`
@@ -115,7 +123,7 @@ const diaSiguiente = (t: number) => {
   return new Date(d.getFullYear(), d.getMonth(), d.getDate() + 1).getTime()
 }
 
-export function horasDelDia(t: number, r: RitmoPlan): number {
+export function horasDelDia(t: number, r: HorasDia): number {
   const d = new Date(t).getDay()
   return d === 0 || d === 6 ? r.finde : r.semana
 }
@@ -172,47 +180,43 @@ export function planificar(d: DatosPlan): PlanAno {
   const porJugar = todos.filter((j) => j.estado === 'por jugar' && j.dura)
   const sinHoras = todos.filter((j) => j.estado === 'por jugar' && !j.dura)
   if (ritmo.semana > 0 || ritmo.finde > 0) {
-    const conMes = porJugar.filter((j) => j.p.mes).sort((a, b) => a.p.mes! - b.p.mes! || enOrden(a.p, b.p))
-    const sinMes = porJugar.filter((j) => !j.p.mes)
+    // Cada uno, con lo que falta
+    const turno = (j: Previsto) => ({ j, falta: j.faltan })
+    const conMes = porJugar.filter((j) => j.p.mes).sort((a, b) => a.p.mes! - b.p.mes! || enOrden(a.p, b.p)).map(turno)
+    const sinMes = porJugar.filter((j) => !j.p.mes).map(turno)
     const tope = new Date(ano + 1 + AÑOS_DE_MAS, 0, 1).getTime()
+    /** Los que se están jugando ese día */
+    const activos: typeof sinMes = []
     // Lo de un año que ya ha pasado no se reparte: no queda dónde
-    let dia = pasado ? tope : Math.max(desde, hoy)
-    let quedan = dia < tope ? horasDelDia(dia, ritmo) : 0
-    while (dia < tope && (conMes.length || sinMes.length)) {
+    for (let dia = pasado ? tope : Math.max(desde, hoy); dia < tope && (activos.length || conMes.length || sinMes.length); dia = diaSiguiente(dia)) {
       const f = new Date(dia)
       const mes = f.getFullYear() > ano ? 13 : f.getMonth() + 1
-      const j = conMes[0]?.p.mes! <= mes ? conMes.shift()! : sinMes.shift()
-      if (!j) {
-        dia = new Date(ano, conMes[0].p.mes! - 1, 1).getTime()
-        quedan = horasDelDia(dia, ritmo)
-        continue
-      }
-      let falta = j.faltan
-      const porMes = new Map<number, number>()
-      for (;;) {
-        // Un día sin horas no se juega, tampoco para empezar
-        while (quedan <= 0 && dia < tope) {
-          dia = diaSiguiente(dia)
-          quedan = horasDelDia(dia, ritmo)
+      const m = dia < hasta ? meses[f.getMonth()] : undefined
+      // Un día sin horas no se juega, tampoco para empezar. Las cuentas con decimales dejan restos de milésimas de segundo
+      for (let quedan = horasDelDia(dia, ritmo); quedan > MINIMO; ) {
+        // El que tiene mes empieza ese mes aunque ya vayan todos los que caben: el último sin mes se deja a medias y sigue después
+        for (let k = activos.length - 1; k >= 0 && activos.length + conMes.filter((x) => x.j.p.mes! <= mes).length > ritmo.aLaVez; k--) if (!activos[k].j.p.mes) sinMes.unshift(...activos.splice(k, 1))
+        while (activos.length < ritmo.aLaVez) {
+          const x = conMes[0]?.j.p.mes! <= mes ? conMes.shift()! : sinMes.shift()
+          if (!x) break
+          x.j.empieza ??= dia
+          activos.push(x)
         }
-        if (dia >= tope) break
-        j.empieza ??= dia
-        const hoyJuega = Math.min(falta, quedan)
-        if (dia < hasta) {
-          const m = new Date(dia).getMonth()
-          porMes.set(m, (porMes.get(m) ?? 0) + hoyJuega)
+        if (!activos.length) break
+        // A partes iguales hasta que uno se acaba: lo que sobra del día es para los demás y para el siguiente
+        const parte = Math.min(quedan / activos.length, ...activos.map((x) => x.falta))
+        for (const x of activos) {
+          x.falta -= parte
+          if (x.falta < MINIMO) x.j.acaba = dia
+          if (!m) continue
+          let suya = m.partes.find((q) => q.juego === x.j)
+          if (!suya) m.partes.push((suya = { juego: x.j, horas: 0, empieza: x.j.empieza! >= desde && new Date(x.j.empieza!).getMonth() === f.getMonth(), acaba: false }))
+          suya.horas += parte
+          suya.acaba = x.j.acaba !== undefined
+          m.horas += parte
         }
-        falta -= hoyJuega
-        quedan -= hoyJuega
-        // Las cuentas con decimales dejan restos de milésimas de segundo
-        if (falta < 1e-6) {
-          j.acaba = dia
-          break
-        }
-      }
-      for (const [m, horas] of porMes) {
-        meses[m].partes.push({ juego: j, horas, empieza: new Date(j.empieza!).getMonth() === m && j.empieza! < hasta, acaba: j.acaba !== undefined && j.acaba < hasta && new Date(j.acaba).getMonth() === m })
-        meses[m].horas += horas
+        quedan -= parte * activos.length
+        for (let k = activos.length - 1; k >= 0; k--) if (activos[k].j.acaba !== undefined) activos.splice(k, 1)
       }
     }
   }
@@ -239,7 +243,7 @@ export function planificar(d: DatosPlan): PlanAno {
 }
 
 /** Lo que juega de verdad en la app, en horas al día, los últimos `dias`; null si no ha jugado */
-export function ritmoReal(sesiones: SesionJuego[], ahora: number, dias = 30): RitmoPlan | null {
+export function ritmoReal(sesiones: SesionJuego[], ahora: number, dias = 30): HorasDia | null {
   const hoy = new Date(inicioDia(ahora))
   // Hoy no ha acabado: los días enteros de antes
   const inicio = new Date(hoy.getFullYear(), hoy.getMonth(), hoy.getDate() - dias).getTime()

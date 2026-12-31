@@ -11,7 +11,7 @@ const id = (c: string) => c.repeat(40)
 const dia = (a: number, m: number, d: number, h = 0) => new Date(a, m - 1, d, h).getTime()
 const p = (c: string, x: Partial<JuegoPlan> = {}): JuegoPlan => ({ clave: `${x.ano ?? 2027}:${id(c)}`, ano: 2027, id: id(c), nombre: c.toUpperCase(), sistema: 'psx', orden: c.charCodeAt(0), anadido: dia(2026, 12, 31), cambiado: 1, ...x })
 const horas = (o: Record<string, number>) => new Map(Object.entries(o).map(([c, historia]): [string, DatosCritica] => [id(c), { id: id(c), fecha: 1, historia }]))
-const base = (x: Partial<DatosPlan>): DatosPlan => ({ plan: [], ano: 2027, ritmo: { semana: 1, finde: 1 }, juegos: [], fuera: [], diario: [], critica: new Map(), sesiones: [], ahora: dia(2026, 12, 31, 12), ...x })
+const base = (x: Partial<DatosPlan>): DatosPlan => ({ plan: [], ano: 2027, ritmo: { semana: 1, finde: 1, aLaVez: 1 }, juegos: [], fuera: [], diario: [], critica: new Map(), sesiones: [], ahora: dia(2026, 12, 31, 12), ...x })
 const juego = (c: string, x: Partial<Juego> = {}): Juego => ({ id: id(c), nombre: c.toUpperCase(), sistema: 'psx', titulo: '', nombreFichero: 'x', tam: 1, anadido: 1, ...x }) as Juego
 
 describe('el reparto por meses', () => {
@@ -24,9 +24,41 @@ describe('el reparto por meses', () => {
     expect([r.faltan, r.disponibles, r.libres, r.noCaben.length]).toEqual([50, 365, 315, 0])
   })
 
+  it('dos a la vez, a partes iguales, y al acabar uno entra el siguiente', () => {
+    const r = planificar(base({ plan: [p('a'), p('b'), p('c')], critica: horas({ a: 5, b: 20, c: 10 }), ritmo: { semana: 1, finde: 1, aLaVez: 2 } }))
+    // A y B, media hora cada uno: A acaba el día 10 y C empieza el 11
+    expect(r.todos.map((j) => [textoDia(j.empieza!, 2027), textoDia(j.acaba!, 2027)])).toEqual([['1 de enero', '10 de enero'], ['1 de enero', '4 de febrero'], ['11 de enero', '30 de enero']])
+    expect(r.meses[0].partes.map((x) => [x.juego.p.nombre, x.horas, x.empieza, x.acaba])).toEqual([['A', 5, true, true], ['B', 16, true, false], ['C', 10, true, true]])
+    expect(r.meses[1].partes.map((x) => [x.juego.p.nombre, x.horas, x.empieza, x.acaba])).toEqual([['B', 4, false, true]])
+    expect([r.meses[0].horas, r.meses[1].horas, r.libres]).toEqual([31, 4, 330])
+  })
+
+  it('a la vez: lo que sobra de un día es para el otro, y nunca más horas de las que hay', () => {
+    const r = planificar(base({ plan: [p('a'), p('b'), p('c'), p('d', { mes: 1 })], critica: horas({ a: 1, b: 1.5, c: 0.25, d: 40 }), ritmo: { semana: 3, finde: 3, aLaVez: 3 } }))
+    // El de enero entra el primero. Una hora cada uno; al acabar A, C entra al día siguiente
+    expect(r.todos.map((j) => textoDia(j.empieza!, 2027))).toEqual(['1 de enero', '1 de enero', '2 de enero', '1 de enero'])
+    expect(r.todos.map((j) => textoDia(j.acaba!, 2027))).toEqual(['1 de enero', '2 de enero', '2 de enero', '15 de enero'])
+    expect(r.meses[0].horas).toBeCloseTo(42.75)
+    // El que tiene mes entra ese mes: B se queda a medias y sigue cuando hay sitio
+    const q = planificar(base({ plan: [p('a'), p('b'), p('c', { mes: 2 })], critica: horas({ a: 40, b: 60, c: 5 }), ritmo: { semana: 1, finde: 1, aLaVez: 2 } }))
+    expect(q.todos.map((j) => textoDia(j.empieza!, 2027))).toEqual(['1 de enero', '1 de enero', '1 de febrero'])
+    expect(textoDia(q.todos[2].acaba!, 2027)).toBe('10 de febrero')
+    expect(q.meses[1].partes.map((x) => [x.juego.p.nombre, x.horas])).toEqual([['A', 14], ['C', 5], ['B', 9]])
+    // Con uno detrás de otro, igual; y si todos tienen mes, esperan
+    const u = planificar(base({ plan: [p('a'), p('b', { mes: 2 }), p('c', { mes: 2 })], critica: horas({ a: 100, b: 10, c: 10 }) }))
+    expect(u.todos.map((j) => [textoDia(j.empieza!, 2027), textoDia(j.acaba!, 2027)])).toEqual([['1 de enero', '30 de abril'], ['1 de febrero', '10 de febrero'], ['11 de febrero', '20 de febrero']])
+    // Lo mismo en total, vayan como vayan
+    for (const aLaVez of [1, 2, 3]) {
+      const x = planificar(base({ plan: ['a', 'b', 'c', 'd', 'e'].map((c) => p(c)), critica: horas({ a: 33.3, b: 7.1, c: 81, d: 0.4, e: 250 }), ritmo: { semana: 0.75, finde: 2.25, aLaVez } }))
+      expect(Math.max(...x.todos.map((j) => j.acaba!))).toBe(dia(2027, 11, 12))
+      expect(x.meses.reduce((n, m) => n + m.horas, 0)).toBeCloseTo(371.8)
+      for (const m of x.meses) expect(m.horas).toBeLessThanOrEqual(m.disponibles + 1e-6)
+    }
+  })
+
   it('las horas de entre semana y las del fin de semana', () => {
     // El 1 de enero de 2027 es viernes
-    const r = planificar(base({ plan: [p('a')], critica: horas({ a: 6 }), ritmo: { semana: 0, finde: 2 } }))
+    const r = planificar(base({ plan: [p('a')], critica: horas({ a: 6 }), ritmo: { semana: 0, finde: 2, aLaVez: 1 } }))
     expect([textoDia(r.todos[0].empieza!, 2027), textoDia(r.todos[0].acaba!, 2027)]).toEqual(['2 de enero', '9 de enero'])
     expect(r.meses[0].disponibles).toBe(20)
   })
@@ -43,7 +75,7 @@ describe('el reparto por meses', () => {
     expect(r.libres).toBeCloseTo(0)
     expect(r.harianFalta).toBeCloseTo(400 / 365)
     // Uno que no se acabaría nunca no se queda contando
-    expect(planificar(base({ plan: [p('a', { horas: 2000 })], ritmo: { semana: 0.25, finde: 0 } })).noCaben[0].acaba).toBeUndefined()
+    expect(planificar(base({ plan: [p('a', { horas: 2000 })], ritmo: { semana: 0.25, finde: 0, aLaVez: 1 } })).noCaben[0].acaba).toBeUndefined()
   })
 
   it('en mitad del año cuenta desde hoy, y descuenta lo jugado', () => {
@@ -58,7 +90,7 @@ describe('el reparto por meses', () => {
     const r = planificar(base({ plan: [p('a'), p('b', { horas: 5 })], fuera: [{ id: id('b'), nombre: 'Be', estado: 'jugando', horas: 9, anadido: 1, cambiado: 1 }] }))
     expect(r.sinHoras.map((j) => j.p.nombre)).toEqual(['A'])
     expect(r.meses[0].partes[0]).toMatchObject({ horas: 0, acaba: true, juego: { p: { nombre: 'Be' }, jugadas: 9 } })
-    expect(planificar(base({ plan: [p('a')], critica: horas({ a: 5 }), ritmo: { semana: 0, finde: 0 } })).noCaben).toHaveLength(1)
+    expect(planificar(base({ plan: [p('a')], critica: horas({ a: 5 }), ritmo: { semana: 0, finde: 0, aLaVez: 1 } })).noCaben).toHaveLength(1)
   })
 
   it('los terminados salen en su mes y ya no ocupan; uno que ya lo estaba se vuelve a jugar', () => {
@@ -82,7 +114,7 @@ it('el orden, el paso de año y el año que se abre', () => {
   // Entre los que no tienen mes: pasa por delante de B, no de C
   expect([x.nombre, x.orden, y.nombre, y.orden]).toEqual(['D', plan[1].orden, 'B', plan[3].orden])
   expect(mover(plan, plan[0].clave, -1, todos, 9)).toEqual([])
-  const r = planificar(base({ plan, critica: horas({ a: 500, c: 300 }) }))
+  const r = planificar(base({ plan, critica: horas({ a: 500, c: 340 }) }))
   const { poner, quitar } = pasarDeAno(r.noCaben, plan, 2028, 9)
   expect(quitar).toHaveLength(2)
   expect(poner.map((j) => [j.clave, j.mes, j.orden])).toEqual([[`2028:${id('a')}`, undefined, 1], [`2028:${id('c')}`, undefined, 2]])
@@ -95,7 +127,8 @@ it('lo que se juega de verdad y los textos', () => {
   // Del 1 al 30 de enero de 2027 hay 21 días de lunes a viernes y 9 de fin de semana
   expect(ritmoReal([s(4, 21), s(9, 18), s(31, 50)], ahora)).toEqual({ semana: 1, finde: 2 })
   expect(ritmoReal([], ahora)).toBeNull()
-  expect(ritmoValido({ semana: NaN, finde: 40 })).toEqual({ semana: 1, finde: 12 })
+  expect(ritmoValido({ semana: NaN, finde: 40 })).toEqual({ semana: 1, finde: 12, aLaVez: 2 })
+  expect([0, 2.6, 9, NaN].map((aLaVez) => ritmoValido({ aLaVez }).aLaVez)).toEqual([1, 3, 3, 2])
   expect([textoAlDia(1.25), textoAlDia(0.5), textoAlDia(2), textoAlDia(0)]).toEqual(['1 h 15 min', '30 min', '2 h', 'Nada'])
   expect([textoHorasPlan(7.5), textoHorasPlan(38.2), textoHorasPlan(0.5), textoHorasPlan(0)]).toEqual(['7,5 h', '38 h', '30 min', '0 h'])
 })

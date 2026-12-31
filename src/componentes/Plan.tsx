@@ -2,8 +2,8 @@
  * «Plan» de Estadísticas (v0.207.0, pedido por el usuario): los juegos que quiere jugar este año, de la app o de fuera, repartidos
  * por meses según lo que duran y lo que juega al día, para ver si le da tiempo. Las cuentas, en `src/lib/plan.ts`.
  */
-import { CalendarDays, Check, ChevronLeft, ChevronRight, Minus, Plus } from 'lucide-react'
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { CalendarDays, Check, ChevronDown, ChevronLeft, ChevronRight, Minus, Plus } from 'lucide-react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { listarPlan, ponerFuera, ponerPlan, type DatosCritica, type EntradaDiario, type Juego, type JuegoFuera, type JuegoPlan, type Ranura } from '../lib/almacen'
 import { cambiarAjustes, useAjustes } from '../lib/ajustes'
 import { horasDe, textoHoras } from '../lib/critica'
@@ -38,7 +38,7 @@ import { registrar } from '../lib/registro'
 import { Caratula, HojaNota } from './Diario'
 import { ElegirJuegos } from './ElegirJuegos'
 import { HojaFuera } from './Fuera'
-import { Hoja, useInterfaz } from './Interfaz'
+import { Hoja, Segmentado, useInterfaz } from './Interfaz'
 import { useOpcionesJuego } from './OpcionesJuego'
 
 interface Props {
@@ -147,6 +147,49 @@ function Fila({ juego: { p, jugadas, dura, faltan }, imagen, detalle, derecha, h
   )
 }
 
+/** La fila al editar la lista (v0.208.0, pedido por el usuario): quitarlo con un toque y cambiarle el mes, sin abrirlo */
+function FilaEditar({ juego: { p, estado }, imagen, alQuitar, alMes }: { juego: Previsto; imagen?: string; alQuitar: () => void; alMes?: () => void }) {
+  return (
+    <div className="flex items-center gap-3 py-2 pr-3 pl-1" data-testid="fila-editar">
+      <button className="grid size-11 shrink-0 place-items-center" aria-label={`Quitar ${p.nombre}`} onClick={alQuitar}>
+        <span className="grid size-6 place-items-center rounded-full bg-[#FF3B30] text-white">
+          <Minus size={16} strokeWidth={3.5} aria-hidden />
+        </span>
+      </button>
+      <Caratula sistema={p.sistema} plataforma={p.plataforma} imagen={imagen} />
+      <span className="line-clamp-2 min-w-0 flex-1 texto-16 leading-tight">{p.nombre}</span>
+      {alMes && estado === 'por jugar' && (
+        <button className="flex min-h-10 shrink-0 items-center gap-1 rounded-full bg-zinc-100 pr-2.5 pl-3.5 texto-15 font-medium text-acento dark:bg-zinc-800 dark:text-acento-oscuro" aria-label={`Mes de ${p.nombre}: ${p.mes ? MESES[p.mes - 1] : 'sin fijar'}`} onClick={alMes}>
+          {p.mes ? conMayuscula(MESES[p.mes - 1]) : 'Mes'}
+          <ChevronDown size={16} strokeWidth={2.5} aria-hidden />
+        </button>
+      )}
+    </div>
+  )
+}
+
+/** El mes en que se juega, o el que toque */
+function ElegirMes({ mes, meses, alElegir }: { mes?: number; meses: MesPlan[]; alElegir: (mes: number | undefined) => void }) {
+  const pastilla = (puesto: boolean) => `min-h-10 rounded-xl texto-15 font-medium disabled:opacity-35 ${puesto ? 'bg-acento text-white dark:bg-acento-oscuro' : 'bg-white dark:bg-zinc-900'}`
+  return (
+    <>
+      <div role="radiogroup" aria-label="Cuándo lo juegas">
+        <button role="radio" aria-checked={!mes} className={`${pastilla(!mes)} mb-2 w-full`} onClick={() => alElegir(undefined)}>
+          Cuando toque
+        </button>
+        <div className="grid grid-cols-4 gap-2">
+          {MESES_CORTOS.map((m, i) => (
+            <button key={m} role="radio" aria-checked={mes === i + 1} aria-label={conMayuscula(MESES[i])} disabled={meses[i].estado === 'pasado' && mes !== i + 1} className={pastilla(mes === i + 1)} onClick={() => alElegir(i + 1)}>
+              {m}
+            </button>
+          ))}
+        </div>
+      </div>
+      <p className="pie-grupo">{mes ? `Empieza en ${MESES[mes - 1]}, por delante de los que no tienen mes.` : 'La app lo coloca detrás del anterior.'}</p>
+    </>
+  )
+}
+
 const horasEscritas = (t: string, maximo: number): number | undefined => {
   const n = Number(t.trim().replace(',', '.'))
   return t.trim() && Number.isFinite(n) && n > 0 ? Math.min(maximo, Math.round(n * 100) / 100) || undefined : undefined
@@ -172,7 +215,6 @@ function EditorPlan({ juego: j, r, critica, plan, alGuardar, alPonerJugadas, alT
   const [llevo, setLlevo] = useState(j.jugadas ? String(j.jugadas).replace('.', ',') : '')
   const porJugar = useMemo(() => new Set(r.todos.filter((x) => x.estado === 'por jugar').map((x) => x.p.clave)), [r])
   const [antes, despues] = [mover(plan, p.clave, -1, porJugar, 0).length > 0, mover(plan, p.clave, 1, porJugar, 0).length > 0]
-  const pastilla = (puesto: boolean) => `min-h-10 rounded-xl texto-15 font-medium disabled:opacity-35 ${puesto ? 'bg-acento text-white dark:bg-acento-oscuro' : 'bg-white dark:bg-zinc-900'}`
   // Las que salen de sus datos: la historia es la de siempre, y al completo se guarda como puesta
   const deDatos: [string, number, number | undefined][] = [
     ...(critica?.historia ? [['La historia', critica.historia, undefined] as [string, number, undefined]] : []),
@@ -190,19 +232,7 @@ function EditorPlan({ juego: j, r, critica, plan, alGuardar, alPonerJugadas, alT
       {j.estado === 'por jugar' && (
         <>
           <p className="cabecera-grupo">Cuándo lo juegas</p>
-          <div role="radiogroup" aria-label="Cuándo lo juegas">
-            <button role="radio" aria-checked={!p.mes} className={`${pastilla(!p.mes)} mb-2 w-full`} onClick={() => alGuardar({ mes: undefined })}>
-              Cuando toque
-            </button>
-            <div className="grid grid-cols-4 gap-2">
-              {MESES_CORTOS.map((m, i) => (
-                <button key={m} role="radio" aria-checked={p.mes === i + 1} aria-label={conMayuscula(MESES[i])} disabled={r.meses[i].estado === 'pasado' && p.mes !== i + 1} className={pastilla(p.mes === i + 1)} onClick={() => alGuardar({ mes: i + 1 })}>
-                  {m}
-                </button>
-              ))}
-            </div>
-          </div>
-          <p className="pie-grupo">{p.mes ? `No empieza antes de ${MESES[p.mes - 1]}.` : 'La app lo coloca detrás del anterior.'}</p>
+          <ElegirMes mes={p.mes} meses={r.meses} alElegir={(mes) => alGuardar({ mes })} />
 
           <p className="cabecera-grupo mt-5">Lo que dura</p>
           <div className="lista" role="radiogroup" aria-label="Lo que dura">
@@ -330,7 +360,7 @@ function enTramos(meses: MesPlan[]): (MesPlan | MesPlan[])[] {
 }
 
 export function Plan({ juegos, fuera, critica, diario, sesiones, caratulas, ahora, alJugar, alCambiar, alCambiarCaratulas }: Props) {
-  const { avisar } = useInterfaz()
+  const { avisar, confirmar } = useInterfaz()
   const ajustes = useAjustes()
   const ritmo = useMemo(() => ritmoValido(ajustes.ritmoPlan), [ajustes.ritmoPlan])
   const [plan, setPlan] = useState<JuegoPlan[] | null>(null)
@@ -339,6 +369,10 @@ export function Plan({ juegos, fuera, critica, diario, sesiones, caratulas, ahor
   const [eligiendo, setEligiendo] = useState(false)
   const [ficha, setFicha] = useState<string | null>(null)
   const [nota, setNota] = useState<string | null>(null)
+  const [editando, setEditando] = useState(false)
+  const [moviendo, setMoviendo] = useState<string | null>(null)
+  /** Al quitar uno, el de abajo ocupa su sitio: un segundo toque sin querer se llevaría otro */
+  const ultimoQuitado = useRef(0)
   const leer = useCallback(async () => setPlan(await listarPlan()), [])
   useEffect(() => void leer(), [leer])
   const recargar = useCallback(async () => {
@@ -365,6 +399,8 @@ export function Plan({ juegos, fuera, critica, diario, sesiones, caratulas, ahor
   const esteAno = new Date(ahora).getFullYear()
   const primero = Math.min(esteAno, ...plan.map((p) => p.ano))
   const juego = r.todos.find((j) => j.p.clave === abierto) ?? null
+  const deMes = r.todos.find((j) => j.p.clave === moviendo) ?? null
+  const editar = editando && r.todos.length > 0
   const v = veredicto(r)
   const fallo = (e: unknown) => {
     registrar('error', 'No se ha podido cambiar el plan', (e as Error)?.message)
@@ -397,7 +433,34 @@ export function Plan({ juegos, fuera, critica, diario, sesiones, caratulas, ahor
       return () => ponerPlan(lista.map((j) => j.p), poner.map((p) => p.clave))
     }, `${plural(lista.length, 'juego pasado', 'juegos pasados')} a ${ano + 1}`)
   const sinTerminar = r.pasado ? r.todos.filter((j) => j.estado === 'por jugar') : r.noCaben
-  const fila = (j: Previsto, detalle: string, derecha?: string, hecho?: boolean) => <Fila key={j.p.clave} juego={j} imagen={caratulas.get(j.p.id)} detalle={detalle} derecha={derecha} hecho={hecho} alTocar={() => setAbierto(j.p.clave)} />
+  const quitar = (lista: JuegoPlan[], texto: string) =>
+    void hacer(async () => {
+      await ponerPlan([], lista.map((p) => p.clave))
+      registrar('info', 'Juegos quitados del plan', { cuantos: lista.length })
+      return () => ponerPlan(lista)
+    }, texto)
+  const fila = (j: Previsto, detalle: string, derecha?: string, hecho?: boolean) =>
+    editar ? (
+      <FilaEditar
+        key={j.p.clave}
+        juego={j}
+        imagen={caratulas.get(j.p.id)}
+        alMes={r.pasado ? undefined : () => setMoviendo(j.p.clave)}
+        alQuitar={() => {
+          if (performance.now() - ultimoQuitado.current < 350) return
+          ultimoQuitado.current = performance.now()
+          quitar([j.p], `${j.p.nombre}, quitado del plan`)
+        }}
+      />
+    ) : (
+      <Fila key={j.p.clave} juego={j} imagen={caratulas.get(j.p.id)} detalle={detalle} derecha={derecha} hecho={hecho} alTocar={() => setAbierto(j.p.clave)} />
+    )
+  /** De qué mes viene y en cuál sigue: puede quedarse a medias y no ser el de al lado */
+  const recorrido = (j: Previsto, mes: number) => {
+    const suyos = r.meses.filter((m) => m.partes.some((x) => x.juego === j)).map((m) => m.mes)
+    const [viene, sigue] = [suyos.filter((m) => m < mes).pop(), suyos.find((m) => m > mes)]
+    return { viene: viene && `viene de ${MESES[viene - 1]}`, sigue: !sigue ? 'sigue el año que viene' : sigue === mes + 1 ? 'sigue el mes que viene' : `sigue en ${MESES[sigue - 1]}` }
+  }
   const flecha = 'grid size-10 place-items-center rounded-full text-acento disabled:opacity-25 dark:text-acento-oscuro'
 
   return (
@@ -429,13 +492,20 @@ export function Plan({ juegos, fuera, critica, diario, sesiones, caratulas, ahor
         </section>
       )}
 
-      {!r.pasado && (
-        <button className="boton-lleno mb-5 w-full" data-foco-inicial onClick={() => setEligiendo(true)}>
-          Añadir juegos
-        </button>
-      )}
+      <div className="mb-5 flex gap-2">
+        {!r.pasado && (
+          <button className="boton-lleno min-w-0 flex-1" data-foco-inicial onClick={() => setEligiendo(true)}>
+            Añadir juegos
+          </button>
+        )}
+        {r.todos.length > 0 && (
+          <button className={`min-h-12 min-w-28 rounded-xl bg-white px-5 font-semibold text-acento dark:bg-zinc-900 dark:text-acento-oscuro ${r.pasado ? 'flex-1' : ''}`} aria-pressed={editar} onClick={() => setEditando(!editar)}>
+            {editar ? 'Listo' : 'Editar'}
+          </button>
+        )}
+      </div>
 
-      {!r.pasado && (
+      {!r.pasado && !editar && (
         <section className="mb-5" data-testid="plan-ritmo">
           <p className="cabecera-grupo">Cuánto juegas al día</p>
           <div className="lista">
@@ -450,6 +520,11 @@ export function Plan({ juegos, fuera, critica, diario, sesiones, caratulas, ahor
                 </button>
               </>
             )}
+            <div className="separador" />
+            <div className="px-4 py-3">
+              <p className="mb-2">Juegos a la vez</p>
+              <Segmentado etiqueta="Juegos a la vez" valor={String(ritmo.aLaVez)} opciones={[['1', 'Uno'], ['2', 'Dos'], ['3', 'Tres']]} alCambiar={(v) => ponerRitmo({ aLaVez: Number(v) })} />
+            </div>
           </div>
           <p className="pie-grupo">{real ? `En los últimos 30 días, en la app: ${textoAlDia(real.semana).toLowerCase()} al día entre semana y ${textoAlDia(real.finde).toLowerCase()} los fines de semana.` : 'Más o menos: puedes cambiarlo cuando quieras y el plan se recoloca.'}</p>
         </section>
@@ -517,7 +592,7 @@ export function Plan({ juegos, fuera, critica, diario, sesiones, caratulas, ahor
                     {(i > 0 || m.hechos.length > 0) && <div className="separador" />}
                     {fila(
                       x.juego,
-                      `${lugarDe(x.juego.p)}, ${x.acaba ? (x.juego.faltan ? `lo acabas hacia el ${new Date(x.juego.acaba!).getDate()}` : 'ya llevas lo que dura') : x.empieza ? 'lo empiezas y sigue el mes que viene' : 'sigue el mes que viene'}${x.empieza || !x.acaba ? '' : `, viene de ${MESES[(m.mes + 10) % 12]}`}`,
+                      `${lugarDe(x.juego.p)}, ${x.acaba ? (x.juego.faltan ? `lo acabas hacia el ${new Date(x.juego.acaba!).getDate()}` : 'ya llevas lo que dura') : `${x.empieza ? 'lo empiezas y ' : ''}${recorrido(x.juego, m.mes).sigue}`}${x.empieza || !x.acaba ? '' : `, ${recorrido(x.juego, m.mes).viene}`}`,
                       x.juego.faltan ? h(x.horas) : '¿Terminado?',
                     )}
                   </div>
@@ -544,7 +619,26 @@ export function Plan({ juegos, fuera, critica, diario, sesiones, caratulas, ahor
         </section>
       )}
 
-      <p className="pie-grupo mb-4">Los juegos van uno detrás de otro, en tu orden. Lo que juegas en la app se resta solo; de los de fuera, las horas jugadas que pongas en cada uno.</p>
+      {editar && (
+        <button
+          className="lista fila mb-5 justify-center text-red-600 dark:text-red-500"
+          onClick={async () => {
+            if (await confirmar({ titulo: `¿Vaciar el plan de ${ano}?`, mensaje: `Se quitan los ${r.todos.length} juegos del plan. Siguen en tu biblioteca y en tus listas.`, aceptar: 'Vaciar el plan', destructivo: true })) quitar(r.todos.map((j) => j.p), 'Plan vacío')
+          }}
+        >
+          Quitar todos
+        </button>
+      )}
+      {/* Con la lista larga, «Listo» de arriba queda lejos. Por encima del aviso con «Deshacer» */}
+      {editar && (
+        <div className="pointer-events-none sticky bottom-20 z-10 mb-4 flex justify-center">
+          <button className="boton-lleno pointer-events-auto min-w-40 shadow-lg" onClick={() => setEditando(false)}>
+            Listo
+          </button>
+        </div>
+      )}
+
+      <p className="pie-grupo mb-4">{r.todos.length > 0 && !editar ? 'Toca un juego para cambiarle el mes, las horas o el orden; con «Editar», quítalos y cámbialos de mes de un toque. ' : ''}{ritmo.aLaVez > 1 ? `Vas con ${ritmo.aLaVez === 2 ? 'dos' : 'tres'} juegos a la vez, en tu orden: las horas de cada día se reparten entre ellos y, cuando acabas uno, entra el siguiente.` : 'Los juegos van uno detrás de otro, en tu orden.'} Lo que juegas en la app se resta solo; de los de fuera, las horas jugadas que pongas en cada uno.</p>
 
       <Hoja abierta={eligiendo} alCerrar={() => setEligiendo(false)} titulo={`Juegos para ${ano}`}>
         {eligiendo && (
@@ -574,6 +668,35 @@ export function Plan({ juegos, fuera, critica, diario, sesiones, caratulas, ahor
               )
             }}
           />
+        )}
+      </Hoja>
+
+      <Hoja abierta={!!deMes} alCerrar={() => setMoviendo(null)} titulo={deMes?.p.nombre}>
+        {deMes && (
+          <div className="pb-2" data-testid="mover-de-mes">
+            <ElegirMes
+              mes={deMes.p.mes}
+              meses={r.meses}
+              alElegir={(mes) => {
+                setMoviendo(null)
+                void hacer(async () => {
+                  await guardarDelPlan(deMes.p, { mes })
+                  return () => guardarDelPlan(deMes.p, { mes: deMes.p.mes })
+                }, mes ? `${deMes.p.nombre}, en ${MESES[mes - 1]}` : `${deMes.p.nombre}, cuando toque`)
+              }}
+            />
+            <div className="lista mt-5">
+              <button
+                className="fila text-acento dark:text-acento-oscuro"
+                onClick={() => {
+                  setMoviendo(null)
+                  pasar([deMes])
+                }}
+              >
+                Pasarlo a {ano + 1}
+              </button>
+            </div>
+          </div>
         )}
       </Hoja>
 
@@ -608,10 +731,7 @@ export function Plan({ juegos, fuera, critica, diario, sesiones, caratulas, ahor
             alMover={(hacia) => void hacer(() => ponerPlan(mover(plan, juego.p.clave, hacia, new Set(r.todos.filter((x) => x.estado === 'por jugar').map((x) => x.p.clave)), Date.now())))}
             alQuitar={() => {
               setAbierto(null)
-              void hacer(async () => {
-                await ponerPlan([], [juego.p.clave])
-                return () => ponerPlan([juego.p])
-              }, 'Quitado del plan')
+              quitar([juego.p], 'Quitado del plan')
             }}
           />
         )}

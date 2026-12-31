@@ -1555,6 +1555,17 @@ test('el plan del año: se eligen juegos de la app y de fuera, se reparten por m
   await expect(page.getByTestId('plan-sin-horas')).toContainText('Tetris')
   const enero = page.getByTestId('plan-mes-1')
   await expect(enero.getByTestId('fila-plan').first()).toContainText(/Golden Sun.*Llevas 4 h de 22 h/)
+  // Dos a la vez, de partida (v0.208.0). Cuantos más a la vez, más tarda en acabarse el primero
+  const aLaVez = page.getByRole('radiogroup', { name: 'Juegos a la vez' })
+  await expect(aLaVez.getByRole('radio', { name: 'Dos' })).toBeChecked()
+  const acaba = async (n: string, frase: string) => {
+    await aLaVez.getByRole('radio', { name: n }).click()
+    await expect(plan).toContainText(frase)
+    return Number(/lo acabas hacia el (\d+)/.exec((await enero.getByTestId('fila-plan').first().textContent())!)?.[1] ?? 99)
+  }
+  const [uno, tres, dos] = [await acaba('Uno', 'uno detrás de otro'), await acaba('Tres', 'Vas con tres juegos a la vez'), await acaba('Dos', 'Vas con dos juegos a la vez')]
+  expect(uno).toBeLessThan(dos)
+  expect(dos).toBeLessThan(tres)
   await info.attach('plan', { body: await page.screenshot({ fullPage: true }), contentType: 'image/png' })
 
   // Lo que dura Tetris, a mano; Hades, para marzo y con cinco horas jugadas
@@ -1576,6 +1587,24 @@ test('el plan del año: se eligen juegos de la app y de fuera, se reparten por m
   await cerrarHoja(page)
   await expect(page.getByTestId('plan-mes-3')).toContainText('Hades')
   await expect(page.getByTestId('plan-mes-3')).toContainText('15 h')
+
+  // «Editar» (v0.208.0): de mes con un toque en la lista, y quitar con otro; las dos cosas se deshacen
+  await page.getByRole('button', { name: 'Editar', exact: true }).click()
+  await expect(plan.getByTestId('fila-plan')).toHaveCount(0)
+  await page.getByRole('button', { name: 'Mes de Hades: marzo' }).first().click()
+  await page.getByTestId('mover-de-mes').getByRole('radio', { name: 'junio' }).click()
+  await expect(page.getByTestId('mover-de-mes')).toHaveCount(0)
+  await expect(page.getByTestId('plan-mes-6')).toContainText('Hades')
+  await expect(page.getByTestId('plan-mes-3').getByText('Hades')).toHaveCount(0)
+  await info.attach('plan-editar', { body: await page.screenshot({ fullPage: true }), contentType: 'image/png' })
+  await page.getByRole('button', { name: 'Deshacer' }).click()
+  await expect(page.getByTestId('plan-mes-3')).toContainText('Hades')
+  await page.getByRole('button', { name: 'Quitar Tetris' }).first().click()
+  await expect(page.getByRole('button', { name: 'Quitar Tetris' })).toHaveCount(0)
+  await page.getByRole('button', { name: 'Deshacer' }).click()
+  await expect(page.getByRole('button', { name: 'Quitar Tetris' }).first()).toBeVisible()
+  await page.getByRole('button', { name: 'Listo', exact: true }).first().click()
+  await expect(plan.getByTestId('fila-plan').first()).toBeVisible()
 
   // Con quince minutos al día no da tiempo, y se dice cuánto haría falta
   for (let i = 0; i < 3; i++) await page.getByRole('button', { name: 'Menos, de lunes a viernes' }).click()

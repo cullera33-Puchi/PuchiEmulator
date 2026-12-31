@@ -1,5 +1,15 @@
 [
   {
+    "version": "0.208.0",
+    "fecha": "31/12/2026",
+    "cambios": [
+      "El plan del año cuenta con que juegas a varios a la vez: elige uno, dos o tres. Empieza en dos.",
+      "Nuevo botón «Editar» en el plan: quita juegos de un toque y cámbialos de mes desde la propia lista, con «Deshacer».",
+      "Si pones un mes a un juego, empieza ese mes de verdad: el que ibas jugando sin mes se queda a medias y sigue después.",
+      "Las horas de cada día se reparten entre ellos y, cuando acabas uno, entra el siguiente de tu lista."
+    ]
+  },
+  {
     "version": "0.207.0",
     "fecha": "31/12/2026",
     "cambios": [

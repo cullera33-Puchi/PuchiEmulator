@@ -1,5 +1,15 @@
 # Cambios
 
+## 0.208.0 (31/12/2026)
+
+Plan del año con varios juegos a la vez, pedido por el usuario el 31/12 («siempre voy a jugar 2 o 3 juegos a la vez»).
+
+- «Juegos a la vez» en el plan: uno, dos o tres, con dos de partida. Las horas de cada día se reparten a partes iguales entre los que están en marcha, lo que sobra al acabar uno es para los demás y su sitio lo ocupa el siguiente de la lista (`planificar`, `aLaVez` en `ritmoPlan`).
+- «Editar» en el plan, pedido por el usuario: la lista con un botón rojo para quitar cada juego de un toque y otro con su mes, que se cambia sin abrir el juego. «Quitar todos», con confirmación, y pasar uno al año siguiente. Todo con «Deshacer».
+- Un juego con mes empieza ese mes: el último de los que van sin mes se queda a medias, le deja el sitio y sigue después. Antes esperaba a que acabara el que estuviera en marcha y podía salir meses más tarde. Cada fila dice de qué mes viene y en cuál sigue.
+- El total de horas no cambia con el número de juegos a la vez; sí cuándo se empieza y se acaba cada uno.
+- Prueba de la imagen quieta en PlayStation: fallaba una de cada cinco veces por un color mal elegido en la propia prueba.
+
 ## 0.207.0 (31/12/2026)
 
 Plan de juegos de cada año y juegos de la app apuntados también fuera, pedidos por el usuario el 31/12.
