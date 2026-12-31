@@ -5,7 +5,7 @@ import { importarCopia, prepararCopia } from './copias'
 import { cambiarEstado } from './diario'
 import { anadirAlPlan, apuntarFuera, guardarDelPlan, terminarDelPlan } from './enElPlan'
 import { pasarALaApp, pendientesEnLaApp } from './pendientes'
-import { anoDelPlan, mover, pasarDeAno, planificar, ritmoReal, ritmoValido, textoAlDia, textoDia, textoHorasPlan, type DatosPlan } from './plan'
+import { anoDelPlan, leTocan, mover, pasarDeAno, planificar, ritmoReal, ritmoValido, textoAlDia, textoDia, textoHorasPlan, type DatosPlan } from './plan'
 
 const id = (c: string) => c.repeat(40)
 const dia = (a: number, m: number, d: number, h = 0) => new Date(a, m - 1, d, h).getTime()
@@ -53,6 +53,42 @@ describe('el reparto por meses', () => {
       expect(Math.max(...x.todos.map((j) => j.acaba!))).toBe(dia(2027, 11, 12))
       expect(x.meses.reduce((n, m) => n + m.horas, 0)).toBeCloseTo(371.8)
       for (const m of x.meses) expect(m.horas).toBeLessThanOrEqual(m.disponibles + 1e-6)
+    }
+  })
+
+  it('a final de mes no empieza uno para un rato: las horas son para el que ya va o se quedan libres', () => {
+    const dos = { semana: 1, finde: 1, aLaVez: 2 }
+    // A y B, media hora cada uno: A acaba el 28 y a C le tocarían 1,5 h en enero
+    const r = planificar(base({ plan: [p('a'), p('b'), p('c')], critica: horas({ a: 14, b: 40, c: 10 }), ritmo: dos }))
+    expect(r.meses[0].partes.map((x) => [x.juego.p.nombre, x.horas])).toEqual([['A', 14], ['B', 17]])
+    expect(textoDia(r.todos[2].empieza!, 2027)).toBe('1 de febrero')
+    // Con 3 h o más, sí empieza
+    expect(planificar(base({ plan: [p('a'), p('b'), p('c')], critica: horas({ a: 12.5, b: 40, c: 10 }), ritmo: dos })).meses[0].partes.map((x) => [x.juego.p.nombre, x.horas])).toEqual([['A', 12.5], ['B', 15.5], ['C', 3]])
+    // Sin otro que las aproveche, el hueco se queda libre; uno que se acaba en él sí entra
+    const s = planificar(base({ plan: [p('a'), p('b')], critica: horas({ a: 29, b: 10 }) }))
+    expect(s.meses[0]).toMatchObject({ horas: 29, disponibles: 31 })
+    expect([textoDia(s.todos[1].empieza!, 2027), s.libres]).toEqual(['1 de febrero', 326])
+    expect(planificar(base({ plan: [p('a'), p('b')], critica: horas({ a: 29, b: 2 }) })).meses[0].partes).toHaveLength(2)
+    // El que el usuario ha puesto en ese mes empieza ese mes
+    expect(planificar(base({ plan: [p('a', { mes: 1 }), p('b', { mes: 1 })], critica: horas({ a: 29, b: 10 }) })).meses[0].partes.map((x) => x.horas)).toEqual([29, 2])
+    // Lo que ya se está jugando no espera, aunque hoy sea casi final de mes, y con muy pocas horas al mes también se empieza
+    expect(planificar(base({ plan: [p('a')], critica: horas({ a: 20 }), ahora: dia(2027, 1, 30, 9) })).meses[0].partes.map((x) => x.horas)).toEqual([2])
+    expect(planificar(base({ plan: [p('a'), p('b')], critica: horas({ a: 3, b: 3 }), ritmo: { semana: 0, finde: 0.25, aLaVez: 1 } })).noCaben).toHaveLength(0)
+    expect([leTocan(10, 20, []), leTocan(10, 20, [40]), leTocan(10, 20, [1, 40]), leTocan(10, 2, [40])]).toEqual([10, 5, 4.5, 2])
+  })
+
+  it('ningún juego sin mes se queda con un rato suelto en un mes, con planes al azar', () => {
+    let s = 7
+    const azar = (n: number) => (s = (s * 1103515245 + 12345) % 2147483648) % n
+    for (let v = 0; v < 150; v++) {
+      const c = [...'abcdefghij'].slice(0, 3 + azar(8))
+      const r = planificar(base({ plan: c.map((x) => p(x, azar(3) ? {} : { mes: 1 + azar(12) })), critica: horas(Object.fromEntries(c.map((x) => [x, 1 + azar(60)]))), ritmo: { semana: 1 + azar(3) * 0.5, finde: 1 + azar(3), aLaVez: 1 + azar(3) } }))
+      for (const m of r.meses) {
+        expect(m.horas).toBeLessThan(m.disponibles + 1e-6)
+        // Solo el que se acaba, el que viene de antes o el del mes elegido
+        for (const x of m.partes) if (x.empieza && !x.acaba && !x.juego.p.mes) expect(x.horas).toBeGreaterThan(3 - 1e-6)
+      }
+      for (const j of r.todos) if (j.cabe) expect(r.meses.flatMap((m) => m.partes).reduce((n, x) => (x.juego === j ? n + x.horas : n), 0)).toBeCloseTo(j.faltan, 5)
     }
   })
 

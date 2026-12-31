@@ -1,5 +1,14 @@
 [
   {
+    "version": "0.209.0",
+    "fecha": "31/12/2026",
+    "cambios": [
+      "Plan del año: ya no te mete un juego nuevo a final de mes para rellenar 20 o 40 minutos.",
+      "Ese rato se lo queda el juego que ya llevas y, si no hay ninguno, se deja libre.",
+      "Un juego nuevo solo empieza si le tocan 3 horas o más ese mes, o si te da tiempo a acabarlo."
+    ]
+  },
+  {
     "version": "0.208.0",
     "fecha": "31/12/2026",
     "cambios": [

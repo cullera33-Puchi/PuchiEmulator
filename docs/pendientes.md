@@ -4,7 +4,7 @@ Lista viva, pedida el 31/12/2026. Lo que se confirma se quita de aquí y queda e
 
 ## Por decir
 
-- Plan del año (v0.208.0, con dos o tres juegos a la vez): si el reparto por meses le sirve y qué cambiaría.
+- Plan del año (v0.209.0, sin ratos sueltos a final de mes): si el reparto por meses ya le cuadra.
 - Juegos de la app apuntados fuera (v0.207.0): si era lo que pedía.
 - «Efecto retro»: si gusta así, o más o menos marcado (un juego de PlayStation 2 o GameCube y otro de GBA).
 - «Intermedia» y botón de disposiciones en DS y 3DS: si el tamaño y Select con la palanca derecha resultan cómodos.

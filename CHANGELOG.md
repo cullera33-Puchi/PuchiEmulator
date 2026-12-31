@@ -1,5 +1,13 @@
 # Cambios
 
+## 0.209.0 (31/12/2026)
+
+El plan del año, sin ratos sueltos, pedido por el usuario el 31/12 con una captura (Ratchet & Clank con 39 minutos en enero y nada hasta marzo).
+
+- Un juego sin mes elegido no empieza a final de mes si le tocan menos de 3 horas y no lo acaba en ellas. Esas horas son para los que ya se están jugando y, si no hay ninguno, se quedan libres (`leTocan` y `HORAS_PARA_EMPEZAR` en `src/lib/plan.ts`).
+- Siguen igual los que el usuario pone en un mes, que empiezan ese mes, y los primeros de la lista el día en que empieza el plan, que son los que está jugando. Con muy pocas horas al mes, el mínimo baja, para que alguno empiece.
+- Comprobado con 150 planes al azar: ningún juego sin mes empieza para menos de 3 horas, y las horas de cada uno siguen sumando lo que le falta.
+
 ## 0.208.0 (31/12/2026)
 
 Plan del año con varios juegos a la vez, pedido por el usuario el 31/12 («siempre voy a jugar 2 o 3 juegos a la vez»).

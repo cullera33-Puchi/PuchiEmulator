@@ -638,7 +638,7 @@ export function Plan({ juegos, fuera, critica, diario, sesiones, caratulas, ahor
         </div>
       )}
 
-      <p className="pie-grupo mb-4">{r.todos.length > 0 && !editar ? 'Toca un juego para cambiarle el mes, las horas o el orden; con «Editar», quítalos y cámbialos de mes de un toque. ' : ''}{ritmo.aLaVez > 1 ? `Vas con ${ritmo.aLaVez === 2 ? 'dos' : 'tres'} juegos a la vez, en tu orden: las horas de cada día se reparten entre ellos y, cuando acabas uno, entra el siguiente.` : 'Los juegos van uno detrás de otro, en tu orden.'} Lo que juegas en la app se resta solo; de los de fuera, las horas jugadas que pongas en cada uno.</p>
+      <p className="pie-grupo mb-4">{r.todos.length > 0 && !editar ? 'Toca un juego para cambiarle el mes, las horas o el orden; con «Editar», quítalos y cámbialos de mes de un toque. ' : ''}{ritmo.aLaVez > 1 ? `Vas con ${ritmo.aLaVez === 2 ? 'dos' : 'tres'} juegos a la vez, en tu orden: las horas de cada día se reparten entre ellos y, cuando acabas uno, entra el siguiente. A final de mes no empieza ninguno para menos de 3 horas: ese rato es para los que ya llevas.` : 'Los juegos van uno detrás de otro, en tu orden. A final de mes no empieza ninguno para menos de 3 horas.'} Lo que juegas en la app se resta solo; de los de fuera, las horas jugadas que pongas en cada uno.</p>
 
       <Hoja abierta={eligiendo} alCerrar={() => setEligiendo(false)} titulo={`Juegos para ${ano}`}>
         {eligiendo && (

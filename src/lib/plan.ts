@@ -3,7 +3,8 @@
  * por meses según lo que dura cada uno y las horas que juega al día, para ver si le da tiempo. Funciones puras. Se juegan
  * en el orden de la lista, uno, dos o tres a la vez (v0.208.0): las horas de cada día van a partes iguales y, al acabar uno, entra el
  * siguiente. El que no tiene mes se coloca solo; el que tiene uno empieza ese mes, y el
- * que iba sin mes le deja el sitio y sigue después.
+ * que iba sin mes le deja el sitio y sigue después. Uno sin mes no empieza a final de mes para jugarlo un rato: esas
+ * horas son para los que ya van y, si no hay, se quedan libres.
  */
 import type { DatosCritica, EntradaDiario, Juego, JuegoFuera, JuegoPlan } from './almacen'
 import type { SesionJuego } from './estadisticas'
@@ -19,6 +20,8 @@ const AÑOS_DE_MAS = 5
 const MINIMO = 1e-6
 /** Cuántos a la vez, como mucho. De partida, dos: el usuario siempre lleva dos o tres */
 export const MAXIMO_A_LA_VEZ = 3
+/** A final de mes no se empieza un juego al que le toquen menos de estas horas ese mes (v0.209.0, petición del usuario): quedaba con media hora suelta */
+export const HORAS_PARA_EMPEZAR = 3
 
 export interface RitmoPlan {
   /** Horas al día de lunes a viernes */
@@ -128,6 +131,23 @@ export function horasDelDia(t: number, r: HorasDia): number {
   return d === 0 || d === 6 ? r.finde : r.semana
 }
 
+/** Lo que le toca a uno que falta `suya` si `quedan` esas horas y se reparten a partes iguales con otros, que se van acabando */
+export function leTocan(quedan: number, suya: number, otros: number[]): number {
+  let [resto, cuantos] = [quedan, otros.length + 1]
+  for (const o of [...otros].sort((a, b) => a - b)) {
+    if (o >= resto / cuantos) break
+    resto -= o
+    cuantos--
+  }
+  return Math.min(suya, resto / cuantos)
+}
+
+const horasEntre = (de: number, a: number, r: HorasDia): number => {
+  let n = 0
+  for (let t = de; t < a; t = diaSiguiente(t)) n += horasDelDia(t, r)
+  return n
+}
+
 function preparar(d: DatosPlan): Previsto[] {
   const deApp = new Map(d.juegos.map((j) => [j.id, j]))
   const deFuera = new Map(d.fuera.map((j) => [j.id, j]))
@@ -166,9 +186,7 @@ export function planificar(d: DatosPlan): PlanAno {
   const pasado = hoy >= hasta
   const meses = MESES.map((_, i): MesPlan => {
     const [de, a] = [new Date(ano, i, 1).getTime(), new Date(ano, i + 1, 1).getTime()]
-    let disponibles = 0
-    for (let t = Math.max(de, hoy); t < a; t = diaSiguiente(t)) disponibles += horasDelDia(t, ritmo)
-    return { mes: i + 1, partes: [], hechos: [], horas: 0, disponibles, estado: a <= hoy ? 'pasado' : de > hoy ? 'futuro' : 'en curso' }
+    return { mes: i + 1, partes: [], hechos: [], horas: 0, disponibles: horasEntre(Math.max(de, hoy), a, ritmo), estado: a <= hoy ? 'pasado' : de > hoy ? 'futuro' : 'en curso' }
   })
 
   for (const j of todos) {
@@ -187,21 +205,33 @@ export function planificar(d: DatosPlan): PlanAno {
     const tope = new Date(ano + 1 + AÑOS_DE_MAS, 0, 1).getTime()
     /** Los que se están jugando ese día */
     const activos: typeof sinMes = []
+    /** Con pocas horas al mes, el mínimo para empezar es menor: si no, no empezaría ninguno */
+    const minimos = meses.map((_, i) => Math.min(HORAS_PARA_EMPEZAR, horasEntre(new Date(ano, i, 1).getTime(), new Date(ano, i + 1, 1).getTime(), ritmo) / ritmo.aLaVez / 4))
+    // Los que van desde hoy no esperan al mes que viene: son los que está jugando
+    let primero = true
     // Lo de un año que ya ha pasado no se reparte: no queda dónde
     for (let dia = pasado ? tope : Math.max(desde, hoy); dia < tope && (activos.length || conMes.length || sinMes.length); dia = diaSiguiente(dia)) {
       const f = new Date(dia)
       const mes = f.getFullYear() > ano ? 13 : f.getMonth() + 1
       const m = dia < hasta ? meses[f.getMonth()] : undefined
+      /** El siguiente sin mes, si le tocan bastantes horas este mes o si lo acaba */
+      const cabeEmpezar = (quedan: number) => {
+        const x = sinMes[0]
+        if (!m || primero || !x || m.partes.some((q) => q.juego === x.j)) return true
+        const suyas = leTocan(quedan + horasEntre(diaSiguiente(dia), new Date(ano, f.getMonth() + 1, 1).getTime(), ritmo), x.falta, activos.map((o) => o.falta))
+        return suyas > x.falta - MINIMO || suyas >= minimos[f.getMonth()]
+      }
       // Un día sin horas no se juega, tampoco para empezar. Las cuentas con decimales dejan restos de milésimas de segundo
       for (let quedan = horasDelDia(dia, ritmo); quedan > MINIMO; ) {
         // El que tiene mes empieza ese mes aunque ya vayan todos los que caben: el último sin mes se deja a medias y sigue después
         for (let k = activos.length - 1; k >= 0 && activos.length + conMes.filter((x) => x.j.p.mes! <= mes).length > ritmo.aLaVez; k--) if (!activos[k].j.p.mes) sinMes.unshift(...activos.splice(k, 1))
         while (activos.length < ritmo.aLaVez) {
-          const x = conMes[0]?.j.p.mes! <= mes ? conMes.shift()! : sinMes.shift()
+          const x = conMes[0]?.j.p.mes! <= mes ? conMes.shift()! : cabeEmpezar(quedan) ? sinMes.shift() : undefined
           if (!x) break
           x.j.empieza ??= dia
           activos.push(x)
         }
+        primero = false
         if (!activos.length) break
         // A partes iguales hasta que uno se acaba: lo que sobra del día es para los demás y para el siguiente
         const parte = Math.min(quedan / activos.length, ...activos.map((x) => x.falta))
