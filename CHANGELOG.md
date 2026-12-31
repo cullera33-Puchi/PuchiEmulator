@@ -1,5 +1,14 @@
 # Cambios
 
+## 0.213.0 (31/12/2026)
+
+PlayStation 2 y GameCube con menos trabajo para el procesador, sin cambiar lo que hacen: los núcleos se compilan sabiendo qué partes usan de verdad los juegos.
+
+- Los dos núcleos se han compilado con contadores, se han pasado por guardados de juegos de verdad y se han vuelto a compilar con esos apuntes (`PERFIL` en `nucleos/compilar_ps2.sh` y `nucleos/compilar_gc.sh`; cómo se hace, en `nucleos/README.md`). Los apuntes salen de los guardados del usuario y no van al repositorio.
+- Instrucciones del dibujo por imagen, contadas con capturas: entre un 4 y un 7 % menos en PlayStation 2 y entre un 5 y un 7 % menos en GameCube, también en juegos que no se usaron para los apuntes.
+- El intérprete del procesador de la PlayStation 2 va siempre aparte (`noinline`): si no, el bucle principal pasaba de 150.000 bytes y Safari no lo optimizaba.
+- La misma imagen que antes en 41 capturas (26 de PlayStation 2 y 15 de GameCube) y en 17 partidas en marcha de diez juegos.
+
 ## 0.212.0 (31/12/2026)
 
 Juegos fáciles de jugar sin mando, pedido por el usuario el 31/12: una lista de la biblioteca para pasarla a otro proyecto, que devuelve lo cómodo que es cada juego con los controles de la pantalla, y un filtro con ese dato.

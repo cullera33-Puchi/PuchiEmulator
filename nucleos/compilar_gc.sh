@@ -100,10 +100,13 @@ compilar() {
 	ls -la "$DESTINO/$nombre.js" "$DESTINO/$nombre.wasm"
 }
 DESTINO="${DESTINO:-$RAIZ/public/nucleos}"
+# Compilación guiada por el uso: PERFIL=<fichero .profdata> (v0.213.0, nucleos/README.md). Sin él, sale el mismo núcleo sin guiar
+GUIADA=""
+if [ -n "${PERFIL:-}" ]; then GUIADA=" -fprofile-use=$PERFIL -Wno-profile-instr-unprofiled -Wno-profile-instr-out-of-date -Wno-backend-plugin"; fi
 if [ "${SOLO:-}" != 2 ]; then
-	compilar "$CONSTRUCCION" dolphin "-msimd128"
+	compilar "$CONSTRUCCION" dolphin "-msimd128$GUIADA"
 fi
 # Con dos hilos: solo el de dibujo, creado al arrancar (un hilo de reserva, ya cargado)
 if [ "${SOLO:-}" != 1 ]; then
-	compilar "${CONSTRUCCION_2H:-$TRABAJO/wasm-build-2h}" dolphin2h "-pthread -msimd128" -pthread -sPTHREAD_POOL_SIZE=1
+	compilar "${CONSTRUCCION_2H:-$TRABAJO/wasm-build-2h}" dolphin2h "-pthread -msimd128$GUIADA" -pthread -sPTHREAD_POOL_SIZE=1
 fi

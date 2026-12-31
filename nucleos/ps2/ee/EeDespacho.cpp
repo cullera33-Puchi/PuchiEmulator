@@ -487,7 +487,7 @@ namespace PuchiEe
 		return b;
 	}
 
-	static void Interpreta(Bloque& b)
+	__attribute__((noinline)) static void Interpreta(Bloque& b)
 	{
 		CMIPS& c = *g_ctx;
 		auto& e = c.m_State;

@@ -553,7 +553,8 @@ namespace PuchiEe
 
 	bool g_banderasVu = false;
 
-	void Interpreta(CMIPS& c, Id id, u32 op, u32 pc)
+	//Siempre aparte: con la compilación guiada se copiaba varias veces en Bucle, que pasaba de los 100.000 bytes de Safari
+	__attribute__((noinline)) void Interpreta(CMIPS& c, Id id, u32 op, u32 pc)
 	{
 		auto& e = c.m_State;
 		const u32 rs = RS(op), rt = RT(op), rd = RD(op), sa = SA(op);

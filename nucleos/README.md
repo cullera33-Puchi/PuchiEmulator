@@ -341,6 +341,23 @@ npm run nucleos            # o: bash nucleos/compilar.sh mgba snes9x melonds fce
 
 El script descarga el núcleo en `.nucleos/` (ignorado por git), lo compila como biblioteca estática y lo enlaza con `puente.c`.
 
+### Compilación guiada por el uso (v0.213.0, PlayStation 2 y GameCube)
+
+El compilador decide mejor qué meter en línea y qué camino dejar recto si sabe qué se ejecuta de verdad. Se hace en tres pasos:
+
+1. Se compila el núcleo con contadores (`-fprofile-generate`; en PlayStation 2, `PUCHI_PERFIL_LIB` en `nucleos/ps2/CMakeLists.txt`).
+   Emscripten no trae la biblioteca que los guarda (`compiler-rt/lib/profile`): hay que compilarla del mismo commit de LLVM y quitar
+   de lo exportado los símbolos `__prof*` y `__llvm*`, que no son nombres válidos. En Dolphin, la opción solo puede ir al compilar y no
+   al configurar, porque fallarían todas las comprobaciones de CMake.
+2. Se juega un rato con varios guardados y se juntan los apuntes con `llvm-profdata merge -sparse`.
+3. Se compila otra vez con `PERFIL=<fichero>` en `compilar_ps2.sh` o `compilar_gc.sh`. El mismo fichero vale para uno y para dos hilos.
+
+El perfil sale de los guardados del usuario y no va al repositorio (solo lleva nombres de funciones y cuentas). Sin él, los scripts dan el mismo
+núcleo sin guiar, que hace lo mismo con más instrucciones. Uno viejo sirve: lo que haya cambiado va sin guiar.
+
+Lo que hay que mirar siempre después: ninguna función puede pasar de 100.000 bytes, porque Safari la dejaría en su nivel lento. Al guiarlo por
+primera vez, el intérprete del EE se copió varias veces dentro de `Bucle` (154.000 bytes); por eso `Interpreta` lleva `noinline`.
+
 ## Puente
 
 `puente.c` hace de «frontend» libretro mínimo: entorno (opciones, formato de píxel, registro), imagen convertida a RGBA, sonido por fotograma, botones como máscara de bits, partida guardada, reloj del cartucho y estados. Exporta funciones `pf_*` que usa `src/emulador/nucleo.ts`. Es el mismo para todos los núcleos. La ROM se conserva en memoria hasta `pf_descargar`: melonDS no hace copia y la vuelve a leer al reiniciar (v0.13.1). Con la tarjeta gráfica (`PF_GL`, Nintendo 64, v0.36.0) se libera al cargar, porque el núcleo copia la suya; `pf_descargar` destruye el contexto de WebGL y, si no lo hubo al cargar, no llama a `retro_deinit` (arrancaría el emulador sin la parte gráfica). Solo se recompiló el núcleo de N64: en el resto no cambia nada.

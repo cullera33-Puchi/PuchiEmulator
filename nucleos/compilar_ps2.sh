@@ -11,6 +11,7 @@
 #
 # Requisitos: Emscripten 4.0.10 activado, git, cmake y ninja.
 # Uso: nucleos/compilar_ps2.sh   (PLAY=<carpeta> para usar una copia de Play! ya descargada)
+# PERFIL=<fichero .profdata>: compilación guiada por el uso (v0.213.0, nucleos/README.md). Sin él, el mismo núcleo sin guiar
 set -euo pipefail
 
 RAIZ="$(cd "$(dirname "$0")/.." && pwd)"
@@ -40,7 +41,7 @@ git -C "$PLAY" submodule foreach -q 'git checkout -q -- .'
 patch -s -d "$PLAY" -p1 < "$RAIZ/nucleos/play_un_hilo.patch"
 
 rm -rf "$TRABAJO/ps2"
-emcmake cmake -G Ninja -DPLAY_SINGLE_THREAD=ON -DCMAKE_BUILD_TYPE=Release -DPLAY_ROOT="$PLAY" \
+emcmake cmake -G Ninja -DPLAY_SINGLE_THREAD=ON -DCMAKE_BUILD_TYPE=Release -DPLAY_ROOT="$PLAY" ${PERFIL:+-DPUCHI_PERFIL="$PERFIL"} \
 	-S "$RAIZ/nucleos/ps2" -B "$TRABAJO/ps2" >/dev/null
 cmake --build "$TRABAJO/ps2" >/dev/null
 cp "$TRABAJO/ps2/play2.js" "$RAIZ/public/nucleos/play.js"
@@ -49,7 +50,7 @@ echo "Listo: public/nucleos/play.js y play.wasm ($(du -h "$RAIZ/public/nucleos/p
 
 # Con dos hilos (-pthread en todo Play!)
 rm -rf "$TRABAJO/ps2h"
-emcmake cmake -G Ninja -DPLAY_SINGLE_THREAD=ON -DPUCHI_HILOS=ON -DCMAKE_BUILD_TYPE=Release -DPLAY_ROOT="$PLAY" \
+emcmake cmake -G Ninja -DPLAY_SINGLE_THREAD=ON -DPUCHI_HILOS=ON -DCMAKE_BUILD_TYPE=Release -DPLAY_ROOT="$PLAY" ${PERFIL:+-DPUCHI_PERFIL="$PERFIL"} \
 	-S "$RAIZ/nucleos/ps2" -B "$TRABAJO/ps2h" >/dev/null
 cmake --build "$TRABAJO/ps2h" >/dev/null
 cp "$TRABAJO/ps2h/play2h.js" "$TRABAJO/ps2h/play2h.wasm" "$RAIZ/public/nucleos/"
