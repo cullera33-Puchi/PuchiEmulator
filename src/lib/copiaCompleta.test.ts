@@ -116,10 +116,12 @@ describe('varios ficheros a la vez (v0.192.1)', () => {
     expect(texto((await leerEstado(disco.id, 'auto'))?.datos)).toEqual([5])
     expect((await leerEstado(disco.id, 'auto'))?.nombre).toBeUndefined()
     expect(await leerEstado(disco.id, '3')).toBeUndefined()
-    // De la misma salida del juego, o con la partida igual, se queda en su sitio
-    await guardarEstado({ ...auto, fecha: 9_000_000 - 5000 })
+    // Más nuevo que la partida, pero de otra (v0.220.0): al volver atrás con una copia, el juego no puede seguir en lo de después
+    await guardarEstado({ ...auto, fecha: 9_500_000 })
     await importarCopias([nueva])
-    expect(await leerEstado(disco.id, 'auto')).toBeTruthy()
+    expect(await leerEstado(disco.id, 'auto')).toBeUndefined()
+    expect(await leerEstado(disco.id, '3')).toMatchObject({ fecha: 9_500_000 })
+    // Con la partida igual, se queda en su sitio
     await guardarEstado(auto)
     await importarCopias([nueva])
     expect(await leerEstado(disco.id, 'auto')).toBeTruthy()

@@ -1,5 +1,16 @@
 [
   {
+    "version": "0.220.0",
+    "fecha": "01/01/2027",
+    "cambios": [
+      "Nintendo 3DS: los botones responden una imagen antes. Se nota en los juegos de lucha, como Super Smash Bros.",
+      "Nintendo 3DS: la palanca derecha del mando puede ser la segunda palanca de la New 3DS. Quita «Palanca derecha como lápiz» en Menú, Mando, y vuelve a abrir el juego.",
+      "Restaurar una copia o importar una partida funciona también con un juego a medias: el punto donde lo dejaste pasa a una ranura y no se pierde.",
+      "Revisión de toda la app: más de 20 fallos corregidos, en copias, sonido, carátulas y pantallas. Jugando con el mando, el sonido vuelve solo después de una llamada.",
+      "PlayStation 2: Need for Speed da mucho menos trabajo al procesador del iPhone."
+    ]
+  },
+  {
     "version": "0.219.0",
     "fecha": "01/01/2027",
     "cambios": [

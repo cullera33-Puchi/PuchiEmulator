@@ -3,6 +3,7 @@
  * deja sonar sin un gesto). Con «sonar en silencio», la sesión de audio de iOS pasa a reproducción
  * y suena aunque el interruptor de silencio esté activado.
  */
+import { registrar } from '../lib/registro'
 import { memoriaSonido } from './anilloSonido'
 import { ControlRitmo, leerAviso, Remuestreador } from './remuestreo'
 
@@ -29,6 +30,26 @@ export class Altavoz {
   private estirar = true
   /** Volumen de 0 a 1 (v0.22.0) */
   volumen = 1
+
+  /** Si tiene que sonar: entre `activar` y `pausar` */
+  private quiere = false
+
+  /** El iPhone ha parado el sonido y no lo deja seguir sin un toque (v0.220.0) */
+  alNecesitarToque?: () => void
+
+  /**
+   * Una llamada, Siri o una alarma paran el sonido sin que la app pase a segundo plano (v0.220.0). Jugando con el mando nadie toca la
+   * pantalla, así que al acabar se pide otra vez; si el iPhone no quiere, lo dice
+   */
+  private alCambiarEstado(ctx: AudioContext): void {
+    if (this.contexto !== ctx || !this.quiere || ctx.state !== 'suspended') return
+    ctx.resume().catch(() => undefined)
+    window.setTimeout(() => {
+      if (this.contexto !== ctx || !this.quiere || ctx.state !== 'suspended') return
+      registrar('aviso', 'Sonido parado por el iPhone: hace falta un toque')
+      this.alNecesitarToque?.()
+    }, 1500)
+  }
 
   /** Llamar dentro de un toque. */
   activar(sonarEnSilencio: boolean): Promise<void> {
@@ -69,10 +90,17 @@ export class Altavoz {
           this.conectar()
         })
         .catch((e) => {
-          console.warn('Sin sonido:', e)
+          // La próxima vez se empieza de nuevo (v0.220.0): antes no había sonido hasta cerrar la app, y el registro no lo decía
+          registrar('error', 'Sin sonido: no se ha podido preparar', (e as Error)?.message)
+          if (this.contexto !== ctx) return
+          ctx.close().catch(() => undefined)
+          this.contexto = this.nodo = this.listo = null
         })
+      ctx.onstatechange = () => this.alCambiarEstado(ctx)
     }
-    if (this.contexto.state !== 'running') this.contexto.resume().catch(() => undefined)
+    // Siempre (v0.220.0): justo después de pausar, el estado aún dice «running» y el sonido se quedaba parado
+    this.quiere = true
+    this.contexto.resume().catch(() => undefined)
     return this.listo ?? Promise.resolve()
   }
 
@@ -227,11 +255,13 @@ export class Altavoz {
   }
 
   pausar(): void {
+    this.quiere = false
     this.vaciar()
     this.contexto?.suspend().catch(() => undefined)
   }
 
   cerrar(): void {
+    this.quiere = false
     this.nodo?.disconnect()
     this.contexto?.close().catch(() => undefined)
     this.contexto = null

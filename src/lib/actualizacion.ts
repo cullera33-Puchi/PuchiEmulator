@@ -42,7 +42,7 @@ export function aplicarActualizacion(): void {
  * Busca una versión nueva ahora. Si la hay, se descarga y queda pendiente (sale también el aviso).
  * Espera como mucho 20 segundos a que se descargue.
  */
-export async function buscarActualizacion(): Promise<'nueva' | 'al-dia' | 'sin-conexion'> {
+export async function buscarActualizacion(): Promise<'nueva' | 'descargando' | 'al-dia' | 'sin-conexion'> {
   if (!registroSW) return 'sin-conexion'
   try {
     await registroSW.update()
@@ -55,5 +55,7 @@ export async function buscarActualizacion(): Promise<'nueva' | 'al-dia' | 'sin-c
     if (!registroSW.installing) break
     await new Promise((r) => setTimeout(r, 300))
   }
-  return pendiente || registroSW.waiting ? 'nueva' : 'al-dia'
+  if (pendiente || registroSW.waiting) return 'nueva'
+  // Con datos móviles, los núcleos nuevos tardan más (v0.220.0): decía que no había nada nuevo
+  return registroSW.installing ? 'descargando' : 'al-dia'
 }

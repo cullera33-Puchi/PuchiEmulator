@@ -2508,7 +2508,37 @@ test('un juego se pasa a iCloud con su copia comprobada y se juega sin copiarlo 
   await expect(hoja.getByText(/«prueba\.gba»/)).toBeVisible()
   await page.getByTestId('selector-descarga').setInputFiles(rom('prueba.gb'))
   await expect(hoja.getByRole('alert')).toContainText('no es el de «prueba»')
+  // Ocupada, no se deja cerrar: arrastrada hacia abajo, vuelve a su sitio (v0.220.0). Quedaba el fondo oscuro y nada más
+  await page.evaluate(() => {
+    const leer = Blob.prototype.arrayBuffer
+    const espera = new Promise<void>((r) => ((window as unknown as { seguir: () => void }).seguir = r))
+    Blob.prototype.arrayBuffer = async function () {
+      await espera
+      return leer.call(this)
+    }
+  })
   await page.getByTestId('selector-descarga').setInputFiles(rom('prueba.gba'))
+  await page.waitForTimeout(300)
+  const arrastrada = await page.evaluate(async () => {
+    const el = [...document.querySelectorAll<HTMLElement>('.hoja-capa [role="dialog"]')].at(-1)!
+    const pausa = (ms: number) => new Promise((r) => setTimeout(r, ms))
+    const toque = (tipo: string, y: number) => {
+      const t = new Touch({ identifier: 1, target: el, clientX: 180, clientY: y })
+      el.dispatchEvent(new TouchEvent(tipo, { bubbles: true, cancelable: true, touches: tipo === 'touchend' ? [] : [t], changedTouches: [t] }))
+    }
+    toque('touchstart', 300)
+    for (let y = 320; y <= 480; y += 20) {
+      toque('touchmove', y)
+      await pausa(16)
+    }
+    toque('touchend', 480)
+    const baja = el.style.transform
+    await pausa(400)
+    return { baja, despues: el.style.transform }
+  })
+  expect(arrastrada.baja).toContain('100%')
+  expect(arrastrada.despues).toBe('')
+  await page.evaluate(() => (window as unknown as { seguir: () => void }).seguir())
   await expect(hoja.getByText('Es tu juego: se lee desde Archivos')).toBeVisible()
   await hoja.getByRole('button', { name: 'Seguir donde lo dejé' }).click()
   await expect.poll(() => colorCentral(page)).toEqual([0, 0, 255])
@@ -6825,9 +6855,31 @@ test('partida como fichero: importar un .sav, arrancar con ella, exportarla y de
   const exportada = readFileSync((await d.path())!)
   expect(exportada[0]).toBe(0x5a)
   expect(exportada.length).toBe(32 * 1024)
+
+  // Con el juego ya empezado, el punto donde se dejó no se pierde: pasa a una ranura (v0.220.0)
+  await page.getByRole('button', { name: 'Importar una partida desde Archivos' }).click()
+  await page.getByTestId('selector-partida').setInputFiles({ name: 'Otra.sav', mimeType: 'application/octet-stream', buffer: sav })
+  await page.waitForTimeout(500)
+  await expect(page.getByRole('alertdialog')).toContainText('pasa a la ranura 1')
+  await page.getByRole('alertdialog').getByRole('button', { name: 'Importar' }).click()
+  await expect(page.getByText('Partida importada')).toBeVisible()
+  const ranuras = await page.evaluate(
+    () =>
+      new Promise<string[]>((r) => {
+        const p = indexedDB.open('puchiemulator')
+        p.onsuccess = () => {
+          const q = p.result.transaction('estados').objectStore('estados').getAll()
+          q.onsuccess = () => {
+            p.result.close()
+            r(q.result.map((e: { ranura: string; nombre?: string }) => `${e.ranura} ${e.nombre ?? ''}`.trim()).sort())
+          }
+        }
+      }),
+  )
+  expect(ranuras).toEqual(['1 Antes de importar la partida', 'rapida'])
 })
 
-test('almacenamiento por juego: lo que ocupa, borrar sus estados y deshacer (v0.38.0)', async ({ page }) => {
+test('almacenamiento por juego: lo que ocupa, borrar sus estados (v0.38.0; sin deshacer desde la v0.220.0)', async ({ page }) => {
   await page.goto('/')
   await anadir(page, 'prueba.gba')
   await page.getByRole('button', { name: /prueba.*Game Boy Advance/i }).click()
@@ -6850,12 +6902,12 @@ test('almacenamiento por juego: lo que ocupa, borrar sus estados y deshacer (v0.
   await page.getByRole('alertdialog').getByRole('button', { name: 'Borrar estados' }).click()
   await expect(page.getByText(/estados? borrados?/)).toBeVisible()
   await expect(fila).not.toContainText(/estado/)
-  await page.getByRole('button', { name: 'Deshacer' }).click()
-  await expect(fila).toContainText(/estado/)
+  await expect(page.getByRole('button', { name: 'Deshacer' })).toBeHidden()
 })
 
 test('almacenamiento: ROMs como ficheros, lo de los juegos quitados y liberar espacio (v0.82.0)', async ({ page, browserName }) => {
   test.skip(browserName === 'webkit', SIN_OPFS)
+  test.setTimeout(120_000)
   await page.goto('/')
   await anadir(page, 'prueba.gba')
   const id = createHash('sha1').update(readFileSync(rom('prueba.gba'))).digest('hex')
@@ -6929,7 +6981,9 @@ test('almacenamiento: ROMs como ficheros, lo de los juegos quitados y liberar es
   await fila.click()
   await page.getByRole('button', { name: 'Quitar de la biblioteca' }).click()
   await expect(page.getByText('Juego quitado. La partida se conserva')).toBeVisible()
-  expect((await donde()).fichero).toBe(0)
+  // La ROM se queda medio minuto en su sitio, para «Deshacer» sin leerla (v0.220.0), y después se va
+  expect((await donde()).fichero).toBe(32768)
+  await expect.poll(async () => (await donde()).fichero, { timeout: 45_000 }).toBe(0)
   await page.getByRole('button', { name: /^Juegos quitados/ }).click()
   await page.getByTestId('juegos-quitados').getByRole('button', { name: /prueba.*Game Boy Advance.*estado/i }).click()
   await page.waitForTimeout(500)
@@ -10093,6 +10147,29 @@ test('PlayStation 2: una espera que cuenta sus vueltas (como la de The Warriors)
   expect(registro).not.toContain('El emulador ha fallado')
 })
 
+test('PlayStation 2: una espera que lee también su pila en la memoria rápida (como la de Need for Speed) se da por pasada (v0.220.0)', async ({ page, browserName }) => {
+  test.skip(browserName === 'webkit', SIN_WEBGL_HILO)
+  test.setTimeout(120_000)
+  const rendimiento = () =>
+    page.evaluate(() => (JSON.parse(localStorage.getItem('puchiemulator-registro') ?? '[]') as { m: string; x?: string }[]).filter((e) => e.m === 'Rendimiento').pop()?.x ?? '')
+  await page.goto('/')
+  await selector(page).setInputFiles(rom('prueba-ps2-espera-rapida.iso'))
+  await entrar(page, 'PlayStation 2')
+  await page.getByRole('button', { name: /^prueba-ps2-espera-rapida, PlayStation 2/ }).click()
+  await expect(page.getByText('Cargando…')).toBeHidden({ timeout: 60_000 })
+  // Si una espera con tope no acaba en la vuelta justa, el programa se queda parado y deja de cambiar de color
+  await expect.poll(() => tono(page), { timeout: 20_000 }).toBe('verde')
+  await expect.poll(rendimiento, { timeout: 25_000 }).toContain('"esperasPuras":')
+  const r = JSON.parse(await rendimiento())
+  expect(r.detalle.esperasPuras).toBeGreaterThan(100)
+  // Sin reconocerla, el procesador de la consola va ocupado todo el tiempo
+  expect(r.detalle.eeOcupado).toBeLessThan(30)
+  // Y sale de cada espera: el fondo cambia de color en cada imagen
+  expect(r.distintasSeg).toBeGreaterThan(20)
+  const registro = await page.evaluate(() => localStorage.getItem('puchiemulator-registro') ?? '')
+  expect(registro).not.toContain('El emulador ha fallado')
+})
+
 test('PlayStation 2: un juego que no espera a la pantalla no hace imágenes de más, y con «La mitad» hace una cada dos (v0.110.0)', async ({ page, browserName }) => {
   test.skip(browserName === 'webkit', SIN_WEBGL_HILO)
   test.setTimeout(150_000)
@@ -12734,6 +12811,61 @@ test('Nintendo 3DS: la palanca derecha del mando es el lápiz, en cada disposici
     const [px] = await tocaDondeEsta()
     expect(px, opcion).toBeGreaterThan(0.55)
   }
+})
+
+test('Nintendo 3DS: sin el lápiz, la consola es una New 3DS con su segunda palanca, ZL y ZR, y los estados de una no van en la otra (v0.220.0)', async ({ page, browserName }) => {
+  test.skip(browserName === 'webkit', SIN_WEBGL_HILO)
+  test.setTimeout(150_000)
+  const { poner, ejes } = await mandoSimulado(page)
+  await page.goto('/')
+  await selector(page).setInputFiles(rom('prueba-3ds.3ds'))
+  await expect(page.getByText('Juego añadido a Nintendo 3DS')).toBeVisible({ timeout: 20_000 })
+  await entrar(page, 'Nintendo 3DS')
+  const abrir = async () => {
+    await page.getByRole('button', { name: /^prueba-3ds, Nintendo 3DS/ }).first().click()
+    await expect(page.getByText('Cargando…')).toBeHidden({ timeout: 60_000 })
+    await expect.poll(() => comprobado3ds(page), { timeout: 60_000 }).toEqual([true, true, true])
+  }
+  const es = (x: number, y: number, color: [number, number, number]) => expect.poll(async () => parecido(await abajo3ds(page, x, y), color), { timeout: 15_000 }).toBe(true)
+  const AZUL: [number, number, number] = [32, 48, 96]
+  const NARANJA: [number, number, number] = [240, 128, 32]
+  await abrir()
+  expect(parecido(await abajo3ds(page, 205, 45), AZUL)).toBe(false)
+  await page.getByRole('button', { name: 'Menú', exact: true }).click()
+  await page.getByRole('button', { name: /^Mando/ }).click()
+  await page.getByRole('switch', { name: 'Palanca derecha como lápiz' }).click()
+  await page.getByRole('button', { name: 'Volver al menú' }).click()
+  await page.getByRole('button', { name: 'Salir a la biblioteca' }).click()
+
+  // Al abrirlo otra vez, la consola es la otra: el punto donde se dejó pasa a una ranura
+  await abrir()
+  await expect(page.getByText(/Consola cambiada/)).toBeVisible()
+  await es(205, 45, AZUL)
+  await es(240, 80, NARANJA)
+  await ejes(0, 0, 1, 0)
+  await es(274, 80, NARANJA)
+  await es(240, 80, AZUL)
+  await expect(page.getByTestId('cursor-lapiz')).toBeHidden()
+  await ejes(0, 0, 0, -1)
+  await es(240, 46, NARANJA)
+  await ejes(0, 0, 0, 0)
+  await es(210, 136, [88, 88, 88])
+  await poner(6)
+  await es(210, 136, [255, 255, 255])
+  await es(236, 136, [88, 88, 88])
+  await poner(7)
+  await es(236, 136, [255, 255, 255])
+  await poner()
+
+  // El de antes no se carga aquí, y lo dice; uno de esta consola, sí
+  await page.getByRole('button', { name: 'Guardar rápido' }).click()
+  await page.getByRole('button', { name: 'Cargar rápido' }).click()
+  await expect(page.getByText('Guardado rápido cargado')).toBeVisible({ timeout: 15_000 })
+  await es(205, 45, AZUL)
+  await page.getByRole('button', { name: 'Menú', exact: true }).click()
+  await page.getByRole('button', { name: /^Estados/ }).click()
+  await page.getByRole('button', { name: /^Cargar.*Con la 3DS normal|^Cargar la ranura 1/ }).first().click()
+  await expect(page.getByText(/Ese estado es de la 3DS normal/)).toBeVisible({ timeout: 15_000 })
 })
 
 /** El color de un punto de la pantalla de la Vita (960 x 544) */

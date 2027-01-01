@@ -23,7 +23,9 @@ import { EfectoRetro } from '../componentes/EfectoRetro'
 import { conRetro, tipoRetro } from '../lib/retro'
 import { ANCHO_PANORAMICO, OPCION_PANORAMICO_GC, opcionesPanoramicoN64, panoramicoDe } from '../lib/panoramico'
 import { conMejora, OPCION_MEJORA, siempreSuave, textoImagenReal, valorMejora } from '../lib/mejora'
-import { hayEstado, modificarJuego, leerBiosDc, leerBiosPsx, leerBiosSaturn, leerJuego, leerTrucos, RANURAS_USUARIO, renombrarEstado, resumenEstados, type Ranura, type ResumenEstado } from '../lib/almacen'
+import { apartarAutos } from '../lib/apartar'
+import { esDeNew3ds, OPCION_NEW3DS } from '../lib/consola3ds'
+import { hayEstado, leerEstado, modificarJuego, leerBiosDc, leerBiosPsx, leerBiosSaturn, leerJuego, leerTrucos, RANURAS_USUARIO, renombrarEstado, resumenEstados, type Ranura, type ResumenEstado } from '../lib/almacen'
 import { cuando, plural, tamano } from '../lib/formato'
 import { capturaDibujo } from '../lib/capturaPsx'
 import { compartirFichero, compartirFicheros, enZip, partirZip, prepararEstadosPorPartes, sellarFecha } from '../lib/copias'
@@ -129,6 +131,8 @@ export function Juego({ id, reanudar, cargar, alSalir }: Props) {
   const reabriendo = useRef(false)
   /** La próxima apertura, sin el punto donde se dejó (v0.113.0) */
   const sinPunto = useRef(false)
+  // Nintendo 3DS (v0.220.0): abierta como New 3DS porque lo ha elegido el usuario
+  const new3dsAbierta = useRef(false)
   const [nombre, setNombre] = useState('')
   const [hombros, setHombros] = useState(false)
   const [cuatro, setCuatro] = useState(false)
@@ -338,7 +342,7 @@ export function Juego({ id, reanudar, cargar, alSalir }: Props) {
       setVelocidad(1)
       setCorriendo(false)
       setReapertura((n) => n + 1)
-    })
+    }).catch(() => seguirSinReabrir('sin estado'))
   }
 
   // Dibujo rápido de N64 sin imagen (v0.51.3): algunos juegos no entregan ninguna sin la emulación del
@@ -363,6 +367,7 @@ export function Juego({ id, reanudar, cargar, alSalir }: Props) {
   // Arranque
   useEffect(() => {
     let cancelado = false
+    let toque = new AbortController()
     let creada: Sesion | null = null
     // Al reabrir con otra resolución o dibujo (v0.51.2): el estado del momento (sin él, desde la v0.51.8
     // no se reabre)
@@ -409,6 +414,24 @@ export function Juego({ id, reanudar, cargar, alSalir }: Props) {
         const alAbrirAjustes = ajustesRef.current
         const c = controlesDe(alAbrirAjustes, juego.id)
         const clave = claveImagen(alAbrirAjustes, juego.id, juego.sistema, juego.serie)
+        /*
+         * Nintendo 3DS (v0.220.0): sin el lápiz en la palanca derecha, la consola es una New 3DS, que tiene segunda palanca. El punto
+         * donde se dejó con la otra no vale: pasa a una ranura y el juego empieza con su partida. Sin ranura libre, sigue con la consola
+         * de ese punto
+         */
+        let new3dsElegida = juego.sistema === 'n3ds' && !juego.new3ds && !mandoDe(alAbrirAjustes.mandos, juego.id, 'n3ds').lapiz
+        let deOtraConsola = false
+        if (juego.sistema === 'n3ds' && !juego.new3ds && desdeAutoAlAbrir && !inicial) {
+          const auto = await leerEstado(juego.id, 'auto')
+          if (auto && esDeNew3ds(auto.datos) !== new3dsElegida) {
+            if ((await apartarAutos([juego.id], new3dsElegida ? 'Con la 3DS normal' : 'Con la New 3DS')).apartados) deOtraConsola = true
+            else new3dsElegida = !new3dsElegida
+            registrar('info', 'Punto donde se dejó de otra consola', { new3ds: new3dsElegida, apartado: deOtraConsola })
+            avisar(deOtraConsola ? 'Consola cambiada: el juego empieza con su partida, y el punto donde lo dejaste está en sus estados' : 'No queda ninguna ranura libre para el punto donde lo dejaste: el juego sigue con la consola de antes')
+          }
+        }
+        if (cancelado) return
+        new3dsAbierta.current = new3dsElegida
         const abrir = (desdeAuto: boolean, estadoInicial?: ArrayBuffer) =>
           Sesion.iniciar({
             juego,
@@ -456,7 +479,7 @@ export function Juego({ id, reanudar, cargar, alSalir }: Props) {
               ...(juego.sistema === 'psp' ? opcionesPsp(c, !!juego.texturas) : {}),
               // Nintendo 3DS (v0.89.0): la resolución, las pantallas y la New 3DS en los juegos hechos para ella
               ...(juego.sistema === 'n3ds'
-                ? { ...opciones3ds(c), ...opcionesPantallas3ds(c.pantallas3ds, alAbrirAjustes.mandos[juego.id]?.principalDS ?? 'arriba'), ...(juego.new3ds ? { citra_is_new_3ds: 'New 3DS' } : {}) }
+                ? { ...opciones3ds(c), ...opcionesPantallas3ds(c.pantallas3ds, alAbrirAjustes.mandos[juego.id]?.principalDS ?? 'arriba'), ...(juego.new3ds || new3dsElegida ? { citra_is_new_3ds: 'New 3DS' } : {}), ...(new3dsElegida ? { [OPCION_NEW3DS]: 'si' } : {}) }
                 : {}),
               // Neo Geo en las pruebas (v0.53.0): la BIOS y el juego de prueba propios, con los nombres y
               // tamaños de los de verdad, desde la carpeta de romsets modificados (el núcleo no mira su contenido)
@@ -696,7 +719,7 @@ export function Juego({ id, reanudar, cargar, alSalir }: Props) {
           const ok = await conAviso('abrir con un estado', () => abierta.cargarEstado(cargar))
           if (cancelado) return
           if (ok) avisar(cargar === 'rapida' ? 'Guardado rápido cargado' : 'Estado cargado', { fn: () => void abierta.deshacerCarga() })
-          else avisar('No se ha podido cargar el estado')
+          else avisar(await porQueNoCarga(cargar))
         }
         setCargando(false)
         // Si la app ha pasado a segundo plano mientras cargaba (v0.43.2), no arranca sola: el hilo
@@ -708,15 +731,21 @@ export function Juego({ id, reanudar, cargar, alSalir }: Props) {
           // por detrás (v0.51.8)
         } else if (!dormirRef.current && !errorRef.current) await creada.jugar(ajustesRef.current.sonido, ajustesRef.current.sonarEnSilencio)
         // Abierto con el mando sin haber tocado antes la pantalla (v0.85.0): el iPhone no deja sonar
-        if (ajustesRef.current.sonido && usandoMando())
-          setTimeout(() => {
-            if (cancelado || !usandoMando() || !altavoz.esperaToque || document.visibilityState === 'hidden') return
-            registrar('info', 'Sonido a la espera de un toque')
-            avisar('Toca la pantalla una vez para oír el juego', { texto: 'Vale', fn: () => undefined })
-            const activar = () => void altavoz.activar(ajustesRef.current.sonarEnSilencio)
-            window.addEventListener('click', activar, { once: true, capture: true })
-            window.addEventListener('touchend', activar, { once: true, capture: true })
-          }, 1200)
+        const pedirToque = () => {
+          if (cancelado || !usandoMando() || !ajustesRef.current.sonido || !altavoz.esperaToque || document.visibilityState === 'hidden') return
+          registrar('info', 'Sonido a la espera de un toque')
+          avisar('Toca la pantalla una vez para oír el juego', { texto: 'Vale', fn: () => undefined })
+          // Una vez, sea cual sea el toque, y solo con este juego abierto (v0.220.0)
+          toque.abort()
+          toque = new AbortController()
+          const activar = () => {
+            toque.abort()
+            void altavoz.activar(ajustesRef.current.sonarEnSilencio)
+          }
+          for (const t of ['click', 'touchend']) window.addEventListener(t, activar, { capture: true, signal: toque.signal })
+        }
+        if (usandoMando()) setTimeout(pedirToque, 1200)
+        altavoz.alNecesitarToque = pedirToque
       } catch (e) {
         reabriendo.current = false
         registrar('error', 'No se pudo abrir el juego', (e as Error).message)
@@ -726,6 +755,8 @@ export function Juego({ id, reanudar, cargar, alSalir }: Props) {
     })()
     return () => {
       cancelado = true
+      toque.abort()
+      altavoz.alNecesitarToque = undefined
       sesion.current = null
       void creada?.cerrar()
     }
@@ -798,9 +829,18 @@ export function Juego({ id, reanudar, cargar, alSalir }: Props) {
     }
     const bajar = tecla(true)
     const subir = tecla(false)
+    // Al perder la app de vista, la tecla que se suelte ya no llega (v0.220.0)
+    const soltar = () => {
+      m = 0
+      sesion.current?.ponerBotonesTeclado(0)
+    }
     window.addEventListener('keydown', bajar)
     window.addEventListener('keyup', subir)
+    window.addEventListener('blur', soltar)
+    document.addEventListener('visibilitychange', soltar)
     return () => {
+      window.removeEventListener('blur', soltar)
+      document.removeEventListener('visibilitychange', soltar)
       window.removeEventListener('keydown', bajar)
       window.removeEventListener('keyup', subir)
     }
@@ -855,12 +895,23 @@ export function Juego({ id, reanudar, cargar, alSalir }: Props) {
     }
   }
 
+  // Nintendo 3DS (v0.220.0): un estado de la otra consola (con o sin segunda palanca) no vale en esta
+  const porQueNoCarga = async (r: Ranura): Promise<string> => {
+    if (sistema === 'n3ds') {
+      const e = await leerEstado(id, r).catch(() => null)
+      if (e && esDeNew3ds(e.datos) !== new3dsAbierta.current) {
+        return esDeNew3ds(e.datos) ? 'Ese estado es de la New 3DS: quita «Palanca derecha como lápiz» en Mando y vuelve a abrir el juego' : 'Ese estado es de la 3DS normal: activa «Palanca derecha como lápiz» en Mando y vuelve a abrir el juego'
+      }
+    }
+    return r === 'rapida' ? 'No se ha podido cargar el guardado rápido' : 'No se ha podido cargar el estado'
+  }
+
   const cargarDe = async (r: Ranura) => {
     const ok = await conAviso('cargar un estado', async () => sesion.current?.cargarEstado(r))
     if (ok) {
       avisar(`«${nombreRanura(r)}» cargado`)
       seguir()
-    } else avisar('No se ha podido cargar el estado')
+    } else avisar(await porQueNoCarga(r))
   }
 
   // Nombre de una ranura (v0.19.0): «Antes del jefe», «Tienda del pueblo»…
@@ -1016,7 +1067,7 @@ export function Juego({ id, reanudar, cargar, alSalir }: Props) {
     if (!s) return
     if (!(await conAviso('cargar rápido', () => s.cargarEstado('rapida')))) {
       // El botón solo se activa con un guardado rápido: si no carga, es que el núcleo no lo ha aceptado
-      avisar('No se ha podido cargar el guardado rápido')
+      avisar(await porQueNoCarga('rapida'))
       return
     }
     avisar('Guardado rápido cargado', { fn: () => void s.deshacerCarga() })

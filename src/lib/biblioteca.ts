@@ -3,7 +3,7 @@
  * La ROM se copia en el iPhone (IndexedDB) para no tener que elegirla cada vez; el fichero original
  * se queda donde estaba.
  */
-import { blobDeRom, borrarCaratula, borrarRom, contarEstados, ficherosDeMas, guardarBiosNeoGeo, guardarCaratula, guardarJuego, guardarNota, hayPartida, leerCaratula, leerCritica, leerJuego, leerNota, listarPlan, ponerCritica, ponerPlan, leerRomGuardada, limpiarRomsHuerfanas, listarJuegos, modificarJuego, moverRomsAFicheros, pesoDeMas, quitarJuego, type DatosCritica, type EnNube, type EstadoJuego, type Juego } from './almacen'
+import { blobDeRom, borrarCaratula, borrarRom, contarEstados, ficherosDeMas, guardarBiosNeoGeo, guardarCaratula, guardarJuego, guardarNota, hayPartida, leerCaratula, leerCritica, leerJuego, leerNota, listarPlan, ponerCritica, ponerPlan, limpiarRomsHuerfanas, listarJuegos, modificarJuego, moverRomsAFicheros, pesoDeMas, quitarJuego, type DatosCritica, type EnNube, type EstadoJuego, type Juego } from './almacen'
 import { agruparDiscos, baseGc, borrarCarpetaDisco, conForma, copiarDisco, copiarJuegoVita, copiarPlanJuntar, discoEnZip, discosQueFaltan, ficheroDelDisco, ficherosDelDisco, formaDelDisco, formaDelGrupo, limpiarDiscosHuerfanos, limpiarSobrasDeDiscos, listaDeDiscos, numeroDeDisco, numeroGc, numerosDeDisco, planJuntar, seLeeEntero, sumaDeDisco, type Disco, type GrupoDisco } from './discos'
 import { reconocerDiscoGc } from './discoGc'
 import { abrirJuegoVita, motivoNoListo } from './juegoVita'
@@ -670,13 +670,19 @@ const MS_DISCO_QUITADO = 30_000
  * usuario): es la que enseñan las estadísticas y el diario de un juego que ya no está, y pesa unos 40 KB.
  */
 export async function quitarDeLaBiblioteca(j: Juego): Promise<() => Promise<void>> {
-  const [rom, caratula] = await Promise.all([leerRomGuardada(j.id), leerCaratula(j.id)])
-  await quitarJuego(j.id)
+  // La ROM se queda medio minuto en su sitio, como los discos (v0.220.0): leída para «Deshacer», una de DS son hasta 512 MB en la memoria
+  const caratula = await leerCaratula(j.id)
+  await quitarJuego(j.id, true)
   devolver(j.id)
   registrar('info', 'Juego quitado de la biblioteca')
   // El disco se borra cuando ya no se puede deshacer (v0.43.2): antes ocupaba sus cientos de megas
   // hasta volver a abrir la app, y quitar un juego para hacer sitio no hacía sitio
   const carpeta = j.disco?.carpeta
+  setTimeout(() => {
+    void leerJuego(j.id)
+      .then((sigue) => (sigue && !sigue.enNube ? undefined : borrarRom(j.id)))
+      .catch(() => undefined)
+  }, MS_DISCO_QUITADO)
   if (carpeta) {
     setTimeout(() => {
       void listarJuegos()
@@ -689,7 +695,7 @@ export async function quitarDeLaBiblioteca(j: Juego): Promise<() => Promise<void
     }, MS_DISCO_QUITADO)
   }
   return async () => {
-    if (rom || j.disco || j.enNube) await guardarJuego(j, rom)
+    await guardarJuego(j)
     if (caratula) await guardarCaratula(caratula)
     registrar('info', 'Quitar juego deshecho')
   }

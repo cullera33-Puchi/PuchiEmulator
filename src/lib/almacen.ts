@@ -368,10 +368,33 @@ function borrarBase(nombre: NombreBase): Promise<boolean> {
   })
 }
 
+/** El nombre de la base buena la última vez (v0.220.0) */
+const CLAVE_BASE = 'puchiemulator-base-buena'
+
+function apuntarBase(nombre: string): void {
+  try {
+    localStorage.setItem(CLAVE_BASE, nombre)
+  } catch {
+    // sin localStorage
+  }
+}
+
+/**
+ * Si Safari no dice qué bases hay, o dice que ninguna, vale la de la última vez (v0.220.0): tras «Liberar espacio» los datos pueden estar
+ * en la segunda, y con la primera la app salía vacía y lo guardado en esa sesión se perdía
+ */
 async function basesQueHay(): Promise<NombreBase[]> {
+  let hay: NombreBase[] = []
   try {
     const nombres = (await indexedDB.databases()).map((b) => b.name)
-    return NOMBRES.filter((n) => nombres.includes(n))
+    hay = NOMBRES.filter((n) => nombres.includes(n))
+  } catch {
+    // no lo dice
+  }
+  if (hay.length) return hay
+  try {
+    const ultima = localStorage.getItem(CLAVE_BASE)
+    return NOMBRES.filter((n) => n === ultima)
   } catch {
     return []
   }
@@ -425,6 +448,7 @@ async function abrirLaBuena(): Promise<IDBDatabase> {
     if (permiso) void borrarBase(NOMBRES[1 - buena])
     bd = dos[buena]
   }
+  apuntarBase(bd.name)
   // Si otra pestaña abre una versión nueva, se cierra esta conexión para no bloquearla
   bd.onversionchange = () => {
     bd.close()
@@ -717,18 +741,25 @@ export async function borrarRom(id: string): Promise<void> {
   await borrarRomFichero(id).catch(() => undefined)
 }
 
-/** Quita el juego y su ROM de la biblioteca. La partida y los estados se conservan. */
-export async function quitarJuego(id: string): Promise<void> {
+/**
+ * Quita el juego y su ROM de la biblioteca. La partida y los estados se conservan. Con `dejarRom` (v0.220.0), la ROM se queda para
+ * «Deshacer» y la borra quien lo llama
+ */
+export async function quitarJuego(id: string, dejarRom = false): Promise<void> {
   const bd = await abrir()
   const tx = bd.transaction(['juegos', 'roms'], 'readwrite')
   tx.objectStore('juegos').delete(id)
-  tx.objectStore('roms').delete(id)
+  if (!dejarRom) tx.objectStore('roms').delete(id)
   tx.objectStore('roms').delete(claveSombreadores(id))
   await terminar(tx)
-  await borrarRomFichero(id).catch(() => undefined)
+  if (!dejarRom) await borrarRomFichero(id).catch(() => undefined)
 }
 
 /* ---- Carátulas ---- */
+
+/** Sube con cada cambio de las carátulas (v0.220.0): con la misma cuenta, no hay que volver a leerlas */
+let cambiosCaratulas = 0
+export const versionCaratulas = (): number => cambiosCaratulas
 
 export function listarCaratulas(): Promise<Caratula[]> {
   return todos<Caratula>('caratulas')
@@ -738,8 +769,9 @@ export function leerCaratula(id: string): Promise<Caratula | undefined> {
   return leer<Caratula>('caratulas', id)
 }
 
-export function guardarCaratula(c: Caratula): Promise<void> {
-  return poner('caratulas', c)
+export async function guardarCaratula(c: Caratula): Promise<void> {
+  await poner('caratulas', c)
+  cambiosCaratulas++
 }
 
 /** Pone una carátula solo si el juego no tiene: la que haya puesto el usuario mientras se buscaba otra se queda (v0.192.0) */
@@ -755,6 +787,7 @@ export async function guardarCaratulaSiFalta(c: Caratula): Promise<boolean> {
     almacen.put(c)
   }
   await terminar(tx)
+  cambiosCaratulas++
   return puesta
 }
 
@@ -766,6 +799,7 @@ export async function borrarCaratulaSiEs(id: string, fecha: number): Promise<voi
   const p = almacen.get(id)
   p.onsuccess = () => void ((p.result as Caratula | undefined)?.fecha === fecha && almacen.delete(id))
   await terminar(tx)
+  cambiosCaratulas++
 }
 
 export async function borrarCaratula(id: string): Promise<void> {
@@ -773,6 +807,7 @@ export async function borrarCaratula(id: string): Promise<void> {
   const tx = bd.transaction('caratulas', 'readwrite')
   tx.objectStore('caratulas').delete(id)
   await terminar(tx)
+  cambiosCaratulas++
 }
 
 /* ---- Sesiones de juego (tiempo jugado) ---- */
@@ -792,15 +827,27 @@ export async function guardarSesionJuego(s: SesionJuego): Promise<number> {
 }
 
 /** Añade sesiones de una copia sin repetir las que ya están (mismo juego y misma hora de inicio). */
-export async function importarSesiones(sesiones: SesionJuego[]): Promise<number> {
+export async function importarSesiones(sesiones: SesionJuego[]): Promise<number[]> {
   const existentes = new Set((await listarSesiones()).map((s) => `${s.juegoId}:${s.inicio}`))
   const nuevas = sesiones.filter((s) => !existentes.has(`${s.juegoId}:${s.inicio}`))
-  if (!nuevas.length) return 0
+  if (!nuevas.length) return []
   const bd = await abrir()
   const tx = bd.transaction('sesiones', 'readwrite')
-  for (const { id: _id, ...s } of nuevas) tx.objectStore('sesiones').add(s)
+  const puestas: number[] = []
+  for (const { id: _id, ...s } of nuevas) {
+    const p = tx.objectStore('sesiones').add(s)
+    p.onsuccess = () => puestas.push(p.result as number)
+  }
   await terminar(tx)
-  return nuevas.length
+  return puestas
+}
+
+/** Quita las partidas jugadas que puso una copia («Deshacer», v0.220.0) */
+export async function borrarSesiones(ids: number[]): Promise<void> {
+  if (!ids.length) return
+  const tx = (await abrir()).transaction('sesiones', 'readwrite')
+  for (const id of ids) tx.objectStore('sesiones').delete(id)
+  await terminar(tx)
 }
 
 /* ---- Partidas ---- */
@@ -1033,13 +1080,17 @@ export async function ocupacionGuardada(): Promise<Map<string, { estados: number
 }
 
 /** Borra los estados de un juego (la partida no) y los devuelve, para «Deshacer» (v0.38.0). */
-export async function borrarEstadosDe(id: string): Promise<Estado[]> {
-  const estados = await estadosDe(id)
-  const bd = await abrir()
-  const tx = bd.transaction('estados', 'readwrite')
-  for (const e of estados) tx.objectStore('estados').delete(e.clave)
+export async function borrarEstadosDe(id: string): Promise<number> {
+  const tx = (await abrir()).transaction('estados', 'readwrite')
+  let cuantos = 0
+  // Solo las claves (v0.220.0): leídos enteros para «Deshacer» podían pasar de 400 MB, y Safari cerraba la app
+  const claves = tx.objectStore('estados').index('id').getAllKeys(IDBKeyRange.only(id))
+  claves.onsuccess = () => {
+    cuantos = claves.result.length
+    claves.result.forEach((k) => tx.objectStore('estados').delete(k))
+  }
   await terminar(tx)
-  return estados
+  return cuantos
 }
 
 /** Borra solo la partida de un juego, sin sus estados («Deshacer» al importar una, v0.38.0). */
@@ -1372,6 +1423,7 @@ export async function liberarEspacio(alProgreso?: (hechos: number, total: number
         tx.objectStore('roms').put({ completa: true, n } satisfies Marca, CLAVE_MARCA)
         await terminar(tx)
         completa = true
+        apuntarBase(destino)
         alProgreso?.(claves.length, claves.length)
       } finally {
         de.close()

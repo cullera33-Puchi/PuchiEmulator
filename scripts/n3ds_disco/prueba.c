@@ -179,6 +179,7 @@ int main(void) {
 	const bool bien = cuentas(), habia = hay;
 	static const u32 TECLAS[12] = {KEY_A, KEY_B, KEY_X, KEY_Y, KEY_L, KEY_R, KEY_START, KEY_SELECT, KEY_DUP, KEY_DDOWN, KEY_DLEFT, KEY_DRIGHT};
 	u32 foto = 0, suma = 0;
+	bool nueva = false; APT_CheckNew3DS(&nueva);
 	while (aptMainLoop()) {
 		hidScanInput();
 		u32 t = hidKeysHeld(); circlePosition c; touchPosition toque; hidCircleRead(&c); hidTouchRead(&toque);
@@ -192,6 +193,12 @@ int main(void) {
 		C3D_RenderTargetClear(abajo, C3D_CLEAR_ALL, 0x403020FF, 0); C3D_FrameDrawOn(abajo); modo_plano(320);
 		for (int i = 0; i < 12; i++) cuadro(8 + 26 * i, 8, 20, 20, 0.5f, t & TECLAS[i] ? 0xFFFFFFFF : 0x585858FF);
 		cuadro(8, 40, 80, 80, 0.4f, 0x202020FF); cuadro(8 + 34 + c.dx * 34.f / 156, 40 + 34 - c.dy * 34.f / 156, 12, 12, 0.5f, 0xF0D020FF);
+		// La segunda palanca y ZL y ZR de la New 3DS (v0.220.0): un recuadro azul si la consola lo es, con su cuadro naranja, y dos botones
+		if (nueva) {
+			circlePosition p; irrstCstickRead(&p);
+			cuadro(200, 40, 80, 80, 0.4f, 0x203060FF); cuadro(200 + 34 + p.dx * 34.f / 156, 40 + 34 - p.dy * 34.f / 156, 12, 12, 0.5f, 0xF08020FF);
+			cuadro(200, 126, 20, 20, 0.5f, t & KEY_ZL ? 0xFFFFFFFF : 0x585858FF); cuadro(226, 126, 20, 20, 0.5f, t & KEY_ZR ? 0xFFFFFFFF : 0x585858FF);
+		}
 		for (u32 i = 0; i < cuenta % 10; i++) cuadro(8 + 26 * i, 200, 18, 18, 0.5f, 0x20C0D0FF);
 		cuadro(0, 232, 320, 8, 0.4f, habia ? 0x2060E0FF : 0x804010FF);
 		if (t & KEY_TOUCH) cuadro(toque.px - 7, toque.py - 7, 14, 14, 0.8f, 0xE020C0FF);

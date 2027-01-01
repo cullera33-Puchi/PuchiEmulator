@@ -6,6 +6,7 @@
  * pueden ocupar medio mega cada uno.
  */
 import { listarPartidas, sustituirPartidas, terminar, type Partida } from './almacen'
+import { apartarAutos, mismosBytes } from './apartar'
 import { registrar } from './registro'
 
 export interface MetaCopia {
@@ -138,15 +139,34 @@ export async function copiaDiaria(): Promise<void> {
   }
 }
 
-/** Restaura una copia: sustituye todas las partidas. Devuelve las de antes, para deshacer. */
-export async function restaurarCopia(fecha: string): Promise<{ antes: Partida[]; restauradas: number }> {
+/**
+ * Restaura una copia: sustituye todas las partidas. El punto donde se dejó cada juego cuya partida cambia se aparta a una ranura libre
+ * (v0.220.0): llevaba dentro la de antes, y al abrir el juego la volvía a poner. Devuelve cómo deshacerlo
+ */
+export async function restaurarCopia(fecha: string): Promise<{ restauradas: number; apartados: number; sinSitio: number; deshacer: () => Promise<void> }> {
   const copia = await leerCopia(fecha)
   if (!copia) throw new Error('La copia ya no existe')
   const antes = await listarPartidas()
   await crearCopia('previa')
-  await sustituirPartidas(copia.partidas)
-  registrar('info', 'Copia de seguridad restaurada', { partidas: copia.partidas.length })
-  return { antes, restauradas: copia.partidas.length }
+  const tenia = new Map(antes.map((p) => [p.id, p.datos]))
+  const cambian = copia.partidas.filter((p) => !mismosBytes(tenia.get(p.id), p.datos)).map((p) => p.id)
+  const r = await apartarAutos(cambian, 'Antes de restaurar la copia')
+  try {
+    await sustituirPartidas(copia.partidas)
+  } catch (e) {
+    await r.deshacer()
+    throw e
+  }
+  registrar('info', 'Copia de seguridad restaurada', { partidas: copia.partidas.length, apartados: r.apartados, sinSitio: r.sinSitio.length })
+  return {
+    restauradas: copia.partidas.length,
+    apartados: r.apartados,
+    sinSitio: r.sinSitio.length,
+    deshacer: async () => {
+      await sustituirPartidas(antes)
+      await r.deshacer()
+    },
+  }
 }
 
 export async function borrarCopia(fecha: string): Promise<void> {

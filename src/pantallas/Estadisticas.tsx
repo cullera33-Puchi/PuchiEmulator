@@ -14,7 +14,8 @@ import { Segmentado } from '../componentes/Interfaz'
 import { Explorar } from '../componentes/Explorar'
 import { Plan } from '../componentes/Plan'
 import { Resumen } from '../componentes/Resumen'
-import { listarCaratulas, listarCritica, listarDiario, listarFuera, listarJuegos, listarSesiones, type DatosCritica, type EntradaDiario, type Juego, type JuegoFuera, type Ranura } from '../lib/almacen'
+import { direccionesDeCaratulas, direccionesLeidas } from '../lib/urlsCaratulas'
+import { listarCritica, listarDiario, listarFuera, listarJuegos, listarSesiones, type DatosCritica, type EntradaDiario, type Juego, type JuegoFuera, type Ranura } from '../lib/almacen'
 import {
   columnas,
   delPeriodo,
@@ -62,7 +63,7 @@ export function Estadisticas({ alJugar, alVolver }: { alJugar: (juego: Juego, re
   const pantalla = useRef<HTMLDivElement>(null)
   useVolverDeslizando(pantalla, alVolver)
   const [sesiones, setSesiones] = useState<SesionJuego[] | null>(null)
-  const [caratulas, setCaratulas] = useState<Map<string, string>>(new Map())
+  const [caratulas, setCaratulas] = useState<Map<string, string>>(direccionesLeidas)
   const [juegos, setJuegos] = useState<Juego[]>([])
   const [diario, setDiario] = useState<EntradaDiario[]>([])
   const [fuera, setFuera] = useState<JuegoFuera[]>([])
@@ -73,16 +74,13 @@ export function Estadisticas({ alJugar, alVolver }: { alJugar: (juego: Juego, re
   const [ahora, setAhora] = useState(Date.now)
 
   const cargar = useCallback(async () => {
-    const [s, c, j, dia, f, cr] = await Promise.all([listarSesiones(), listarCaratulas(), listarJuegos(), listarDiario(), listarFuera(), listarCritica()])
+    const [s, c, j, dia, f, cr] = await Promise.all([listarSesiones(), direccionesDeCaratulas(), listarJuegos(), listarDiario(), listarFuera(), listarCritica()])
     setSesiones(s)
     setCritica(cr)
     setJuegos(j)
     setDiario(dia)
     setFuera(f)
-    setCaratulas((antes) => {
-      antes.forEach((u) => URL.revokeObjectURL(u))
-      return new Map(c.map((x) => [x.id, URL.createObjectURL(new Blob([x.datos], { type: 'image/jpeg' }))]))
-    })
+    setCaratulas(c)
   }, [])
 
   useEffect(() => {

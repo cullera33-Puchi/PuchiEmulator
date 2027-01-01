@@ -15,6 +15,7 @@ import { diferencia, enLetras, esNegra, luz, reducir, VigiaDibujo, type RemedioD
 import { comprimirCaptura } from './capturaDibujo'
 import { PackPsx } from './packPsx'
 import type { SumasPsx } from './texturasPsx'
+import { conPie3ds, OPCION_NEW3DS, sinPie3ds } from '../lib/consola3ds'
 import { OPCION_ESCALA_PSX, OPCION_HILO_DIBUJO, OPCION_TRADUCTOR_N64, OPCION_TRADUCTOR_NDS } from '../lib/resolucion'
 import { leerMejora, OPCION_MEJORA } from '../lib/mejora'
 import { romsetNeoGeo, type NombreNucleo } from '../lib/sistemas'
@@ -789,6 +790,10 @@ export class Nucleo {
   }
 
   opcion(clave: string, valor: string): void {
+    if (clave === OPCION_NEW3DS) {
+      this.new3dsElegida = valor === 'si'
+      return
+    }
     // Nintendo 64 (v0.143.0) y Nintendo DS (v0.158.0): traducir el código del juego, también en marcha. Al abrir se manda dos veces: solo si cambia,
     // porque el núcleo olvida lo que ya había traducido
     if (clave === OPCION_TRADUCTOR_N64 || clave === OPCION_TRADUCTOR_NDS) {
@@ -1916,6 +1921,9 @@ export class Nucleo {
     if (reloj && rtc) reloj.set(rtc.subarray(0, reloj.length))
   }
 
+  /** Nintendo 3DS abierta como New 3DS porque lo ha elegido el usuario (v0.220.0) */
+  private new3dsElegida = false
+
   guardarEstado(): Uint8Array | null {
     const tam = this.m._pf_estado_tam()
     if (!tam) return null
@@ -1928,6 +1936,7 @@ export class Nucleo {
       // Dreamcast (v0.87.0) y PSP (v0.88.0): unos 40 MB, casi todo ceros en muchos momentos
       if (ESTADO_COMPRIMIDO.includes(this.nombre)) return comprimirEstado(this.m.HEAPU8.subarray(p, p + tam))
       const estado = this.m.HEAPU8.subarray(p, p + tam)
+      if (this.new3dsElegida) return conPie3ds(estado)
       return this.nombre === 'psx' ? conEnvios(estado, this.enviosPsx()) : estado.slice()
     } finally {
       this.m._free(p)
@@ -1944,6 +1953,8 @@ export class Nucleo {
 
   cargarEstado(comprimido: Uint8Array): boolean {
     let datos = ESTADO_COMPRIMIDO.includes(this.nombre) ? descomprimirEstado(comprimido) : comprimido
+    // El de la otra consola no vale (v0.220.0): tiene otra memoria
+    if (datos && this.nombre === 'azahar') datos = sinPie3ds(datos, this.new3dsElegida)
     if (!datos) return false
     if (this.nombre === 'psx') {
       const { estado, envios } = sinEnvios(datos)

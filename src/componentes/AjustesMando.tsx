@@ -198,7 +198,11 @@ export function AjustesMando({ juego, alEditar }: { juego?: { id: string; sistem
       {conLapiz(juego.sistema) && (
         <p className="pie-grupo mb-4">
           Mueve la palanca derecha y sale un cursor en la pantalla táctil; toca con el gatillo derecho o pulsando la palanca, y mantén para arrastrar. A los pocos segundos de no usarlo se va, y esos botones vuelven a hacer lo de siempre.
-          {juego.sistema === 'n3ds' && ' Quítalo en los juegos que usan la palanca C.'}
+        </p>
+      )}
+      {juego.sistema === 'n3ds' && (
+        <p className="pie-grupo mb-4">
+          Algunos juegos usan la segunda palanca de la New 3DS, como Super Smash Bros. y Majora’s Mask 3D. Para usarla en este, quita el lápiz y vuelve a abrir el juego: la palanca derecha pasa a ser la palanca C, y los gatillos, ZL y ZR. Guarda antes dentro del juego, porque los estados de una 3DS no valen en la otra: el punto donde lo dejaste pasa a una ranura y se empieza con tu partida.
         </p>
       )}
     </>

@@ -1,5 +1,28 @@
 # Cambios
 
+## 0.220.0 (01/01/2027)
+
+Revisión de toda la app (sin los emuladores), pedida por el usuario el 1/1 porque él no sabe ver los fallos: tres revisiones independientes, de las copias y los datos, de la partida en marcha y de las pantallas. Un fallo serio y unos 25 menores; corregidos todos menos uno, que no compensa (el código de la app va en un solo fichero). Además, las esperas inútiles de PlayStation 2, lo último de rendimiento antes de esperar a sus registros.
+
+- **Restaurar una copia de este iPhone no servía si el juego tenía el punto donde se dejó**: ese punto lleva dentro la partida de antes y, al abrir el juego, la volvía a poner y la guardaba encima. Ahora pasa a una ranura libre, con su nombre (`src/lib/apartar.ts`), y vuelve con «Deshacer». Lo mismo al recuperar desde Archivos una copia antigua que no trae ese punto.
+- Importar un .sav borraba el punto donde se dejó: ahora pasa a una ranura libre, y la pregunta lo dice.
+- Tras «Liberar espacio», si Safari no decía qué bases de datos hay, la app podía salir vacía y lo guardado en esa sesión se perdía: se recuerda cuál es la buena (`puchiemulator-base-buena`).
+- «Deshacer» al recuperar una copia quita también el tiempo jugado que puso.
+- La copia del día se ofrece también si solo han cambiado comentarios, notas del diario o lo pegado del chat.
+- «Borrar los estados guardados» de un juego ya no los lee enteros (podían pasar de 400 MB y cerrar la app); a cambio, no se puede deshacer, y lo avisa antes. Quitar un juego de cartucho tampoco lee su ROM: se queda medio minuto en su sitio.
+- Un estado que llegaba tarde al cambiar una opción que reabre el juego se quedaba como el punto donde se dejó, y los siguientes guardados automáticos repetían ese.
+- Con el núcleo colgado, al salir del juego su hilo se quedaba vivo con toda la memoria, y el siguiente juego lo reutilizaba o se abría con dos consolas a la vez. Se da por lento a los 6 segundos y se termina a los 20.
+- Sonido: pausar y seguir en el mismo momento dejaba el juego mudo; tras una llamada, Siri o una alarma, jugando con el mando, la app lo pide otra vez y, si el iPhone no quiere, lo dice; y si no se puede preparar, se vuelve a intentar y queda en el registro.
+- Una hoja que está trabajando (copiar un juego desde iCloud) y se arrastra hacia abajo vuelve a su sitio: quedaba el fondo oscuro y nada más, como si la app se hubiera colgado.
+- Carátulas: una sola dirección por imagen para toda la app, que solo se vuelve a leer si cambia alguna (`direccionesDeCaratulas`). Cada biblioteca y Estadísticas creaban las suyas y no las soltaban al salir, así que la memoria crecía con cada paseo; y parpadeaban al cambiar un favorito o una nota.
+- Al abrir la app ya no se ven un momento las consolas como vacías, y buscar en la biblioteca no rehace la lista con cada letra.
+- Al elegir una carátula a mano, las que son enlace a otra edición se ven (salían en blanco), y una búsqueda lenta no pisa a la siguiente.
+- «Buscar actualización» dice si la versión nueva se está descargando: con datos móviles decía que ya se tenía la última.
+- Con el mando, el primer toque tras mantener pulsada una carátula ya no se pierde; y una tecla pulsada al dejar la app no se queda pegada.
+- PlayStation 2: las esperas que leen la pila en la memoria rápida de la consola también se dan por pasadas (`EeEspera.h`). Need for Speed: Most Wanted espera así: en sus guardados, el procesador de la consola pasa de ir ocupado el 100 % del tiempo al 55 %, con la misma imagen. Contado aquí, sin medir en el iPhone. Prueba nueva: `prueba-ps2-espera-rapida.iso`.
+- Nintendo 3DS: lo que se pulsa llega al juego en la misma imagen (`PuchiMando` y `RestartPadUpdates` al empezar `retro_run`). Azahar leía el mando al final de cada imagen y la app le da los botones nuevos al empezar la siguiente, así que los juegos que miran el mando nada más empezar iban siempre una imagen por detrás. Medido con un combate de Super Smash Bros. del usuario: el primer cambio en la pantalla pasa de la tercera imagen a la segunda (unos 17 ms menos) con todos los botones y la palanca. `puchi_ajuste(14, 0)` vuelve a lo de antes.
+- Nintendo 3DS: con «Palanca derecha como lápiz» quitado, el juego se abre como una New 3DS, que es la que tiene segunda palanca, ZL y ZR (`src/lib/consola3ds.ts`). Hasta ahora la app mandaba esa palanca, pero la consola decía que no la tenía y los juegos no la miraban. Los estados de una consola no valen en la otra (la memoria es el doble): llevan un pie que lo dice, la app no los carga y lo explica, y al cambiar, el punto donde se dejó pasa a una ranura y se empieza con la partida del juego. El programa de prueba pinta la palanca y los dos botones.
+
 ## 0.219.0 (01/01/2027)
 
 Con los registros del usuario del 1/1: The Warriors y Jak and Daxter (PlayStation 2), Ratchet & Clank (PSP) y Persona 4 Golden (PS Vita).

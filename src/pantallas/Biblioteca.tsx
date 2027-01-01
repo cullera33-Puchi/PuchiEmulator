@@ -8,7 +8,7 @@
  * sus opciones (`useOpcionesJuego`, las mismas que en el inicio desde la v0.86.0).
  */
 import { ArrowUpDown, Check, ChevronLeft, ChevronRight, Ellipsis, Gamepad2, Images, LayoutGrid, List, Plus, Search, Star, X } from 'lucide-react'
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useDeferredValue, useEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { DatosCortos } from '../componentes/Critica'
 import { useAnadirJuegos } from '../componentes/AnadirJuegos'
@@ -22,7 +22,8 @@ import { useTexturasHd } from '../componentes/TexturasHd'
 import { admiteParches, consolaDePack } from '../lib/packsTexturas'
 import { altavoz } from '../emulador/audio'
 import { cambiarAjustes, leerAjustes, useAjustes } from '../lib/ajustes'
-import { hayEstado, listarCaratulas, listarCritica, listarDiario, listarJuegos, listarSesiones, type DatosCritica, type EstadoJuego, type Juego, type Ranura } from '../lib/almacen'
+import { direccionesDeCaratulas, direccionesLeidas } from '../lib/urlsCaratulas'
+import { hayEstado, listarCritica, listarDiario, listarJuegos, listarSesiones, type DatosCritica, type EstadoJuego, type Juego, type Ranura } from '../lib/almacen'
 import { buscarDiscosSueltos, conNumerosGc, ESTADOS, estadoDe, juegosJugados, juntarDiscosSueltos, NOMBRE_ESTADO, ordenarConsolas, ORDENES, prepararBiblioteca, resumenEstados, type DiscosSueltos, type OrdenBiblioteca } from '../lib/biblioteca'
 import { conAlgo, IMPACTOS, NOTAS_MINIMAS, TACTILES, TRAMOS, type FiltroCritica } from '../lib/critica'
 import { duracion, duracionCorta, porJuego } from '../lib/estadisticas'
@@ -164,9 +165,11 @@ export function Biblioteca({ consola, alJugar, alVolver, alCambiarConsola }: Pro
   const [sueltos, setSueltos] = useState<DiscosSueltos[]>([])
   const [juntando, setJuntando] = useState<string | null>(null)
   const [conEstado, setConEstado] = useState<Set<string>>(new Set())
-  const [caratulas, setCaratulas] = useState<Map<string, string>>(new Map())
+  const [caratulas, setCaratulas] = useState<Map<string, string>>(direccionesLeidas)
   const [tiempos, setTiempos] = useState<Map<string, Tiempo>>(new Map())
   const [busqueda, setBusqueda] = useState('')
+  // La letra sale al momento y la lista, detrás (v0.220.0), como en el buscador del inicio
+  const textoDiferido = useDeferredValue(busqueda)
   const [filtro, setFiltro] = useState<EstadoJuego | 'todos'>('todos')
   const [notas, setNotas] = useState<Map<string, number>>(new Map())
   const [critica, setCritica] = useState<Map<string, DatosCritica>>(new Map())
@@ -183,20 +186,21 @@ export function Biblioteca({ consola, alJugar, alVolver, alCambiarConsola }: Pro
   const info = todas ? TODAS : CONSOLAS_APP[consola]
   useVolverDeslizando(pantalla, alVolver)
 
+  // Si se cruzan dos recargas, solo vale la última (v0.220.0), como en el inicio
+  const ultimaRecarga = useRef(0)
   const recargar = useCallback(async () => {
+    const llamada = ++ultimaRecarga.current
     const todos = await listarJuegos()
     const lista = todos.filter((j) => info.sistemas.includes(j.sistema))
     // Sin leer los estados (v0.51.8): cada uno de N64 ocupa 16 MB y se leían todos en cada recarga
-    const [estados, imagenes, sesiones, diario, notasCritica] = await Promise.all([Promise.all(lista.map((j) => hayEstado(j.id, 'auto'))), listarCaratulas(), listarSesiones(), listarDiario(), listarCritica()])
+    const [estados, imagenes, sesiones, diario, notasCritica] = await Promise.all([Promise.all(lista.map((j) => hayEstado(j.id, 'auto'))), direccionesDeCaratulas(), listarSesiones(), listarDiario(), listarCritica()])
+    if (llamada !== ultimaRecarga.current) return
     setCritica(new Map(notasCritica.map((c) => [c.id, c])))
     setVecinas(ordenarConsolas(todos, sesiones).conJuegos)
     setTiempos(new Map(porJuego(sesiones).map((f) => [f.juegoId, { ms: f.ms, sesiones: f.sesiones }])))
     setNotas(new Map(diario.flatMap((e) => (e.nota === undefined ? [] : [[e.id, e.nota] as const]))))
     setConEstado(new Set(lista.filter((_, i) => estados[i]).map((j) => j.id)))
-    setCaratulas((antes) => {
-      antes.forEach((u) => URL.revokeObjectURL(u))
-      return new Map(imagenes.map((c) => [c.id, URL.createObjectURL(new Blob([c.datos], { type: 'image/jpeg' }))]))
-    })
+    setCaratulas(imagenes)
     setJuegos(lista)
     if (!todas && (info.sistemas.includes('psx') || info.sistemas.includes('gc'))) setSueltos(buscarDiscosSueltos(await conNumerosGc(lista), await juegosJugados(lista)))
   }, [info, todas])
@@ -265,7 +269,7 @@ export function Biblioteca({ consola, alJugar, alVolver, alCambiarConsola }: Pro
   const hayMias = !!juegos?.some((j) => notas.has(j.id))
   const filtroPuesto: FiltroCritica = { ...(hayCritica ? { ...deCritica, mia: undefined, tactil: undefined } : {}), ...(hayTactil && deCritica.tactil ? { tactil: deCritica.tactil } : {}), ...(hayMias && deCritica.mia ? { mia: deCritica.mia } : {}) }
   const textoFiltro = [filtroPuesto.tactil ? `sin mando, ${TACTILES.find(([n]) => n === filtroPuesto.tactil)?.[1].toLowerCase()}` : '', filtroPuesto.mia ? `mi nota ${filtroPuesto.mia} o más` : '', filtroPuesto.minima ? `Metacritic ${filtroPuesto.minima} o más` : '', filtroPuesto.impacto ? `impacto ${filtroPuesto.impacto}${filtroPuesto.impacto < 5 ? ' o más' : ''}` : '', TRAMOS.find((t) => t.tramo === filtroPuesto.tramo)?.nombre ?? ''].filter(Boolean).join(', ')
-  const preparada = juegos ? prepararBiblioteca(juegos, { critica, filtro: filtroPuesto, texto: busqueda, orden, inverso: ordenInverso, estado: filtro, notas, tiempos: new Map([...tiempos].map(([id, t]) => [id, t.ms])) }) : null
+  const preparada = juegos ? prepararBiblioteca(juegos, { critica, filtro: filtroPuesto, texto: textoDiferido, orden, inverso: ordenInverso, estado: filtro, notas, tiempos: new Map([...tiempos].map(([id, t]) => [id, t.ms])) }) : null
   // En la vista de consola, los favoritos van los primeros sin apartado propio: en horizontal ocupaba media pantalla (v0.95.0)
   const vista = preparada && vistaMando ? { favoritos: [], resto: [...preparada.favoritos, ...preparada.resto] } : preparada
   const ficha = (j: Juego) => (

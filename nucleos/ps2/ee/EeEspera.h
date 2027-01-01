@@ -84,9 +84,23 @@ namespace PuchiEspera
 		return r;
 	}
 
-	//Dirección de la memoria del juego, o nullptr si no lo es: la RAM y sus espejos, nada más
-	inline const u8* Memoria(const u8* ram, u32 tamRam, u32 dir, u32 bytes)
+	//La memoria rápida del procesador (v0.220.0): Need for Speed: Most Wanted tiene ahí su pila y espera leyéndola. Solo cambia
+	//cuando escribe el propio procesador o una DMA, y las DMA van entre porciones, como en la RAM
+	constexpr u32 TAM_RAPIDA = 0x4000;
+
+	struct Memorias
 	{
+		const u8* ram;
+		u32 tamRam;
+		const u8* rapida;
+	};
+
+	//Dirección de la memoria del juego, o nullptr si no lo es: la RAM y sus espejos y la memoria rápida, nada más
+	inline const u8* Memoria(const Memorias& m, u32 dir, u32 bytes)
+	{
+		const u8* ram = m.ram;
+		const u32 tamRam = m.tamRam;
+		if(dir >= 0x70000000 && dir < 0x70000000 + TAM_RAPIDA) return (dir & (bytes - 1)) ? nullptr : m.rapida + (dir - 0x70000000);
 		u32 f;
 		if(dir < tamRam) f = dir;
 		else if((dir >= 0x20000000 && dir < 0x20000000 + tamRam) || (dir >= 0x30100000 && dir < 0x30000000 + tamRam)) f = dir & (tamRam - 1);
@@ -106,7 +120,7 @@ namespace PuchiEspera
 	//cambiar el estado de la consola ni depender de algo que no sea la memoria del juego. `suma`, lo que cada registro crece en
 	//cada vuelta: al entrar, lo que se supone; con `medir`, sale lo que ha crecido, sin comprobar nada más. `vueltas`, para
 	//cuántas tienen que valer las comparaciones, y `instrucciones`, las de una vuelta
-	inline bool Vuelta(const u8* ram, u32 tamRam, u32 pc0, const u64* registros128, i64* suma, bool medir, u32 vueltas, u32& instrucciones)
+	inline bool Vuelta(const Memorias& memorias, u32 pc0, const u64* registros128, i64* suma, bool medir, u32 vueltas, u32& instrucciones)
 	{
 		u64 r[32];
 		i64 d[32];
@@ -121,8 +135,8 @@ namespace PuchiEspera
 		bool saltando = false;
 		for(u32 n = 0; n < MAX_INSTRUCCIONES; n++)
 		{
-			const u8* p = Memoria(ram, tamRam, pc, 4);
-			if(!p || pc < 0x100000) return false;
+			const u8* p = Memoria(memorias, pc, 4);
+			if(!p || pc < 0x100000 || (pc >= 0x70000000 && pc < 0x80000000)) return false;
 			u32 op;
 			memcpy(&op, p, 4);
 			const u32 rs = (op >> 21) & 31, rt = (op >> 16) & 31, rd = (op >> 11) & 31, sa = (op >> 6) & 31;
@@ -195,7 +209,7 @@ namespace PuchiEspera
 			auto corto = [](u32 v) { return static_cast<u64>(static_cast<i64>(static_cast<i32>(v))); };
 			auto lee = [&](u32 bytes, u64& v) {
 				const u32 dir = static_cast<u32>(r[rs]) + static_cast<u32>(inm);
-				const u8* m = Memoria(ram, tamRam, dir, bytes);
+				const u8* m = Memoria(memorias, dir, bytes);
 				if(!m) return false;
 				v = 0;
 				memcpy(&v, m, bytes);
@@ -367,11 +381,11 @@ namespace PuchiEspera
 
 	//true si desde `pc` se vuelve a `pc` igual que antes. `ciclos`, los de la porción. Con contadores, `suma` lleva lo que crece
 	//cada registro en cada vuelta y `vueltas`, las que caben; sin ellos, `vueltas` es 0
-	inline bool VuelveIgual(const u8* ram, u32 tamRam, u32 pc, const u64* registros128, u32 ciclos, u32& resto, i64* suma, u32& vueltas)
+	inline bool VuelveIgual(const Memorias& memorias, u32 pc, const u64* registros128, u32 ciclos, u32& resto, i64* suma, u32& vueltas)
 	{
 		u32 n = 0;
 		vueltas = 0;
-		if(!Vuelta(ram, tamRam, pc, registros128, suma, true, 0, n)) return false;
+		if(!Vuelta(memorias, pc, registros128, suma, true, 0, n)) return false;
 		u32 cuantos = 0;
 		for(u32 i = 0; i < 32; i++)
 		{
@@ -381,7 +395,7 @@ namespace PuchiEspera
 		if(!cuantos) return true;
 		//Una de más: la porción puede acabar en medio de una vuelta
 		const u32 caben = (ciclos + resto) / n;
-		if(!Vuelta(ram, tamRam, pc, registros128, suma, false, caben + 1, n)) return false;
+		if(!Vuelta(memorias, pc, registros128, suma, false, caben + 1, n)) return false;
 		resto = (ciclos + resto) % n;
 		vueltas = caben;
 		return true;
@@ -390,7 +404,7 @@ namespace PuchiEspera
 	//Al empezar una porción de `ciclos`, con el procesador en `pc` sin nada pendiente: true si es una espera y la porción puede
 	//darse por pasada. `registros128`, los 32 registros de 128 bits: si la espera lleva un contador, quedan como tras esas
 	//vueltas y `cambia` lo dice
-	inline bool Mira(Estado& e, const u8* ram, u32 tamRam, u32 pc, u64* registros128, u32 ciclos)
+	inline bool Mira(Estado& e, const Memorias& memorias, u32 pc, u64* registros128, u32 ciclos)
 	{
 		e.porcion++;
 		e.cambia = false;
@@ -431,7 +445,7 @@ namespace PuchiEspera
 		e.miradas++;
 		i64 crece[32];
 		u32 vueltas = 0;
-		if(!VuelveIgual(ram, tamRam, pc, registros128, ciclos, e.resto, crece, vueltas))
+		if(!VuelveIgual(memorias, pc, registros128, ciclos, e.resto, crece, vueltas))
 		{
 			e.resto = 0;
 			if(++s->fallos >= FALLOS_SEGUIDOS) s->hasta = e.porcion + DESCANSO;

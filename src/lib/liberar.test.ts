@@ -1,6 +1,6 @@
 import 'fake-indexeddb/auto'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { _reiniciarConexion, borrarProgreso, estadosDe, guardarEstado, guardarJuego, guardarPartida, guardarSesionJuego, leerPartida, leerRomGuardada, liberarEspacio, listarClavesEstados, listarJuegos, listarSesiones, OtraVentana, type Juego } from './almacen'
+import { _reiniciarConexion, borrarEstadosDe, borrarProgreso, estadosDe, guardarEstado, guardarJuego, guardarPartida, guardarSesionJuego, leerPartida, leerRomGuardada, liberarEspacio, listarClavesEstados, listarJuegos, listarSesiones, OtraVentana, type Juego } from './almacen'
 
 /** Web Locks de mentira: compartidos y exclusivo con ifAvailable, que es lo que usa la app */
 function candados() {
@@ -80,6 +80,22 @@ describe('liberar espacio (v0.82.0)', () => {
     expect(await listarSesiones()).toHaveLength(2)
   })
 
+  it('si Safari no dice qué bases hay, se abre la de la última vez (v0.220.0)', async () => {
+    const puestas = new Map<string, string>()
+    vi.stubGlobal('localStorage', { getItem: (k: string) => puestas.get(k) ?? null, setItem: (k: string, v: string) => void puestas.set(k, v) })
+    await llenar()
+    await liberarEspacio()
+    _reiniciarConexion()
+    const fallo = vi.spyOn(indexedDB, 'databases').mockRejectedValueOnce(new Error('UnknownError'))
+    await comprobar()
+    _reiniciarConexion()
+    fallo.mockResolvedValueOnce([])
+    await comprobar()
+    fallo.mockRestore()
+    expect(await bases()).toEqual(['puchiemulator-b'])
+    vi.unstubAllGlobals()
+  })
+
   it('lo que se guarda mientras tanto espera y no se pierde', async () => {
     await llenar()
     const tarea = liberarEspacio()
@@ -87,6 +103,13 @@ describe('liberar espacio (v0.82.0)', () => {
     await Promise.all([tarea, otra])
     expect((await leerPartida('d'.repeat(40)))?.fecha).toBe(9)
     await comprobar()
+  })
+
+  it('borrar los estados de un juego no los lee, y no toca la partida (v0.220.0)', async () => {
+    await llenar()
+    expect(await borrarEstadosDe(id)).toBe(2)
+    expect(await estadosDe(id)).toHaveLength(0)
+    expect(await leerPartida(id)).toBeTruthy()
   })
 
   it('si falla a medias, todo sigue como estaba', async () => {

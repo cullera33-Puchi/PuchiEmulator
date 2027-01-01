@@ -32,6 +32,7 @@ import {
   type Ranura,
   type ResumenEstado,
 } from '../lib/almacen'
+import { apartarAutos, ranuraLibre } from '../lib/apartar'
 import { ESTADOS, estadoDe, NOMBRE_ESTADO, quitarDeLaBiblioteca } from '../lib/biblioteca'
 import { olvidarSiNoHay } from '../lib/capturas'
 import { compartirFichero } from '../lib/copias'
@@ -202,14 +203,15 @@ export function useOpcionesJuego({ alJugar, alCambiar }: Opciones): { abrir: (ju
       avisar(problema)
       return
     }
-    const [anterior, auto] = await Promise.all([leerPartida(j.id), leerEstado(j.id, 'auto')])
+    // El punto donde se dejó lleva dentro la partida anterior: pasa a una ranura libre (v0.220.0; antes se borraba)
+    const [anterior, auto, libre] = await Promise.all([leerPartida(j.id), leerEstado(j.id, 'auto'), ranuraLibre(j.id)])
     const aviso = avisoTamano(f.size, anterior?.datos.byteLength, j.sistema)
     const ok = await confirmar({
       titulo: `¿Usar «${f.name}» como partida de «${j.nombre}»?`,
       mensaje: [
         aviso,
         anterior ? 'Sustituye a la partida actual (antes se hace una copia de seguridad).' : null,
-        auto ? 'El juego arrancará desde el principio con esta partida, no donde lo dejaste.' : null,
+        auto ? `El juego arrancará desde el principio con esta partida. ${libre ? `El punto donde lo dejaste pasa a la ranura ${libre} de sus estados.` : 'El punto donde lo dejaste se borra, porque no queda ninguna ranura libre.'}` : null,
         'Podrás deshacerlo durante unos segundos.',
       ]
         .filter(Boolean)
@@ -230,8 +232,7 @@ export function useOpcionesJuego({ alJugar, alCambiar }: Opciones): { abrir: (ju
     }
     const datos = await f.arrayBuffer()
     await guardarPartida({ id: j.id, datos, rtc: anterior?.rtc, fecha: Date.now() })
-    // El estado de seguir donde se dejó lleva dentro la partida anterior: al cargarlo, el juego volvería
-    // a ella y la guardaría encima de la importada. Se aparta (vuelve con «Deshacer»)
+    const apartado = auto && libre ? await apartarAutos([j.id], 'Antes de importar la partida') : null
     if (auto) await borrarEstado(j.id, 'auto')
     setDetalle(null)
     registrar('info', 'Partida de un juego importada', { bytes: datos.byteLength, sustituye: !!anterior })
@@ -239,6 +240,7 @@ export function useOpcionesJuego({ alJugar, alCambiar }: Opciones): { abrir: (ju
     avisar('Partida importada', {
       fn: async () => {
         if (!anterior) await borrarSoloPartida(j.id)
+        await apartado?.deshacer()
         await importarProgreso(anterior ? [anterior] : [], auto ? [auto] : [])
         registrar('info', 'Importar partida deshecho')
         await alCambiar()

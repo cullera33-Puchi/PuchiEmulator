@@ -68,6 +68,10 @@ export interface ConexionMotor {
   capturarFotograma(): Promise<boolean>
   recogerCaptura(): Promise<Uint8Array | null>
   descargar(): Promise<void>
+  /** El motor tarda demasiado en contestar al cerrar (v0.220.0): el juego siguiente va en otro hilo */
+  desechar?(): void
+  /** No contesta: se termina su hilo tal como esté */
+  terminar?(): void
   /** Ritmo propio (v0.33.0): solo en el hilo aparte */
   readonly ritmo?: RitmoConexion
 }
@@ -301,6 +305,9 @@ const soloEnHilo = (n: NombreNucleo) => n === 'play' || n === 'dolphin' || n ===
  */
 const NUCLEOS_GRANDES: Partial<Record<NombreNucleo, string>> = { dolphin: 'GameCube', vita: 'PS Vita', azahar: 'Nintendo 3DS', ppsspp: 'PSP', flycast: 'Dreamcast', n64: 'Nintendo 64' }
 
+/** Lo que se espera a que el motor suelte un juego */
+const MS_DESCARGAR = 8000
+
 let hilo: Hilo | null = null
 /** Número de la última partida abierta en el hilo */
 let partidas = 0
@@ -379,17 +386,29 @@ class ConexionHilo implements ConexionMotor {
   private seTermina = false
   descargar = async () => {
     if (this.h.alEvento === this.miEvento) this.h.alEvento = null
+    // Colgado en `descargar`, el hilo se quedaba con toda la memoria del juego (v0.220.0)
+    const limite = window.setTimeout(() => this.terminar(), MS_DESCARGAR)
     try {
       return await this.h.llamar<void>('descargar', [this.partida])
     } finally {
+      clearTimeout(limite)
       // Los hilos de Play! viven dentro del hilo del motor con toda la memoria compartida del juego, y Play!
       // no se puede parar por dentro: se termina el hilo del motor. Nadie más lo usa (desechable): la
       // siguiente partida, aunque se abra antes de acabar este cierre, ya va en otro
-      if (this.seTermina && !this.h.caido) {
-        const que = (this.nucleo && NUCLEOS_GRANDES[this.nucleo]) ?? (this.nucleo === 'psx' ? 'PlayStation en alta resolución' : 'PlayStation 2 con dos hilos')
+      if ((this.seTermina || this.h.desechable) && !this.h.caido) {
+        const que = !this.seTermina ? 'un cierre lento' : (this.nucleo && NUCLEOS_GRANDES[this.nucleo]) ?? (this.nucleo === 'psx' ? 'PlayStation en alta resolución' : 'PlayStation 2 con dos hilos')
         void this.h.terminar().then((ms) => registrar('info', `Hilo del motor cerrado tras ${que}`, ms === null ? { sinSoltar: true } : { ms }))
       }
     }
+  }
+  desechar = () => {
+    this.h.desechable = true
+  }
+  terminar = () => {
+    if (this.h.caido) return
+    this.h.desechable = true
+    registrar('aviso', 'El motor no contesta al cerrar: se termina su hilo', { nucleo: this.nucleo })
+    void this.h.terminar()
   }
   readonly ritmo: RitmoConexion = {
     arrancar: (entrada, velocidad, limite30) => this.h.avisar('ritmoArrancar', [entrada, velocidad, limite30]),

@@ -6,7 +6,7 @@
 import { Search } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
 import { borrarCaratula, guardarCaratula, leerCaratula, modificarJuego, type Caratula, type Juego, type JuegoFuera } from '../lib/almacen'
-import { buscarCaratulas, descargarCaratula, nombreVisible, reducirImagen, urlCaratula } from '../lib/caratulas'
+import { bajarImagen, buscarCaratulas, descargarCaratula, nombreVisible, reducirImagen, urlCaratula } from '../lib/caratulas'
 import { olvidarCapturas } from '../lib/capturas'
 import { buscarPortadas } from '../lib/portadas'
 import { registrar } from '../lib/registro'
@@ -39,13 +39,18 @@ export function HojaCaratula({ juego, alCerrar, alCambiar }: Props) {
   const [tieneCaratula, setTieneCaratula] = useState(false)
   const selector = useRef<HTMLInputElement>(null)
 
+  // Una búsqueda lenta no pisa a la siguiente (v0.220.0)
+  const ultima = useRef(0)
   const buscar = async (j: Juego | JuegoFuera, q: string) => {
+    const esta = ++ultima.current
     setEstado('buscando')
     try {
-      setCandidatos(await hallar(j, q))
+      const halladas = await hallar(j, q)
+      if (esta !== ultima.current) return
+      setCandidatos(halladas)
       setEstado('listo')
     } catch {
-      setEstado('error')
+      if (esta === ultima.current) setEstado('error')
     }
   }
 
@@ -146,7 +151,7 @@ export function HojaCaratula({ juego, alCerrar, alCambiar }: Props) {
           {candidatos.map((c) => (
             <button key={c.url} className="text-left active:opacity-60 disabled:opacity-40" disabled={!!guardando} onClick={() => void elegir(c.url)}>
               <span className="block aspect-square overflow-hidden rounded-lg bg-zinc-200 dark:bg-zinc-800">
-                <img src={c.url} alt="" loading="lazy" className="h-full w-full object-contain" crossOrigin="anonymous" />
+                <Candidata url={c.url} />
               </span>
               <span className="mt-1 line-clamp-2 texto-11 leading-tight text-zinc-600 dark:text-zinc-400">{guardando === c.url ? 'Guardando…' : c.nombre}</span>
             </button>
@@ -175,4 +180,19 @@ export function HojaCaratula({ juego, alCerrar, alCambiar }: Props) {
       <input ref={selector} type="file" accept="image/*" className="hidden" data-testid="selector-foto" onChange={(e) => void alElegirFoto(e.target.files?.[0])} />
     </Hoja>
   )
+}
+
+/** Una candidata. En el archivo, muchas son enlaces a la de otra edición y no se ven tal cual (v0.220.0): entonces se baja la otra */
+function Candidata({ url }: { url: string }) {
+  const [otra, setOtra] = useState<string | null>(null)
+  const probada = useRef(false)
+  useEffect(() => () => void (otra && URL.revokeObjectURL(otra)), [otra])
+  const alFallar = () => {
+    if (probada.current) return
+    probada.current = true
+    void bajarImagen(url)
+      .then((b) => b && setOtra(URL.createObjectURL(b)))
+      .catch(() => undefined)
+  }
+  return <img src={otra ?? url} alt="" loading="lazy" className="h-full w-full object-contain" crossOrigin="anonymous" onError={alFallar} />
 }

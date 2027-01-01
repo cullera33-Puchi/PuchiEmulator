@@ -5,6 +5,8 @@
  * volver de Estadísticas). Ahora se reutiliza la dirección de las que no han cambiado.
  */
 
+import { listarCaratulas, versionCaratulas } from './almacen'
+
 export interface ImagenGuardada {
   id: string
   datos: ArrayBuffer
@@ -38,3 +40,42 @@ export function actualizarUrls(
   for (const [id, vieja] of antes) if (nuevas.get(id) !== vieja) soltar(vieja.url)
   return nuevas
 }
+
+/*
+ * Las mismas direcciones para todas las pantallas (v0.220.0). Cada biblioteca y Estadísticas creaban las suyas al entrar y no las soltaban
+ * al salir, y el inicio volvía a leer todas las imágenes en cada vuelta: con cien juegos, varios megas más en la memoria por cada paseo
+ */
+let guardadas = new Map<string, UrlGuardada>()
+let direcciones = new Map<string, string>()
+let leidas = -1
+let leyendo: Promise<void> | null = null
+
+/** La que se está viendo en otra pantalla no se suelta hasta que le da tiempo a cambiarla */
+const MS_SOLTAR = 10_000
+
+async function leer(): Promise<void> {
+  const version = versionCaratulas()
+  const imagenes = await listarCaratulas()
+  guardadas = actualizarUrls(
+    guardadas,
+    imagenes,
+    (c) => URL.createObjectURL(new Blob([c.datos], { type: 'image/jpeg' })),
+    (u) => void setTimeout(() => URL.revokeObjectURL(u), MS_SOLTAR),
+  )
+  direcciones = new Map([...guardadas].map(([id, d]) => [id, d.url]))
+  leidas = version
+}
+
+/** Dirección de cada carátula y de cada foto de consola. Es el mismo mapa mientras no cambie ninguna */
+export async function direccionesDeCaratulas(): Promise<Map<string, string>> {
+  while (leidas !== versionCaratulas()) {
+    leyendo ??= leer().finally(() => {
+      leyendo = null
+    })
+    await leyendo
+  }
+  return direcciones
+}
+
+/** Las que ya están leídas, sin esperar: para pintar lo demás cuanto antes */
+export const direccionesLeidas = (): Map<string, string> => direcciones

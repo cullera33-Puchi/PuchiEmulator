@@ -3,7 +3,7 @@
  * más jugada a la menos, con su dibujo o una foto del usuario y cuántos juegos tienen; las que no
  * tienen juegos, juntas al final (v0.26.0). Tocar una consola abre su biblioteca.
  */
-import { actualizarUrls, type UrlGuardada } from '../lib/urlsCaratulas'
+import { direccionesDeCaratulas, direccionesLeidas } from '../lib/urlsCaratulas'
 import { BarChart3, ChevronRight, Ellipsis, Play, Plus, Search, Settings, ShieldCheck, X } from 'lucide-react'
 import { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from 'react'
 import { useAnadirJuegos } from '../componentes/AnadirJuegos'
@@ -16,7 +16,7 @@ import { Hoja, useInterfaz } from '../componentes/Interfaz'
 import { useOpcionesJuego } from '../componentes/OpcionesJuego'
 import { altavoz } from '../emulador/audio'
 import { leerAjustes, useAjustes } from '../lib/ajustes'
-import { borrarCaratula, contarPartidas, guardarCaratula, hayEstado, leerCaratula, listarCaratulas, listarJuegos, listarSesiones, type Juego, type Ranura } from '../lib/almacen'
+import { borrarCaratula, contarPartidas, guardarCaratula, hayEstado, leerCaratula, listarJuegos, listarSesiones, type Juego, type Ranura } from '../lib/almacen'
 import { duracion, type SesionJuego } from '../lib/estadisticas'
 import { reducirImagen } from '../lib/caratulas'
 import { limpiarDiscosQuitados, revisarRoms, ordenarConsolas, prepararBiblioteca, seguirJugando } from '../lib/biblioteca'
@@ -70,46 +70,39 @@ export function Inicio({ activa = true, alEstadisticas, alAbrirConsola, alAbrirT
   // «Seguir jugando»: el último en grande y hasta cuatro más (v0.15.0)
   const [recientes, setRecientes] = useState<{ juego: Juego; caratula?: string; reanudar: boolean }[]>([])
   const ultimo = recientes[0] ?? null
-  const [fotos, setFotos] = useState<Map<string, string>>(new Map())
+  const [fotos, setFotos] = useState<Map<string, string>>(direccionesLeidas)
   const [opciones, setOpciones] = useState<Consola | null>(null)
   const [sesiones, setSesiones] = useState<SesionJuego[]>([])
   const [partidas, setPartidas] = useState(0)
   const ajustes = useAjustes()
   const selectorFoto = useRef<HTMLInputElement>(null)
 
-  // Si se cruzan dos recargas, solo vale la última (v0.30.0): la primera revocaría las carátulas de la otra
+  // Si se cruzan dos recargas, solo vale la última (v0.30.0)
   const ultimaRecarga = useRef(0)
-  const direcciones = useRef(new Map<string, UrlGuardada>())
   const recargar = useCallback(async () => {
     const llamada = ++ultimaRecarga.current
-    const [lista, imagenes, ses, nPartidas] = await Promise.all([listarJuegos(), listarCaratulas(), listarSesiones(), contarPartidas()])
-    if (llamada !== ultimaRecarga.current) return
-    setSesiones(ses)
-    setPartidas(nPartidas)
-    // Las que no han cambiado conservan su dirección (v0.35.1): si no, parpadeaban al volver al inicio
-    direcciones.current = actualizarUrls(
-      direcciones.current,
-      imagenes,
-      (c) => URL.createObjectURL(new Blob([c.datos], { type: 'image/jpeg' })),
-      (u) => URL.revokeObjectURL(u),
-    )
-    const urls = new Map([...direcciones.current].map(([id, d]) => [id, d.url]))
-    setFotos(urls)
-    setJuegos(lista)
+    const [lista, ses, nPartidas] = await Promise.all([listarJuegos(), listarSesiones(), contarPartidas()])
     const ultimos = seguirJugando(lista, RECIENTES_MANDO)
     // Sin leer los estados (v0.51.8): solo hace falta saber si hay
     const autos = await Promise.all(ultimos.map((j) => hayEstado(j.id, 'auto')))
-    if (llamada !== ultimaRecarga.current) return
-    setRecientes(ultimos.map((j, i) => ({ juego: j, caratula: urls.get(j.id), reanudar: !!autos[i] })))
+    // Los juegos, antes que sus imágenes (v0.220.0): al abrir la app, leerlas todas dejaba un momento las consolas como vacías
+    const poner = (urls: Map<string, string>) => {
+      if (llamada !== ultimaRecarga.current) return
+      setSesiones(ses)
+      setPartidas(nPartidas)
+      setFotos(urls)
+      setJuegos(lista)
+      setRecientes(ultimos.map((j, i) => ({ juego: j, caratula: urls.get(j.id), reanudar: !!autos[i] })))
+    }
+    poner(direccionesLeidas())
+    poner(await direccionesDeCaratulas())
   }, [])
 
-  // Al desmontar, se sueltan las direcciones de las imágenes (v0.36.0)
+  // Al desmontar, una recarga a medias ya no cuenta
   useEffect(() => {
-    const refs = direcciones
+    const ultima = ultimaRecarga
     return () => {
-      for (const d of refs.current.values()) URL.revokeObjectURL(d.url)
-      refs.current = new Map()
-      ultimaRecarga.current++
+      ultima.current++
     }
   }, [])
 
@@ -435,7 +428,7 @@ export function Inicio({ activa = true, alEstadisticas, alAbrirConsola, alAbrirT
         <>
       {juegos && <p className="cabecera-grupo">{orden.conJuegos.length ? 'Tus consolas' : 'Consolas'}</p>}
       <div className="grid grid-cols-2 gap-3 landscape:grid-cols-4" data-testid="consolas" data-foco-inicial>
-        {(orden.conJuegos.length ? orden.conJuegos : orden.sinJuegos).map((s) => {
+        {(!juegos ? [] : orden.conJuegos.length ? orden.conJuegos : orden.sinJuegos).map((s) => {
           const info = CONSOLAS_APP[s]
           const n = cuantos(s)
           const foto = fotos.get(claveFotoConsola(s))

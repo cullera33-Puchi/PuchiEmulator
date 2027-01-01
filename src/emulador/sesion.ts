@@ -14,7 +14,7 @@
  */
 import { juegoDeCaptura } from '../lib/capturaPsx'
 import { sinSonidoA, vecesDe } from './velocidad'
-import { actualizarJuego, guardarEstado, guardarPartida, guardarSesionJuego, guardarSombreadores, leerEstado, leerJuego, leerPartida, leerSombreadores, type Estado, type Juego, type Ranura, type Truco } from '../lib/almacen'
+import { guardarEstado, guardarPartida, guardarSesionJuego, guardarSombreadores, leerEstado, leerPartida, leerSombreadores, modificarJuego, type Estado, type Juego, type Ranura, type Truco } from '../lib/almacen'
 import { discoDelEstado, listaDeDiscos } from '../lib/discos'
 import { anotarDiscoPrestado, ficherosPrestados, romDeJuego } from '../lib/prestados'
 import { ficherosNeoGeo } from '../lib/neogeo'
@@ -259,6 +259,10 @@ const REFRESCOS_MEDIDOS = 46
  * siguiente apertura espera a que termine.
  */
 let cierreEnCurso: Promise<void> = Promise.resolve()
+
+/** Al cerrar, cuándo se da el hilo por lento (menos que los 8 s que espera el juego siguiente) y cuándo por colgado (v0.220.0) */
+const MS_CIERRE_LENTO = 6000
+const MS_CIERRE_MAXIMO = 20_000
 /** Cuando acabe de cerrarse el último juego (v0.136.0): su partida y su punto de control ya están guardados */
 export const cierreDelJuego = (): Promise<void> => cierreEnCurso
 
@@ -595,6 +599,7 @@ export class Sesion {
     void this.altavoz.activar(sonarEnSilencio)
     if (this.corriendo) return
     this.corriendo = true
+    this.arranques++
     // Lo que siga pulsado en el mando al seguir (la A que cerró el menú) no llega al juego hasta soltarlo,
     // botón a botón (v0.51.8); los atajos empiezan de nuevo
     this.bloquearAlLeer = true
@@ -1921,9 +1926,12 @@ export class Sesion {
    */
   async estadoActual(): Promise<ArrayBuffer | null> {
     if (this.roto || this.cerrada || this.cierre || !this.motor) return null
+    const arranques = this.arranques
     const r = await this.motor.guardarEstado().catch(() => null)
     if (!r || this.roto) return null
     await this.mirarDisco()
+    // Ha llegado tarde y el juego ya ha seguido (v0.220.0): guardado como el punto donde se dejó, lo llevaría atrás
+    if (arranques !== this.arranques) return null
     // El cierre lo guarda como el punto donde se dejó, sin volver a pedirlo al núcleo (v0.51.9: eran dos
     // veces 16 MB en N64, y así es exactamente el mismo punto con que se reabre)
     this.estadoTomado = buferDe(r.datos)
@@ -1944,6 +1952,9 @@ export class Sesion {
     const captura = r.captura ?? (await capturaDelLienzo(this.o.lienzo, this.altoMiniatura()))
     return { id: this.o.juego.id, ranura: 'auto', datos: buferDe(r.datos), fecha: Date.now(), captura, ...(disco ? { disco } : {}) }
   }
+
+  /** Veces que el juego se ha puesto en marcha */
+  private arranques = 0
 
   /** El estado tomado para reabrir con otra imagen, que guarda el cierre como «auto» (v0.51.9) */
   private estadoTomado: ArrayBuffer | null = null
@@ -2229,9 +2240,8 @@ export class Sesion {
       this.o.juego = { ...this.o.juego, disco: { ...disco, actual: indice } }
       // Sobre la ficha de ahora (v0.43.2): la de esta sesión se leyó antes de apuntar «jugado hoy», y
       // guardarla tal cual deshacía la última vez jugado y el paso de «pendiente» a «jugando»
-      const ficha = await leerJuego(this.o.juego.id)
-      if (ficha?.disco) await actualizarJuego({ ...ficha, disco: { ...ficha.disco, actual: indice } })
-      else await anotarDiscoPrestado(this.o.juego.id, indice)
+      const ficha = await modificarJuego(this.o.juego.id, (j) => (j.disco ? { ...j, disco: { ...j.disco, actual: indice } } : j))
+      if (!ficha?.disco) await anotarDiscoPrestado(this.o.juego.id, indice)
     }
   }
 
@@ -2257,9 +2267,13 @@ export class Sesion {
     this.pausar()
     // Lo que quede de la última medida, si es una partida corta
     if (this.medida.tiempo >= 5000) this.anotarRendimiento()
-    await this.guardarTodo()
+    // Con el núcleo colgado, lo que se le pide no llega nunca (v0.220.0): el hilo se quedaba vivo con toda su memoria, y el juego
+    // siguiente lo reutilizaba o se abría con dos consolas a la vez
+    const desechar = setTimeout(() => this.motor?.desechar?.(), MS_CIERRE_LENTO)
+    const guardado = await Promise.race([this.guardarTodo().then(() => true), new Promise<false>((r) => setTimeout(() => r(false), MS_CIERRE_MAXIMO))])
+    clearTimeout(desechar)
     // Última oportunidad de una partida que no se ha podido escribir (v0.94.1)
-    for (let i = 0; i < 3 && this.sinEscribir; i++) {
+    for (let i = 0; guardado && i < 3 && this.sinEscribir; i++) {
       await new Promise((r) => setTimeout(r, 400))
       await this.guardarPartidaSiCambia()
     }
@@ -2269,6 +2283,7 @@ export class Sesion {
     clearInterval(this.temporizadorGuardado)
     this.historial.cerrar()
     if (this.canalSonido !== null) this.altavoz.soltarCanalHilo(this.canalSonido)
-    await this.motor?.descargar().catch(() => undefined)
+    if (!guardado && this.motor?.terminar) this.motor.terminar()
+    else await this.motor?.descargar().catch(() => undefined)
   }
 }

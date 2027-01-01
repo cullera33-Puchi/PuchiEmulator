@@ -181,13 +181,21 @@ export function usePulsacionLarga(alMantener: () => void) {
   const temporizador = useRef(0)
   const inicio = useRef<{ x: number; y: number; dedo: boolean } | null>(null)
   const disparada = useRef(false)
+  const olvido = useRef(0)
   const cancelar = () => {
     clearTimeout(temporizador.current)
     inicio.current = null
   }
+  // El toque que sigue a una pulsación larga llega enseguida o no llega (v0.220.0): si no, se comía el siguiente, el del mando
+  const soltar = () => {
+    cancelar()
+    clearTimeout(olvido.current)
+    olvido.current = window.setTimeout(() => (disparada.current = false), 500)
+  }
   return {
     onPointerDown: (e: EventoPuntero) => {
       clearTimeout(temporizador.current)
+      clearTimeout(olvido.current)
       disparada.current = false
       inicio.current = { x: e.clientX, y: e.clientY, dedo: e.pointerType === 'touch' }
       temporizador.current = window.setTimeout(() => {
@@ -200,8 +208,8 @@ export function usePulsacionLarga(alMantener: () => void) {
       const i = inicio.current
       if (i && (Math.abs(e.clientY - i.y) > 8 || Math.abs(e.clientX - i.x) > 10)) cancelar()
     },
-    onPointerUp: cancelar,
-    onPointerCancel: cancelar,
+    onPointerUp: soltar,
+    onPointerCancel: soltar,
     // El botón derecho del ratón y las opciones con el mando (v0.86.0). En una pantalla táctil, algunos
     // navegadores lo lanzan también al mantener pulsado: entonces ya se ha encargado el temporizador
     onContextMenu: (e: EventoRaton) => {

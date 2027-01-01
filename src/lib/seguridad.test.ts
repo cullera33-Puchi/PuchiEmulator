@@ -1,6 +1,6 @@
 import 'fake-indexeddb/auto'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { _reiniciarConexion, guardarPartida, leerPartida, listarPartidas } from './almacen'
+import { _reiniciarConexion, guardarEstado, guardarPartida, leerEstado, leerPartida, listarPartidas } from './almacen'
 import { borrarCopia, copiaDiaria, crearCopia, hoy, listarCopias, restaurarCopia } from './seguridad'
 
 const almacen = new Map<string, string>()
@@ -47,19 +47,29 @@ describe('copias de seguridad', () => {
     expect(await listarCopias()).toHaveLength(7)
   })
 
-  it('restaurar sustituye las partidas y devuelve las de antes para deshacer', async () => {
+  it('restaurar sustituye las partidas, aparta el punto donde se dejó y se puede deshacer (v0.220.0)', async () => {
     await guardarPartida({ id, datos: new Uint8Array([1]).buffer, fecha: 1 })
     const copia = await crearCopia('manual')
     await guardarPartida({ id, datos: new Uint8Array([2]).buffer, fecha: 2 })
     const otro = 'c'.repeat(40)
     await guardarPartida({ id: otro, datos: new Uint8Array([3]).buffer, fecha: 3 })
-    const { antes, restauradas } = await restaurarCopia(copia.fecha)
-    expect(restauradas).toBe(1)
+    // El punto lleva dentro la partida de ahora; el de un juego que no cambia no se toca
+    await guardarEstado({ id, ranura: 'auto', datos: new Uint8Array([9]).buffer, fecha: 4 })
+    await guardarEstado({ id: otro, ranura: 'auto', datos: new Uint8Array([8]).buffer, fecha: 4 })
+    const r = await restaurarCopia(copia.fecha)
+    expect(r).toMatchObject({ restauradas: 1, apartados: 1, sinSitio: 0 })
+    expect(await leerEstado(id, 'auto')).toBeUndefined()
+    expect(await leerEstado(id, '1')).toMatchObject({ nombre: 'Antes de restaurar la copia', fecha: 4 })
+    expect(await leerEstado(otro, 'auto')).toBeTruthy()
     expect(new Uint8Array((await leerPartida(id))!.datos)).toEqual(new Uint8Array([1]))
     expect(await leerPartida(otro)).toBeUndefined()
-    expect(antes).toHaveLength(2)
     expect((await listarCopias()).some((c) => c.motivo === 'previa')).toBe(true)
     expect(await listarPartidas()).toHaveLength(1)
+    await r.deshacer()
+    expect(new Uint8Array((await leerPartida(id))!.datos)).toEqual(new Uint8Array([2]))
+    expect(await leerPartida(otro)).toBeTruthy()
+    expect((await leerEstado(id, 'auto'))?.fecha).toBe(4)
+    expect(await leerEstado(id, '1')).toBeUndefined()
   })
 
   it('si se borra a mano la copia de hoy, no se vuelve a crear hasta mañana', async () => {

@@ -98,7 +98,7 @@ index 5a589f3..f28c182 100644
 +  target_compile_definitions(citra_libretro PRIVATE USING_GLES)
 +endif()
 diff --git a/src/citra_libretro/citra_libretro.cpp b/src/citra_libretro/citra_libretro.cpp
-index 3acf136..a60c023 100644
+index 3acf136..07dc5b7 100644
 --- a/src/citra_libretro/citra_libretro.cpp
 +++ b/src/citra_libretro/citra_libretro.cpp
 @@ -12,6 +12,7 @@
@@ -109,7 +109,17 @@ index 3acf136..a60c023 100644
  #include "glad/glad.h"
  #include "video_core/renderer_opengl/gl_vars.h"
  #endif
-@@ -59,7 +60,11 @@
+@@ -48,6 +49,9 @@
+ #include "core/frontend/applets/default_applets.h"
+ #include "core/frontend/image_interface.h"
+ #include "core/hle/kernel/kernel.h"
++#include "core/hle/service/hid/hid.h"
++#include "core/hle/service/ir/ir_rst.h"
++#include "core/hle/service/sm/sm.h"
+ #include "core/hle/kernel/memory.h"
+ #include "core/hle/kernel/process.h"
+ #include "core/loader/loader.h"
+@@ -59,7 +63,11 @@
  
  class CitraLibRetro {
  public:
@@ -121,7 +131,7 @@ index 3acf136..a60c023 100644
  
      Common::Log::Filter log_filter;
      std::unique_ptr<EmuWindow_LibRetro> emu_window;
-@@ -78,6 +83,16 @@ public:
+@@ -78,6 +86,16 @@ public:
  
  CitraLibRetro* emu_instance;
  
@@ -138,7 +148,7 @@ index 3acf136..a60c023 100644
  void retro_init() {
      emu_instance = new CitraLibRetro();
      Common::Log::LibRetroStart(LibRetro::GetLoggingBackend());
-@@ -292,7 +307,22 @@ static void UpdateVideoViews() {
+@@ -292,7 +310,22 @@ static void UpdateVideoViews() {
  /**
   * libretro callback; Called every game tick.
   */
@@ -161,7 +171,27 @@ index 3acf136..a60c023 100644
      if (!emu_instance->game_loaded) {
          // Game failed to load (e.g. encrypted ROM, bad path).
          // Present an empty frame so RetroArch doesn't hang.
-@@ -497,7 +527,10 @@ static bool do_load_game() {
+@@ -364,6 +397,19 @@ void retro_run() {
+         Core::System::GetInstance().RegisterCoreLoopThreadId();
+     }
+ 
++#ifdef __EMSCRIPTEN__
++    // PuchiEmulator: the input of this frame reaches the game now. Azahar reads the controls at the end of each frame, but
++    // the frontend only gives the new ones before the next one starts, so games that look at them as soon as the frame
++    // starts (Super Smash Bros.) saw them a whole frame later
++    if (puchiAjustes[14]) {
++        auto& system = Core::System::GetInstance();
++        emu_instance->emu_window->PuchiMando();
++        if (auto hid = Service::HID::GetModule(system))
++            hid->RestartPadUpdates();
++        if (auto ir = system.ServiceManager().GetService<Service::IR::IR_RST>("ir:rst"))
++            ir->PuchiAhora();
++    }
++#endif
+     while (!emu_instance->emu_window->HasSubmittedFrame()) {
+         auto result = Core::System::GetInstance().RunLoop();
+ 
+@@ -497,7 +543,10 @@ static bool do_load_game() {
      Core::System::GetInstance().GetAppLoader().ReadProgramId(program_id);
      Core::System::GetInstance().GPU().ApplyPerProgramSettings(program_id);
  
@@ -226,7 +256,7 @@ index c3061d2..df477f5 100644
      Settings::values.texture_filter =
          GetTextureFilter(LibRetro::FetchVariable(config::graphics::texture_filter, "none"));
 diff --git a/src/citra_libretro/emu_window/libretro_window.cpp b/src/citra_libretro/emu_window/libretro_window.cpp
-index 81bc925..7bf7afc 100644
+index 81bc925..908ebc9 100644
 --- a/src/citra_libretro/emu_window/libretro_window.cpp
 +++ b/src/citra_libretro/emu_window/libretro_window.cpp
 @@ -3,16 +3,22 @@
@@ -285,7 +315,18 @@ index 81bc925..7bf7afc 100644
      glActiveTexture(GL_TEXTURE0);
  }
  #endif
-@@ -235,6 +253,58 @@ void EmuWindow_LibRetro::DoneCurrent() {
+@@ -202,6 +220,10 @@ void EmuWindow_LibRetro::PollEvents() {
+         SwapBuffers();
+     }
+ 
++    PuchiMando();
++}
++
++void EmuWindow_LibRetro::PuchiMando() {
+     LibRetro::PollInput();
+ 
+     // TODO: Poll for right click for motion emu
+@@ -235,6 +257,58 @@ void EmuWindow_LibRetro::DoneCurrent() {
  
  void EmuWindow_LibRetro::OnMinimalClientAreaChangeRequest(std::pair<u32, u32> _minimal_size) {}
  
@@ -344,7 +385,7 @@ index 81bc925..7bf7afc 100644
  LayoutGeometry ComputeLayoutGeometry() {
      const auto& views = LibRetro::VideoViews::CurrentMode();
      if (views.active) {
-@@ -249,7 +319,7 @@ LayoutGeometry ComputeLayoutGeometry() {
+@@ -249,7 +323,7 @@ LayoutGeometry ComputeLayoutGeometry() {
      unsigned baseY;
      bool emulated_pointer = true;
  
@@ -353,7 +394,7 @@ index 81bc925..7bf7afc 100644
      bool swapped = Settings::values.swap_screen.GetValue();
  
      switch (Settings::values.layout_option.GetValue()) {
-@@ -267,14 +337,14 @@ LayoutGeometry ComputeLayoutGeometry() {
+@@ -267,14 +341,14 @@ LayoutGeometry ComputeLayoutGeometry() {
          break;
      case Settings::LayoutOption::LargeScreen:
          if (swapped) { // Bottom screen biggest
@@ -371,7 +412,7 @@ index 81bc925..7bf7afc 100644
              // Unfortunately, to get this aspect ratio correct (and have non-blurry 1x scaling),
              //  we have to have a pretty large buffer for the minimum ratio.
              baseX *= 4;
-@@ -299,6 +369,9 @@ LayoutGeometry ComputeLayoutGeometry() {
+@@ -299,6 +373,9 @@ LayoutGeometry ComputeLayoutGeometry() {
          break;
      }
  
@@ -381,7 +422,7 @@ index 81bc925..7bf7afc 100644
      return {baseX, baseY, emulated_pointer};
  }
  
-@@ -323,12 +396,56 @@ void EmuWindow_LibRetro::UpdateLayout() {
+@@ -323,12 +400,56 @@ void EmuWindow_LibRetro::UpdateLayout() {
  
      width = baseX;
      height = baseY;
@@ -439,10 +480,20 @@ index 81bc925..7bf7afc 100644
      // We manage this ourselves.
      return false;
 diff --git a/src/citra_libretro/emu_window/libretro_window.h b/src/citra_libretro/emu_window/libretro_window.h
-index 4579107..36e6646 100644
+index 4579107..8e19d6d 100644
 --- a/src/citra_libretro/emu_window/libretro_window.h
 +++ b/src/citra_libretro/emu_window/libretro_window.h
-@@ -39,6 +39,14 @@ public:
+@@ -31,6 +31,9 @@ public:
+     /// Polls window events
+     void PollEvents() override;
+ 
++    /// PuchiEmulator: reads the controls and the touch screen without presenting anything
++    void PuchiMando();
++
+     /// Makes the graphics context current for the caller thread
+     void MakeCurrent() override;
+ 
+@@ -39,6 +42,14 @@ public:
  
      void SetupFramebuffer() override;
  
@@ -1239,6 +1290,46 @@ index c7b23c3..9fda511 100644
  
      IPC::RequestBuilder rb = rp.MakeBuilder(1, 0);
      rb.Push(ResultSuccess);
+diff --git a/src/core/hle/service/ir/ir_rst.cpp b/src/core/hle/service/ir/ir_rst.cpp
+index a945828..a9abed0 100644
+--- a/src/core/hle/service/ir/ir_rst.cpp
++++ b/src/core/hle/service/ir/ir_rst.cpp
+@@ -144,6 +144,13 @@ void IR_RST::UpdateCallback(std::uintptr_t user_data, s64 cycles_late) {
+     system.CoreTiming().ScheduleEvent(msToCycles(update_period) - cycles_late, update_callback_id);
+ }
+ 
++void IR_RST::PuchiAhora() {
++    if (!update_period)
++        return;
++    system.CoreTiming().UnscheduleEvent(update_callback_id, 0);
++    UpdateCallback(0, 0);
++}
++
+ void IR_RST::GetHandles(Kernel::HLERequestContext& ctx) {
+     IPC::RequestParser rp(ctx);
+     IPC::RequestBuilder rb = rp.MakeBuilder(1, 3);
+@@ -173,6 +180,7 @@ void IR_RST::Shutdown(Kernel::HLERequestContext& ctx) {
+     IPC::RequestParser rp(ctx);
+ 
+     system.CoreTiming().UnscheduleEvent(update_callback_id, 0);
++    update_period = 0; // PuchiEmulator: PuchiAhora() must not start it again
+     UnloadInputDevices();
+ 
+     IPC::RequestBuilder rb = rp.MakeBuilder(1, 0);
+diff --git a/src/core/hle/service/ir/ir_rst.h b/src/core/hle/service/ir/ir_rst.h
+index ca6c9e6..a247bc7 100644
+--- a/src/core/hle/service/ir/ir_rst.h
++++ b/src/core/hle/service/ir/ir_rst.h
+@@ -46,6 +46,9 @@ public:
+     ~IR_RST();
+     void ReloadInputDevices();
+ 
++    /// PuchiEmulator: reads the C-stick, ZL and ZR now instead of waiting for the next period
++    void PuchiAhora();
++
+     void UseArticController(const std::shared_ptr<Service::HID::ArticBaseController>& ac) {
+         artic_controller = ac;
+     }
 diff --git a/src/core/memory.cpp b/src/core/memory.cpp
 index b54f887..29de44e 100644
 --- a/src/core/memory.cpp

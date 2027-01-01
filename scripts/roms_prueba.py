@@ -2791,7 +2791,9 @@ def ps2_elf(dibujos: int = 0, texturas: int = 0, codigo: bool = False, redondeo:
     # función a la que llama el bucle de espera por puntero, como la de Burnout 3: apunta el menor valor que le pasan
     # Con contador (v0.219.0), como The Warriors: la espera cuenta las vueltas, y la función vuelve a escribir en cada una lo que
     # ya estaba. Antes, otra que solo acaba al pasar de 2000 vueltas: si no acaba en la 2001 justa, el juego se queda parado
-    contador = truco == 'espera-contador'
+    # Con la memoria rápida (v0.220.0), como Need for Speed: Most Wanted: en cada vuelta lee también su pila, que tiene ahí
+    rapida = truco == 'espera-rapida'
+    contador = truco == 'espera-contador' or rapida
     pura = truco == 'espera-pura' or contador
     PURA_RUTINA, PURA_FUNCION = PS2_BASE + 8, PS2_BASE + 8 + 6 * 4
     programa = [
@@ -2871,7 +2873,8 @@ def ps2_elf(dibujos: int = 0, texturas: int = 0, codigo: bool = False, redondeo:
               ('addiu', 't6', 'zero', 2001), ('beq', 's4', 't6', 'cuenta_bien'), ('nop',),
               'cuenta_mal:', ('j', 'cuenta_mal'), ('nop',),
               'cuenta_bien:', ('addu', 's4', 'zero', 'zero'), *_li('s5', 0xFFFFFF)] if contador else []),
-           'pura:', ('lw', 't6', 0x20, 't4'), ('addu', 's3', 'zero', 'zero'),
+           *([('lui', 's6', 0x7000), ('sw', 's5', 0x3440, 's6')] if rapida else []),
+           'pura:', *([('lw', 't7', 0x3440, 's6')] if rapida else []), ('lw', 't6', 0x20, 't4'), ('addu', 's3', 'zero', 'zero'),
            ('beql', 't6', 't5', 'pura_igual'), ('addiu', 's3', 'zero', 1),
            'pura_igual:', ('lw', 'v0', 0x30, 't4'), ('beq', 'v0', 'zero', 'pura_sin'), ('addu', 'a0', 's3', 'zero'),
            ('.word', 0x0040F809), ('nop',),                                                  # jalr v0
@@ -3081,7 +3084,7 @@ def main() -> None:
     # y los objetos pintados en capas (v0.135.0), los que leen el alfa de la
     # imagen, las imágenes pequeñas dibujadas a la vez que la pantalla y las páginas borradas a medias (v0.138.0)
     # y las sombras contadas en el alfa y la imagen suavizada por tiras de Jak and Daxter (v0.150.0)
-    for truco in ('bytes', 'memoria', 'mezclas', 'capas', 'vanas', 'esperas', 'apartes', 'mitades', 'columnas', 'huecos', 'trozos', 'montones', 'pareja', 'video', 'curva-suma', 'ipu', 'ipu-mitad', 'letras', 'solo-altos', 'alfa-fila', 'copia', 'niveles', 'niveles-juego', 'niveles-dibujados', 'alfa-nula', 'espera-pura', 'espera-contador', 'campos',
+    for truco in ('bytes', 'memoria', 'mezclas', 'capas', 'vanas', 'esperas', 'apartes', 'mitades', 'columnas', 'huecos', 'trozos', 'montones', 'pareja', 'video', 'curva-suma', 'ipu', 'ipu-mitad', 'letras', 'solo-altos', 'alfa-fila', 'copia', 'niveles', 'niveles-juego', 'niveles-dibujados', 'alfa-nula', 'espera-pura', 'espera-contador', 'espera-rapida', 'campos',
                   'sombras', 'tiras', 'tira-suelta', 'descartados', 'media-z'):
         (SALIDA / f'prueba-ps2-{truco}.iso').write_bytes(ps2_iso(truco=truco))
     # Dos formatos en la misma zona de profundidad (v0.130.0, Need for Speed: Most Wanted)

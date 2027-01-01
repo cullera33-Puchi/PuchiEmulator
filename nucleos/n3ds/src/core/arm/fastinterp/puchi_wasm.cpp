@@ -33,7 +33,7 @@ double puchiPresupuesto = 0;
 // salvo las pequeñas (9: bloques y 10: instrucciones como mucho), 4, no mezclar módulos con el código fijo, y 8, tampoco dentro de la
 // misma función; 11 (v0.200.0): ms por fotograma para traducir (0, sin tope); 12 (v0.202.0): MB de código que se guardan entre sesiones; 13: los filtros
 // leen la pantalla girada, sin pintarla antes
-int puchiAjustes[16] = {1, 60, 96, 3000, 72, 1, 1, 1, 15, 6, 60, 6, 16, 1};
+int puchiAjustes[16] = {1, 60, 96, 3000, 72, 1, 1, 1, 15, 6, 60, 6, 16, 1, 1};
 std::vector<u32> puchiUsos;
 u32 puchiAhora = 0;
 u32 puchiSalida = 0;

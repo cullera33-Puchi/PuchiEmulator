@@ -27,6 +27,7 @@ import {
   importarDiario,
   importarNotas,
   importarProgreso,
+  borrarSesiones,
   importarSesiones,
   borrarDiario,
   leerDiario,
@@ -65,13 +66,12 @@ import {
   type Nota,
   type Partida,
   RANURAS,
-  RANURAS_USUARIO,
-  resumenEstados,
   type Ranura,
   type TrucosJuego,
 } from './almacen'
 import { zipSync, type Zippable } from 'fflate'
 import type { SesionJuego } from './estadisticas'
+import { apartarAutos, mismosBytes } from './apartar'
 import { ajustesParaCopia, cambiarAjustes, leerAjustes, ponerAjustesDeCopia, volverAjustes, type Ajustes } from './ajustes'
 import { MAXIMO_PORQUE } from './critica'
 import type { FormaDisco } from './discos'
@@ -624,15 +624,6 @@ interface EstadoPrevio {
   captura?: Blob
 }
 
-function mismosBytes(a: ArrayBuffer | undefined, b: ArrayBuffer | undefined): boolean {
-  if (!a || !b) return !a && !b
-  if (a.byteLength !== b.byteLength) return false
-  const x = new Uint8Array(a)
-  const y = new Uint8Array(b)
-  for (let i = 0; i < x.length; i++) if (x[i] !== y[i]) return false
-  return true
-}
-
 const mismoEstado = (a: Estado, b: Estado) =>
   a.fecha === b.fecha && a.nombre === b.nombre && a.disco === b.disco && mismosBytes(a.datos, b.datos) && mismosBytes(a.captura, b.captura)
 
@@ -667,44 +658,26 @@ interface Vuelta {
   fichas: Set<string>
   /** Los que han cambiado de partida */
   partidas: Set<string>
+  /** Los que traen en la copia el punto donde se dejó (v0.220.0) */
+  autos: Set<string>
 }
-const nuevaVuelta = (): Vuelta => ({ juegos: new Set(), caratulas: new Set(), fichas: new Set(), partidas: new Set() })
+const nuevaVuelta = (): Vuelta => ({ juegos: new Set(), caratulas: new Set(), fichas: new Set(), partidas: new Set(), autos: new Set() })
 
 /** El punto donde se dejó y la partida se guardan a la vez al salir, con unos segundos de diferencia como mucho */
 const MS_A_LA_VEZ = 60_000
 
 /**
- * «Donde lo dejaste» no puede ser de antes que la partida que se acaba de recuperar (v0.195.0): el juego volvería a ese punto y, al
- * guardar, pisaría la partida. Pasa a una ranura libre, con su nombre. Sin sitio se queda, que no se borra nada. Devuelve
- * cómo deshacerlo
+ * «Donde lo dejaste» no puede ser de otra partida que la que se acaba de recuperar (v0.195.0): si es de antes que ella, o si la copia ha
+ * cambiado la partida sin traer su punto (v0.220.0), pasa a una ranura libre. Sin sitio se queda, que no se borra nada. Devuelve cómo
+ * deshacerlo
  */
-async function apartarAutoViejo(ids: Iterable<string>): Promise<() => Promise<void>> {
-  const apartados: { id: string; ranura: Ranura; nombre?: string }[] = []
-  let sinSitio = 0
-  for (const id of ids) {
-    const lista = await resumenEstados(id)
-    const auto = lista.find((e) => e.ranura === 'auto')
-    const partida = auto && (await leerPartida(id))
-    if (!auto || !partida || auto.fecha + MS_A_LA_VEZ >= partida.fecha) continue
-    const libre = RANURAS_USUARIO.find((r) => !lista.some((e) => e.ranura === r))
-    const suyo = libre && (await leerEstado(id, 'auto'))
-    if (!libre || !suyo) {
-      sinSitio++
-      continue
-    }
-    await ponerEstado({ ...suyo, clave: claveEstado(id, libre), ranura: libre, nombre: 'Antes de recuperar la copia' })
-    await borrarEstado(id, 'auto')
-    apartados.push({ id, ranura: libre, nombre: suyo.nombre })
-  }
-  if (apartados.length || sinSitio) registrar('info', 'Punto donde se dejó más antiguo que la partida recuperada', { apartados: apartados.length, sinSitio })
-  return async () => {
-    for (const a of apartados) {
-      const e = await leerEstado(a.id, a.ranura)
-      if (!e) continue
-      await ponerEstado({ ...e, clave: claveEstado(a.id, 'auto'), ranura: 'auto', nombre: a.nombre })
-      await borrarEstado(a.id, a.ranura)
-    }
-  }
+async function apartarAutoViejo(vuelta: Vuelta): Promise<() => Promise<void>> {
+  const r = await apartarAutos(vuelta.partidas, 'Antes de recuperar la copia', async (id, fecha) => {
+    const partida = await leerPartida(id)
+    return !!partida && (!vuelta.autos.has(id) || fecha + MS_A_LA_VEZ < partida.fecha)
+  })
+  if (r.apartados || r.sinSitio.length) registrar('info', 'Punto donde se dejó de otra partida que la recuperada', { apartados: r.apartados, sinSitio: r.sinSitio.length })
+  return r.deshacer
 }
 
 /**
@@ -762,6 +735,7 @@ async function aplicar(
         } else nuevos.push([e.id, e.ranura] as const)
         await ponerEstado(estado)
       }
+      if (e.ranura === 'auto') vuelta.autos.add(e.id)
       alAvanzar?.(i + 1, estados.length)
     }
   } catch (e) {
@@ -861,6 +835,7 @@ async function aplicar(
   const criticaPrevia = critica.length ? (await listarCritica()).filter((c) => critica.some((x) => x.id === c.id)) : []
   const deshacerEstadosYNotas = () =>
     todosLosPasos([
+      () => borrarSesiones(nuevas),
       () => ponerCritica(criticaPrevia, critica.map((c) => c.id)),
       deshacerEstados,
       () => importarNotas(notasPrevias.filter((n): n is Nota => !!n)),
@@ -870,7 +845,7 @@ async function aplicar(
       ...tocados.flatMap((id, i) => (diarioPrevio[i] ? [] : [() => borrarDiario(id)])),
       deshacerDatos,
     ])
-  let nuevas = 0
+  let nuevas: number[] = []
   try {
     await importarNotas(notas)
     await importarDiario(diario)
@@ -890,7 +865,7 @@ async function aplicar(
   const cuantas = partidas.length
   partidas.length = 0
   partidasPrevias.length = 0
-  return { partidas: cuantas, estados: estados.length, sesiones: nuevas, notas: notas.length, fuera: fuera.length, juegos: juegosPuestos.length, deshacerEstadosYNotas }
+  return { partidas: cuantas, estados: estados.length, sesiones: nuevas.length, notas: notas.length, fuera: fuera.length, juegos: juegosPuestos.length, deshacerEstadosYNotas }
 }
 
 /** Importa una copia en JSON (formato 1 a 4). */
@@ -996,7 +971,7 @@ export async function importarCopias(ficheros: File[], alAvanzar?: (fichero: num
     for (const [i, { f }] of orden.entries()) {
       hechas.push(await importarCopia(f, (hechos, total) => alAvanzar?.(i, hechos, total), conTodo, vuelta))
     }
-    devolverAuto = await apartarAutoViejo(vuelta.partidas)
+    devolverAuto = await apartarAutoViejo(vuelta)
   } catch (e) {
     await deshacer().catch((e2: Error) => registrar('error', 'No se pudo dejar como estaba tras fallar la copia', e2.message))
     throw e
@@ -1100,9 +1075,11 @@ export async function copiaDeTodas(version: string, { sigue, siempre, parte = 1,
   const { ultimaCopia, copiaSinEstados } = leerAjustes()
   const desde = copiaSinEstados ? 0 : (ultimaCopia ?? 0)
   if (!siempre && parte === 1) {
-    const [partidas, juegos, deFuera, plan] = await Promise.all([listarPartidas(), listarJuegos(), listarFuera(), listarPlan()])
+    const [partidas, juegos, deFuera, plan, notas, diario, critica] = await Promise.all([listarPartidas(), listarJuegos(), listarFuera(), listarPlan(), listarNotas(), listarDiario(), listarCritica()])
+    // Un comentario, una nota o lo pegado del chat también cuentan, aunque no se haya jugado (v0.220.0)
+    const apuntes = notas.some((n) => n.fecha > desde) || diario.some((e) => (e.cambiado ?? 0) > desde) || critica.some((c) => c.fecha > desde)
     // Cada vez que se juega se guarda el punto donde se dejó
-    if (!partidas.some((p) => p.fecha > desde) && !juegos.some((j) => (j.ultimaVez ?? 0) > desde) && !deFuera.some((j) => j.cambiado > desde) && !plan.some((p) => p.cambiado > desde)) return null
+    if (!apuntes && !partidas.some((p) => p.fecha > desde) && !juegos.some((j) => (j.ultimaVez ?? 0) > desde) && !deFuera.some((j) => j.cambiado > desde) && !plan.some((p) => p.cambiado > desde)) return null
   }
   const c = await prepararCopia(true, version, alAvanzar, undefined, { bytes: Math.min(BYTES_COPIA, topeHoja()), sigue, parte })
   return !c || (sigue && !sigue()) ? null : c

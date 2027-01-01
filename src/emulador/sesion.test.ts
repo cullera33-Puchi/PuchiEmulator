@@ -229,3 +229,48 @@ describe('con el reloj en el hilo y sin mando (v0.138.0)', () => {
     expect(s.ultimaMascara).toBe(0)
   })
 })
+
+describe('el estado para reabrir con otra imagen y el cierre (v0.220.0)', () => {
+  const sesionCon = (motor: object) => {
+    const s = Object.create(Sesion.prototype)
+    Object.assign(s, { cerrada: false, roto: false, cierre: null, arranques: 1, estadoTomado: null, sinEscribir: null, medida: { tiempo: 0 }, canalSonido: null, historial: { cerrar() {} }, o: { juego: { id: 'x', sistema: 'gba' } }, motor })
+    s.mirarDisco = async () => undefined
+    s.pausar = () => undefined
+    return s
+  }
+
+  it('un estado que llega cuando el juego ya ha seguido no vale', async () => {
+    let llega: (r: object) => void = () => undefined
+    const s = sesionCon({ guardarEstado: () => new Promise((r) => (llega = r)) })
+    const tarde = s.estadoActual()
+    s.arranques++
+    llega({ datos: new Uint8Array(4) })
+    expect(await tarde).toBeNull()
+    expect(s.estadoTomado).toBeNull()
+    const bien = s.estadoActual()
+    llega({ datos: new Uint8Array(4) })
+    expect((await bien)?.byteLength).toBe(4)
+  })
+
+  it('con el motor colgado, el cierre acaba y se termina su hilo', async () => {
+    vi.useFakeTimers()
+    const pasos: string[] = []
+    const s = sesionCon({ desechar: () => pasos.push('desechar'), terminar: () => pasos.push('terminar'), descargar: async () => void pasos.push('descargar') })
+    s.guardarTodo = () => new Promise(() => undefined)
+    const cierre = s.cerrar()
+    await vi.advanceTimersByTimeAsync(6500)
+    expect(pasos).toEqual(['desechar'])
+    await vi.advanceTimersByTimeAsync(14_000)
+    await cierre
+    expect(pasos).toEqual(['desechar', 'terminar'])
+    vi.useRealTimers()
+  })
+
+  it('si todo contesta, se descarga como siempre', async () => {
+    const pasos: string[] = []
+    const s = sesionCon({ desechar: () => pasos.push('desechar'), terminar: () => pasos.push('terminar'), descargar: async () => void pasos.push('descargar') })
+    s.guardarTodo = async () => undefined
+    await s.cerrar()
+    expect(pasos).toEqual(['descargar'])
+  })
+})

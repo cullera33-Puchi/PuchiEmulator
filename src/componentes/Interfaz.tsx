@@ -230,7 +230,15 @@ export function Hoja({ abierta, alCerrar, titulo, oscura, ancha, children }: { a
       if (dy > 110 || (v > 0.4 && dy > 30)) {
         el.style.transform = 'translate3d(0, 100%, 0)'
         registrar('info', 'Hoja cerrada arrastrando')
-        window.setTimeout(() => alCerrarRef.current(), 200)
+        window.setTimeout(() => {
+          alCerrarRef.current()
+          // Una hoja ocupada no se deja cerrar (v0.220.0): vuelve a su sitio, que si no quedaba el fondo oscuro y nada más
+          window.setTimeout(() => {
+            if (!el.isConnected || arrastrando) return
+            el.style.transform = ''
+            if (velo.current) velo.current.style.opacity = ''
+          }, 60)
+        }, 200)
       } else {
         el.style.transform = ''
         if (velo.current) velo.current.style.opacity = ''

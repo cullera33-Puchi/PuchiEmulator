@@ -4,14 +4,11 @@ Lista viva, pedida el 31/12/2026. Lo que se confirma se quita de aquí y queda e
 
 ## Por decir
 
-- «Ratos sueltos» del plan (v0.214.0): si le sirven así y si los quiere más arriba.
 - Capturas en la ficha de los juegos (v0.214.0): cuántas faltan tras buscarlas todas en Ajustes, Carátulas, y si aparecen las carátulas que faltaban.
-- Plan del año (v0.211.0): si lo jugado del mes frente a lo que tocaba se entiende y no recarga, y si la marca de «Jugando» le gusta. Empieza a verse el 1 de enero.
 - Juegos de la app apuntados fuera (v0.207.0): si era lo que pedía.
-- «Efecto retro»: si gusta así, o más o menos marcado (un juego de PlayStation 2 o GameCube y otro de GBA).
 - «Intermedia» y botón de disposiciones en DS y 3DS: si el tamaño y Select con la palanca derecha resultan cómodos.
 - «Ahorrar batería» en Nintendo 3DS: si compensa.
-- Volante con el iPhone en Gran Turismo 4: grados, tamaño de los pedales y si iOS gira la pantalla.
+- Segunda palanca de la New 3DS (v0.220.0): si Super Smash Bros. y Majora's Mask 3D la usan con el Kishi y van igual de fluidos.
 - Pendientes de fuera que salen solos al añadir el juego: si queda alguno o pregunta demasiado.
 
 ## Registros del iPhone
@@ -24,15 +21,19 @@ Lista viva, pedida el 31/12/2026. Lo que se confirma se quita de aquí y queda e
 | Un juego de rol de GBA, Super Nintendo o DS (v0.206.0 o posterior) | Medir el ahorro con la imagen quieta |
 | Cerrar varios juegos de PlayStation 2 seguidos (v0.204.0 o posterior) | Que el hilo se cierre siempre |
 | Super Smash Bros. de 3DS en los menús, con un guardado rápido donde se note el tirón | Las lecturas de la pantalla |
+| Un combate de Super Smash Bros. de 3DS (v0.220.0 o posterior) | El retraso del mando (`msMandoImagen`) y si se mantiene a 60 |
 | Super Mario 3D Land | Los sombreadores nuevos |
 | Persona 4 Golden andando por la calle comercial (v0.218.0 o posterior) | Si pasa de las 25 imágenes por segundo de antes |
 | Un juego de PSP, unos 5 minutos (v0.218.0 o posterior) | Cuánto baja el trabajo del procesador |
 | Dreamcast, Nintendo 64 y DS, unos 5 minutos cada uno | Completar la tabla de consumo |
 | Super Mario Sunshine y Mario Golf, abiertos dos veces | Las paradas de la segunda vez |
+| Need for Speed: Most Wanted, unos minutos (v0.220.0 o posterior) | Cuánto baja el trabajo del procesador |
 | NBA Street, Burnout 3 en los menús, Manhunt 2 y Kirby Air Ride | Confirmar las últimas mejoras |
 
 ## Por probar
 
+- Restaurar una copia de «Copias en este iPhone» con un juego a medias (v0.220.0): que arranque con la partida restaurada y que el punto de antes salga en sus estados.
+- Con el Kishi puesto, Siri o una llamada en mitad de un juego (v0.220.0): que el sonido vuelva solo.
 - Persona 4 Golden con la traducción corregida (`Persona4-espanol-2.puchitrad`, 01/01/2027): que pase la escena de clase del 13 de abril.
 - Copia de toda la app: si termina de guardarse en iCloud.
 - Trucos: poner y quitar uno en PlayStation 2, GameCube, PSP y Dreamcast.
@@ -45,7 +46,11 @@ Lista viva, pedida el 31/12/2026. Lo que se confirma se quita de aquí y queda e
 
 ## Después
 
-- Seguir bajando el consumo de PlayStation 2 y GameCube, que es lo prioritario; después Nintendo 3DS, PSP y PS Vita (petición del 1/1).
+- Rendimiento de las consolas: en pausa hasta que lleguen los registros de arriba (decisión del usuario del 1/1).
+- Ideas de la revisión del 1/1, sin decidir: la última nota a la vista al abrir un juego que llevas semanas sin tocar, el resumen del año como imagen, «¿A qué juego ahora?» dentro de la app, listas propias, pasar los «Ratos sueltos» de un año a otro y una papelera de estados.
 - Persona 4 Golden: seguir cuando el usuario juegue más. Lo siguiente en el dibujo, dejar en la tarjeta gráfica las mallas que no cambian (unos 4,6 MB por imagen en la calle comercial).
-- SingStar de PlayStation 2 con el micro del iPhone (pedido el 31/12): Play! no imita sus micros USB. Primero, que el usuario abra el juego, diga hasta dónde llega y mande el registro; si pasa de los menús, imitar los micros y pasarles el sonido del iPhone (`getUserMedia`, un solo cantante, auriculares con cable y retraso ajustable). Esfuerzo medio.
 - Leve: elegir la plataforma con el mando en la ficha de un juego de fuera, y la cola del filtro de sonido de PS Vita.
+
+## Descartado
+
+- El 1/1/2027: el micro de SingStar en PlayStation 2, la carga de Burnout en GameCube y las manchas alrededor del coche y la zona de curación de F-Zero GX.

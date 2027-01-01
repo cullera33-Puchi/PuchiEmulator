@@ -24,7 +24,7 @@ import { NOMBRE_REGION_MCD, problemaBiosNeoGeo, problemaBiosPsx, validarBiosDc, 
 import { quitarDeLaBiblioteca } from '../lib/biblioteca'
 import { calcularSobrante, guardadoSinJuego, ocupacionPorJuego, type JuegoQuitado, type OcupacionJuego } from '../lib/ocupacion'
 import { aplicarLetra } from '../lib/letra'
-import { type Juego, borrarEstadosDe, borrarProgreso, espacioUsado, estadosCopiados, liberarEspacio, listarSesiones, moverRomsAFicheros, olvidarCopiados, OtraVentana, pesoDelResto, guardarBiosDc, guardarBiosMcd, guardarBiosNeoGeo, guardarBiosPsx, guardarBiosSaturn, listarFuera, listarJuegos, ocupacionGuardada, restaurarEstados, listarPartidas, pedirPersistencia, sustituirPartidas } from '../lib/almacen'
+import { type Juego, borrarEstadosDe, borrarProgreso, espacioUsado, estadosCopiados, liberarEspacio, listarSesiones, moverRomsAFicheros, olvidarCopiados, OtraVentana, pesoDelResto, guardarBiosDc, guardarBiosMcd, guardarBiosNeoGeo, guardarBiosPsx, guardarBiosSaturn, listarFuera, listarJuegos, ocupacionGuardada, listarPartidas, pedirPersistencia } from '../lib/almacen'
 import { ErrorArchivo, importarCopias, mirarCopia } from '../lib/copias'
 import { cuando, cuandoCorto, plural, tamano } from '../lib/formato'
 import { borrarRegistro, copiarTexto, enviarTexto, leerRegistro, registrar, suscribirRegistro, textoRegistro } from '../lib/registro'
@@ -127,6 +127,7 @@ export function Ajustes({ alVolver }: { alVolver: () => void }) {
     setBuscando(false)
     registrar('info', 'Buscar actualización', { resultado: r })
     if (r === 'al-dia') avisar(`Tienes la última versión (${APP_VERSION})`)
+    else if (r === 'descargando') avisar('Hay una versión nueva y se está descargando: la app avisa cuando esté')
     else if (r === 'sin-conexion') avisar('No se ha podido buscar: mira la conexión')
   }
   const resumenComprobacion = useResumenComprobacion()
@@ -286,22 +287,17 @@ export function Ajustes({ alVolver }: { alVolver: () => void }) {
   const borrarEstadosDeJuego = async (o: OcupacionJuego) => {
     const ok = await confirmar({
       titulo: `¿Borrar los estados guardados de «${o.juego.nombre}»?`,
-      mensaje: 'La partida del juego no se toca. Podrás deshacerlo durante unos segundos.',
+      mensaje: 'La partida del juego no se toca. Los estados no se pueden recuperar después.',
       aceptar: 'Borrar estados',
       destructivo: true,
     })
     if (!ok) return
     setOcupacionElegida(null)
     const borrados = await borrarEstadosDe(o.juego.id)
-    registrar('info', 'Estados de un juego borrados', { estados: borrados.length })
+    registrar('info', 'Estados de un juego borrados', { estados: borrados })
     await calcularOcupacion()
     void espacioUsado().then(setEspacio)
-    avisar(plural(borrados.length, 'estado borrado', 'estados borrados'), {
-      fn: async () => {
-        await restaurarEstados(borrados, [])
-        await calcularOcupacion()
-      },
-    })
+    avisar(plural(borrados, 'estado borrado', 'estados borrados'))
   }
 
   // Lo de los juegos quitados (v0.82.0): antes de borrar, una copia de las partidas; los estados no vuelven
@@ -511,14 +507,16 @@ export function Ajustes({ alVolver }: { alVolver: () => void }) {
     setCopiaElegida(null)
     const ok = await confirmar({
       titulo: `¿Restaurar la copia ${cuando(c.creada)}?`,
-      mensaje: `Las partidas guardadas de este iPhone se sustituyen por las ${plural(c.partidas, 'partida', 'partidas')} de la copia. Podrás deshacerlo durante unos segundos.`,
+      mensaje: `Las partidas guardadas de este iPhone se sustituyen por las ${plural(c.partidas, 'partida', 'partidas')} de la copia. En los juegos que cambien, el punto donde lo dejaste pasa a una ranura libre de sus estados. Podrás deshacerlo durante unos segundos.`,
       aceptar: 'Restaurar',
     })
     if (!ok) return
     try {
-      const { antes } = await restaurarCopia(c.fecha)
+      const r = await restaurarCopia(c.fecha)
       recargarCopias()
-      avisar('Copia restaurada', { fn: () => void sustituirPartidas(antes).then(() => registrar('info', 'Restaurar copia deshecho')) })
+      avisar(r.sinSitio ? `Copia restaurada. En ${plural(r.sinSitio, 'juego', 'juegos')} sin ranuras libres, empieza desde el principio y no donde lo dejaste` : 'Copia restaurada', {
+        fn: () => void r.deshacer().then(() => registrar('info', 'Restaurar copia deshecho')),
+      })
     } catch (e) {
       avisar((e as Error).message || 'No se ha podido restaurar')
     }
