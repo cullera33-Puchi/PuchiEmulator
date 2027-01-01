@@ -32,7 +32,7 @@ jobs:
       - run: npm run build && npm run build:ordenador && bash windows/sdl.sh
       - name: SDL, con un mando imitado
         if: always()
-        run: cd windows && go test -tags app -run TestSdl -v .
+        run: cd windows && go test -tags app -run "TestSdl|TestMedidas" -v .
       - name: De punta a punta, con Edge
         run: npx playwright test -c playwright.ordenador.config.ts ordenador
         env:

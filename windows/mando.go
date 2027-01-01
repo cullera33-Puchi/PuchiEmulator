@@ -151,21 +151,70 @@ func (m Mando) rpcs3(b Botones) string {
 	return strings.NewReplacer("Handler: XInput", "Handler: SDL", "XInput Pad #1", strings.NewReplacer(`\`, `\\`, `"`, `\"`).Replace(m.Nombre)+" 1").Replace(t)
 }
 
-// retroarch: con SDL, los números de SDL; los de XInput son los que reconoce solo
-func (m Mando) retroarch() [][2]string {
-	if !m.Sdl {
-		return [][2]string{{"input_player1_joypad_index", strconv.Itoa(m.Indice)}}
+// retroarch: todo escrito, también con XInput (v0.226.0): lo que no se escribe lo pone RetroArch por su cuenta, y un botón cambiado haría
+// las dos cosas. Cada mando tiene sus números: los del navegador, a los de SDL o a los de XInput
+func (m Mando) retroarch(sistema string, b Botones) [][2]string {
+	num := [12]string{"0", "1", "2", "3", "4", "5", "", "", "7", "6", "8", "9"}
+	r := [][2]string{{"input_autodetect_enable", "false"}, {"input_toggle_fast_forward_axis", "+5"}}
+	if m.Sdl {
+		num = [12]string{"0", "1", "2", "3", "9", "10", "", "", "4", "6", "7", "8"}
+		r = append(r, [2]string{"input_joypad_driver", "sdl2"}, [2]string{"input_player1_joypad_index", "0"})
+	} else {
+		r = append(r, [2]string{"input_joypad_driver", "xinput"}, [2]string{"input_player1_joypad_index", strconv.Itoa(m.Indice)})
 	}
-	r := [][2]string{{"input_joypad_driver", "sdl2"}, {"input_player1_joypad_index", "0"}, {"input_autodetect_enable", "false"},
-		{"input_enable_hotkey_btn", "4"}, {"input_save_state_btn", "9"}, {"input_load_state_btn", "10"}, {"input_toggle_fast_forward_axis", "+5"},
-		{"input_player1_l2_axis", "+4"}, {"input_player1_r2_axis", "+5"}}
-	for i, n := range []string{"b", "a", "y", "x", "select", "", "start", "l3", "r3", "l", "r", "up", "down", "left", "right"} {
-		if n != "" {
-			r = append(r, [2]string{"input_player1_" + n + "_btn", strconv.Itoa(i)})
+	r = append(r, [2]string{"input_enable_hotkey_btn", num[8]}, [2]string{"input_save_state_btn", num[4]}, [2]string{"input_load_state_btn", num[5]})
+	// Del botón de la consola al que lee el núcleo en ese sitio
+	de := map[string]string{"B": "b", "A": "a", "Y": "y", "X": "x", "L": "l", "R": "r", "L2": "l2", "R2": "r2", "L3": "l3", "R3": "r3", "SELECT": "select", "START": "start"}
+	siempre := Botones{"B": {0}, "A": {1}, "Y": {2}, "X": {3}, "L": {4}, "R": {5}, "L2": {6}, "R2": {7}, "SELECT": {8}, "START": {9}, "L3": {10}, "R3": {11}}
+	if sistema == "n64" {
+		de = map[string]string{"A": "b", "B": "y", "Z": "l2", "L": "select", "R": "r2", "START": "start", "C_ABAJO": "a", "C_ARRIBA": "x", "C_IZQUIERDA": "l", "C_DERECHA": "r"}
+		siempre = Botones{"A": {0}, "B": {2}, "C_ABAJO": {1}, "C_IZQUIERDA": {3}, "L": {4}, "R": {5, 7}, "Z": {6}, "START": {9}}
+	}
+	// Lo que no venga, en su sitio de siempre si nadie lo ha cogido
+	usados, todos := map[int]bool{}, Botones{}
+	for _, l := range b {
+		for _, x := range l {
+			usados[x] = true
 		}
 	}
+	for c := range de {
+		if todos[c] = b[c]; len(b[c]) == 0 {
+			for _, x := range siempre[c] {
+				if !usados[x] {
+					todos[c] = append(todos[c], x)
+				}
+			}
+		}
+	}
+	b = todos
+	for c, n := range de {
+		btn, eje := "nul", "nul"
+		for _, x := range b[c] {
+			switch {
+			case x == 6:
+				eje = "+4"
+			case x == 7:
+				eje = "+5"
+			case x >= 0 && x < len(num) && btn == "nul":
+				btn = num[x]
+			}
+		}
+		r = append(r, [2]string{"input_player1_" + n + "_btn", btn}, [2]string{"input_player1_" + n + "_axis", eje})
+	}
+	for i, n := range []string{"up", "down", "left", "right"} {
+		x := "h0" + n
+		if m.Sdl {
+			x = strconv.Itoa(11 + i)
+		}
+		r = append(r, [2]string{"input_player1_" + n + "_btn", x})
+	}
+	// En XInput, hacia arriba es positivo; en SDL, hacia abajo
 	for i, n := range []string{"l_x", "l_y", "r_x", "r_y"} {
-		r = append(r, [2]string{"input_player1_" + n + "_plus_axis", "+" + strconv.Itoa(i)}, [2]string{"input_player1_" + n + "_minus_axis", "-" + strconv.Itoa(i)})
+		mas, menos := "+", "-"
+		if !m.Sdl && i%2 == 1 {
+			mas, menos = menos, mas
+		}
+		r = append(r, [2]string{"input_player1_" + n + "_plus_axis", mas + strconv.Itoa(i)}, [2]string{"input_player1_" + n + "_minus_axis", menos + strconv.Itoa(i)})
 	}
 	return r
 }

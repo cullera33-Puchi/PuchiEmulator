@@ -40,7 +40,7 @@ func juegosNuevos(c *Config, tengo []JuegoApp) []Nuevo {
 		}
 	}
 	r := []Nuevo{}
-	for _, s := range []string{"ps2", "gc", "wii", "wiiu", "x360", "ps3", "switch", "psx"} {
+	for _, s := range []string{"ps2", "gc", "wii", "wiiu", "x360", "ps3", "switch", "psx", "n64"} {
 		que := lleva[s]
 		raices := []string{filepath.Join(carpetaJuegos(c), que.carpeta)}
 		if s == "wii" {

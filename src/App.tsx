@@ -16,6 +16,8 @@ import { anotarModelo } from './lib/mandoFisico'
 import { useMandoEnLaApp } from './lib/navegarMando'
 import { registrar } from './lib/registro'
 import { AnadirEnOrdenador, EmpezarEnOrdenador, JugarEnOrdenador, useOrdenador, useTamanoDePantalla, useVersionNueva } from './componentes/Ordenador'
+import { PuestaEnMarcha } from './componentes/PuestaEnMarcha'
+import { QuitadosAlli } from './componentes/QuitadosAlli'
 import { useEnviarAlSalir } from './componentes/PartidasWindows'
 import { Sincronizador } from './componentes/Sincronizar'
 import { TecladoMando } from './componentes/TecladoMando'
@@ -346,11 +348,13 @@ function Pantallas() {
       <AyudaMando />
       <AvisoVersion visible={actual.tipo !== 'juego'} />
       <Sincronizador sinJuego={sinJuego} />
+      <QuitadosAlli sinJuego={sinJuego} />
       {EN_ORDENADOR ? (
         <>
           <JugarEnOrdenador juego={aqui?.juego ?? null} soloBajar={aqui?.soloBajar} yaAbierto={aqui?.yaAbierto} alCerrar={cerrarAqui} alAcabar={() => void ponerAlDia()} />
           <TecladoMando />
           <AnadirEnOrdenador />
+          <PuestaEnMarcha />
           <EmpezarEnOrdenador alTraer={() => void ponerAlDia()} />
         </>
       ) : (

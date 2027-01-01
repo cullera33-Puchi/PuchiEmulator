@@ -9,7 +9,7 @@
  * la copia en un solo JSON con base64 (formato 1 a 4) agotaba la memoria del iPhone y la app se
  * cerraba. Las copias de antes se siguen recuperando.
  */
-import { sinBorrados } from './borrados'
+import { llegaQuitado, quitadosAqui, sinApuntar, sinBorrados, soloAqui, type Quitado } from './borrados'
 import {
   anotarCopiados,
   aplicarFichas,
@@ -168,6 +168,8 @@ interface IndiceCopia {
   /** Las fichas de los juegos, sin sus ficheros: al recuperarlas, cada uno queda pendiente de elegir el suyo */
   biblioteca?: JuegoEnCopia[]
   ajustes?: Partial<Ajustes>
+  /** Solo en la que va al otro aparato (v0.226.0): lo que se ha quitado en este y sigue sin estar */
+  quitados?: Quitado[]
 }
 
 /** Principio y final del fichero binario (8 bytes cada uno); antes del final, el tamaño del índice */
@@ -376,7 +378,7 @@ export async function prepararCopia(conEstados: boolean, version: string, alAvan
     fichas: juegos.filter((j) => j.favorito || j.estado).map((j) => ({ id: j.id, favorito: j.favorito, estado: j.estado, terminado: j.terminado, fichaCambiada: j.fichaCambiada })),
     diario,
     critica,
-    ...(todo ? { fuera: fuera_, plan, trucos, caratulas: [], biblioteca: juegos.map(paraCopia), ...(soloBiblioteca ? {} : { ajustes: ajustesParaCopia() }) } : {}),
+    ...(todo ? { fuera: fuera_, plan, trucos, caratulas: [], biblioteca: juegos.map(paraCopia), ...(soloBiblioteca ? { quitados: quitadosAqui().filter((q) => !(q.tipo === 'juego' ? juegos : fuera_).some((j) => j.id === q.id)) } : { ajustes: ajustesParaCopia() }) } : {}),
   }
   // Ya van comprimidas (JPEG)
   for (const c of caratulas) indice.caratulas!.push({ id: c.id, origen: c.origen, fecha: c.fecha, de: c.de, datos: await anadir(c.datos, false) })
@@ -807,7 +809,7 @@ async function aplicar(
       await guardarTrucos(t)
     }
   } catch (e) {
-    await deshacerDatos().catch((e2: Error) => registrar('error', 'No se pudo dejar como estaba tras fallar la copia', e2.message))
+    await sinApuntar(deshacerDatos).catch((e2: Error) => registrar('error', 'No se pudo dejar como estaba tras fallar la copia', e2.message))
     await dejarComoEstaba()
     throw e
   }
@@ -874,7 +876,7 @@ async function aplicar(
     await aplicarFichas(fichas, creada)
     nuevas = await importarSesiones(sesiones)
   } catch (e) {
-    await deshacerEstadosYNotas().catch((e2: Error) => registrar('error', 'No se pudo dejar como estaba tras fallar la copia', e2.message))
+    await sinApuntar(deshacerEstadosYNotas).catch((e2: Error) => registrar('error', 'No se pudo dejar como estaba tras fallar la copia', e2.message))
     await dejarComoEstaba()
     throw e
   }
@@ -883,7 +885,7 @@ async function aplicar(
   const cuantas = partidas.length
   partidas.length = 0
   partidasPrevias.length = 0
-  return { partidas: cuantas, estados: estados.length, sesiones: nuevas.length, notas: notas.length, fuera: fuera.length, juegos: juegosPuestos.length, deshacerEstadosYNotas }
+  return { partidas: cuantas, estados: estados.length, sesiones: nuevas.length, notas: notas.length, fuera: fuera.length, juegos: juegosPuestos.length, deshacerEstadosYNotas: () => soloAqui(deshacerEstadosYNotas) }
 }
 
 /** Importa una copia en JSON (formato 1 a 4). */
@@ -965,6 +967,9 @@ export async function importarCopia(f: Blob, alAvanzar?: Avance, conTodo = false
     resto.fuera = resto.fuera.filter((j) => vale('fuera', j.id, j.cambiado))
     resto.plan = resto.plan.filter((p) => vale('plan', p.clave, p.cambiado))
     if (deLaApp) deLaApp.biblioteca = deLaApp.biblioteca?.filter((j) => vale('juego', j.id, Math.max(j.anadido || 0, j.fichaCambiada ?? 0)))
+    const r = await aplicar(partidas, estados, resto, alAvanzar, deLaApp, vuelta)
+    llegaQuitado(indice.quitados)
+    return r
   }
   return aplicar(partidas, estados, resto, alAvanzar, deLaApp, vuelta)
 }

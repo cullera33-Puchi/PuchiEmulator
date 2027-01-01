@@ -20,7 +20,7 @@ import (
 )
 
 // deCada: el emulador que se pone para cada consola. Todos son de código libre: se pueden modificar
-var deCada = map[string]string{"ps2": "pcsx2", "gc": "dolphin", "wii": "dolphin", "wiiu": "cemu", "x360": "xenia", "ps3": "rpcs3", "switch": "ryujinx", "psx": "retroarch"}
+var deCada = map[string]string{"ps2": "pcsx2", "gc": "dolphin", "wii": "dolphin", "wiiu": "cemu", "x360": "xenia", "ps3": "rpcs3", "switch": "ryujinx", "psx": "retroarch", "n64": "retroarch"}
 
 func bajarTexto(url string) (string, error) {
 	q, _ := http.NewRequest("GET", url, nil)
@@ -256,44 +256,20 @@ func (p *Programa) ponerEmulador(clave string) error {
 		e = p.emulador(clave)
 	}
 	if clave == "retroarch" && e != nil {
-		if nucleoPsx(e) == "" {
-			tmp, err := os.MkdirTemp("", "puchi")
-			if err != nil {
-				return err
+		// Un fallo con una consola no deja sin la otra
+		var fallos []error
+		for _, x := range []string{"psx", "n64"} {
+			if err := ponerNucleo(e, x); err != nil {
+				fallos = append(fallos, err)
+				continue
 			}
-			defer os.RemoveAll(tmp)
-			f := filepath.Join(tmp, "nucleo.zip")
-			if err := bajarFichero(retroWeb+"/nightly/windows/x86_64/latest/swanstation_libretro.dll.zip", f); err != nil {
-				return fmt.Errorf("No se ha podido bajar el emulador de PlayStation: %v", err)
-			}
-			z, err := zip.OpenReader(f)
-			if err != nil {
-				return err
-			}
-			defer z.Close()
-			for _, x := range z.File {
-				if filepath.Base(x.Name) != "swanstation_libretro.dll" {
-					continue
-				}
-				r, err := x.Open()
-				if err != nil {
-					return err
-				}
-				b, err := io.ReadAll(r)
-				r.Close()
-				if err == nil {
-					err = escribir(filepath.Join(e.Datos, "cores", "swanstation_libretro.dll"), b)
-				}
-				if err != nil {
-					return err
-				}
-			}
-			if nucleoPsx(e) == "" {
-				return errors.New("No se ha podido poner el emulador de PlayStation.")
-			}
+			// La sincronización tiene que mirar las partidas en el mismo emulador que se abre
+			p.c.Preferido[x] = "retroarch"
 		}
-		// La sincronización tiene que mirar las partidas en el mismo emulador que se abre
-		p.c.Preferido["psx"] = "retroarch"
+		if err := errors.Join(fallos...); err != nil {
+			guardarJSON("ajustes.json", p.c)
+			return err
+		}
 	}
 	// La tarjeta, en carpeta: es como se pasan las partidas de un juego sin tocar las de los demás
 	if e = p.emulador(clave); e != nil && e.destino != nil && e.destino.Problema() != "" {
@@ -302,6 +278,44 @@ func (p *Programa) ponerEmulador(clave string) error {
 		}
 	}
 	return guardarJSON("ajustes.json", p.c)
+}
+
+// ponerNucleo baja el núcleo de RetroArch de una consola, de la web de RetroArch
+func ponerNucleo(e *Emulador, sistema string) error {
+	if nucleoDe(e, sistema) != "" {
+		return nil
+	}
+	n := nucleosDe[sistema][0] + "_libretro.dll"
+	tmp, err := os.MkdirTemp("", "puchi")
+	if err != nil {
+		return err
+	}
+	defer os.RemoveAll(tmp)
+	f := filepath.Join(tmp, "nucleo.zip")
+	if err := bajarFichero(retroWeb+"/nightly/windows/x86_64/latest/"+n+".zip", f); err != nil {
+		return fmt.Errorf("No se ha podido bajar el emulador de %s: %v", nombreSistema[sistema], err)
+	}
+	z, err := zip.OpenReader(f)
+	if err != nil {
+		return err
+	}
+	defer z.Close()
+	for _, x := range z.File {
+		if filepath.Base(x.Name) != n {
+			continue
+		}
+		r, err := x.Open()
+		if err != nil {
+			return err
+		}
+		b, err := io.ReadAll(r)
+		r.Close()
+		if err != nil {
+			return err
+		}
+		return escribir(filepath.Join(e.Datos, "cores", n), b)
+	}
+	return fmt.Errorf("No se ha podido poner el emulador de %s.", nombreSistema[sistema])
 }
 
 /* ---- Los ajustes para la consola ---- */
@@ -373,7 +387,7 @@ func dejarListo(clave, d string) error {
 		return poner("portable/controllerProfiles/controller0.xml", mandoCemu(nil))
 	case "retroarch":
 		return poner("retroarch.cfg", "video_fullscreen = \"true\"\r\nvideo_driver = \"vulkan\"\r\nvideo_vsync = \"true\"\r\npause_nonactive = \"false\"\r\nuser_language = \"3\"\r\nquit_press_twice = \"false\"\r\nlog_to_file = \"true\"\r\nlog_to_file_timestamp = \"false\"\r\nlibretro_log_level = \"1\"\r\n"+
-			"input_enable_hotkey_btn = \"6\"\r\ninput_menu_toggle_btn = \"7\"\r\ninput_save_state_btn = \"4\"\r\ninput_load_state_btn = \"5\"\r\ninput_toggle_fast_forward_axis = \"+5\"\r\nsort_savefiles_enable = \"false\"\r\nsort_savestates_enable = \"false\"\r\n")
+			"input_enable_hotkey_btn = \"7\"\r\ninput_menu_toggle_btn = \"nul\"\r\ninput_save_state_btn = \"4\"\r\ninput_load_state_btn = \"5\"\r\ninput_toggle_fast_forward_axis = \"+5\"\r\nsort_savefiles_enable = \"false\"\r\nsort_savestates_enable = \"false\"\r\n")
 	}
 	return nil
 }
@@ -385,7 +399,7 @@ const tamParte = 24 << 20
 
 var registrosDe = map[string][]string{
 	"pcsx2": {"logs/emulog.txt", "inis/PCSX2.ini"}, "dolphin": {"Logs/dolphin.log", "Config/Dolphin.ini", "Config/GFX.ini"},
-	"retroarch": {"logs/retroarch.log", "retroarch.cfg", "retroarch-core-options.cfg", "config/SwanStation/SwanStation.opt"}, "duckstation": {"duckstation.log", "settings.ini"},
+	"retroarch": {"logs/retroarch.log", "retroarch.cfg", "retroarch-core-options.cfg", "config/SwanStation/SwanStation.opt", "config/Mupen64Plus-Next/Mupen64Plus-Next.opt"}, "duckstation": {"duckstation.log", "settings.ini"},
 }
 
 // capturasDe: los fotogramas capturados con el atajo de PCSX2, y las grabaciones de Dolphin guardadas en su carpeta

@@ -17,7 +17,7 @@ import { APP_VERSION } from './version'
 export const EN_ORDENADOR = import.meta.env.MODE === 'ordenador'
 
 /** Las consolas que ya se juegan en el ordenador */
-export const DEL_ORDENADOR: readonly Sistema[] = ['ps2', 'gc', 'psx', 'wii', 'wiiu', 'x360', 'ps3', 'switch']
+export const DEL_ORDENADOR: readonly Sistema[] = ['ps2', 'gc', 'psx', 'n64', 'wii', 'wiiu', 'x360', 'ps3', 'switch']
 /** Sus emuladores no guardan un momento: en el menú del juego, seguir y cerrar, y lo que se cambie vale para la próxima vez */
 export const SIN_RAPIDOS: readonly Sistema[] = ['wiiu', 'x360', 'ps3', 'switch']
 
@@ -55,6 +55,10 @@ export interface Equipo {
   juegos: string
   instalado: boolean
   tamano: 'auto' | 'normal' | 'grande'
+  /** Lo que está en «Auto» lo pone la app (v0.226.0) */
+  recomendados: boolean
+  /** La pantalla a 60 Hz y el máximo rendimiento, mientras se juega */
+  pantalla: boolean
   version: string
 }
 export type SitioOrdenador = 'aqui' | 'icloud'
@@ -119,6 +123,34 @@ export const firmaElegido = async (j: Juego) => JSON.stringify(await loElegido(j
 export const versionNueva = () => pedir<{ version: string; hay: boolean }>('version-nueva')
 /** Baja la versión nueva, la instala y abre la app otra vez */
 export const actualizarPrograma = () => pedir('actualizar')
+/** Lo que pone la app en «Auto» según dónde se juega, y lo que ha aprendido de un juego en esta consola (v0.226.0) */
+export interface Recomendado {
+  situacion: { tele: boolean; alto: number; hz: number; enchufada: boolean; bateria: number }
+  donde: 'mano-bateria' | 'mano' | 'tele'
+  imagen: ImagenOrdenador
+  aprendido: { escala: number; grafica?: number; porHora?: number; portatil?: boolean; cambio?: 'sube' | 'baja' }
+  activos: boolean
+}
+export const recomendadoPara = (j: Juego) => pedir<Recomendado>('recomendado', { juego: paraElPrograma(j) })
+export const olvidarAprendido = (j: Juego) => pedir('olvidar-aprendido', { juego: paraElPrograma(j) })
+export const ponerRecomendados = (que: 'imagen' | 'sin-imagen' | 'pantalla' | 'sin-pantalla') => pedir('recomendados', { clave: que })
+
+const DONDE = { 'mano-bateria': 'en la mano y con batería', mano: 'en la mano y enchufada', tele: 'en la tele' }
+/** Lo mismo, dicho en una o dos frases */
+export function decirRecomendado(r: Recomendado, suya: ImagenOrdenador = {}): string {
+  if (!r.activos) return '«Auto»: como esté puesto en el emulador. En Ajustes, Este ordenador, puedes activar los ajustes recomendados.'
+  const que = [suya.escala ? '' : r.imagen.escala ? `x${r.imagen.escala}` : '', suya.mejora ? '' : r.imagen.mejora === 'nitida' ? 'imagen nítida' : '', suya.consola ? '' : r.imagen.consola === 'tele' ? 'como en la base' : r.imagen.consola ? 'como en la mano' : ''].filter(Boolean)
+  const t = que.length ? [`Ahora, ${DONDE[r.donde]}, «Auto» es ${que.join(', ')}.`] : []
+  const { grafica, cambio, porHora, portatil } = r.aprendido
+  if (!suya.escala && grafica) t.push(cambio === 'sube' ? `La última vez fue muy sobrada (la gráfica, al ${grafica} %), así que sube un paso.` : cambio === 'baja' ? `La última vez iba al límite (la gráfica, al ${grafica} %), así que ${portatil && !suya.consola ? 'dibuja como en la mano, que pesa menos' : 'baja un paso'}.` : `La última vez la gráfica iba al ${grafica} %: se queda así.`)
+  else if (!suya.escala) t.push('Se ajusta solo según vaya el juego en esta consola.')
+  if (porHora && r.donde === 'mano-bateria') {
+    const min = Math.round(((r.situacion.bateria > 0 ? r.situacion.bateria : 100) / porHora) * 60)
+    t.push(`Gasta un ${porHora} % de batería por hora: te quedan unas ${Math.floor(min / 60)} h y ${Math.round((min % 60) / 10) * 10} min.`)
+  }
+  return t.join(' ')
+}
+
 /** La ventana de la app, otra vez con el tamaño de la pantalla de ahora. La de antes la cierra la página */
 export const otraVentana = (tamano?: Equipo['tamano']) => pedir('otra-ventana', { clave: tamano ?? '' })
 export const energia = (que: 'suspender' | 'apagar' | 'reiniciar') => pedir('energia', { clave: que })

@@ -39,7 +39,10 @@ Lista viva, pedida el 31/12/2026. Lo que se confirma se quita de aquí y queda e
 - Trucos: poner y quitar uno en PlayStation 2, GameCube, PSP y Dreamcast.
 - Google Cloud, Credenciales, cliente web de la app de libros: añadir `https://cullera33-puchi.github.io/PuchiEmulator/conectar.html` en «URI de redireccionamiento autorizados» (v0.222.0). Sin eso, «Conectar con Google Drive» da error.
 - «Sincronizar» por Google Drive, en los dos sentidos.
-- PuchiEmulator en la ROG Ally (v0.225.0 o posterior): instalarlo desde `windows/`, traer la biblioteca, y un juego de PlayStation 2, otro de GameCube y otro de PlayStation, con sus BIOS en iCloud Drive o en la carpeta de juegos.
+- PuchiEmulator en la ROG Ally (v0.226.0 o posterior): instalarlo desde `windows/`, traer la biblioteca, hacer la «Puesta en marcha», y un juego de PlayStation 2, otro de GameCube y otro de PlayStation, con sus BIOS en iCloud Drive o en la carpeta de juegos.
+- En la Ally, un rato del mismo juego en la mano con batería, en la mano enchufada y en la tele (v0.226.0): si la imagen que elige la app es buena y si va fluido, con el registro.
+- En la Ally, un juego de Nintendo 64, con los botones C (v0.226.0).
+- Quitar un juego en un aparato y sincronizar el otro: si la pregunta es lo que esperaba (v0.226.0).
 - En la Ally, jugar con el mando de PlayStation 5 por Bluetooth, también en el menú encima del juego (v0.225.0).
 - En la Ally, «Partidas anteriores» en un juego: volver a una de antes y a la de ahora (v0.225.0).
 - En la tele: que la app salga grande sola y que Suspender y Apagar funcionen (v0.225.0).
@@ -55,6 +58,8 @@ Lista viva, pedida el 31/12/2026. Lo que se confirma se quita de aquí y queda e
 ## Después
 
 - Wii en la Ally: el mando de la Wii de verdad (apuntar, moverlo y el Nunchuk), aparcado por el usuario el 1/1/2027: la mayoría se juegan con mando normal.
+- AYN Thor (Android): aparcada por el usuario el 1/1/2027. Lo más rápido, probar la app en su Chrome; lo mejor, la misma app con los emuladores de Android.
+- El resto de consolas del iPhone en la Ally (PSP, DS, 3DS, Dreamcast, Saturn y las clásicas): más adelante, porque las juega en el móvil.
 - Wii U en la Ally: la pantalla táctil del mando.
 - Que la app se abra sola con Windows en la Ally: cuando esté estable (decisión del usuario del 1/1).
 - Xbox 360 en la Ally: el idioma de la consola.

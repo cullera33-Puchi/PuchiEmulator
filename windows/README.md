@@ -20,6 +20,8 @@ abre los juegos en los emuladores de Windows.
 - `emuladores_app.go`, `imagen.go`, `mandos.go`: bajar y preparar cada emulador, y sus ajustes de imagen y botones, que se devuelven al cerrar.
 - `mando.go`, `mando_windows.go`: con qué mando se juega y qué botón es cada uno en cada emulador. El de la consola, por XInput; los demás,
   por SDL.
+- `recomendar.go`, `recomendar_windows.go`: los ajustes que pone la app en «Auto» según dónde se juega y cómo ha ido cada juego, la pantalla a 60
+  y el máximo rendimiento mientras se juega. Lo aprendido, en `ajustes-aprendidos.json`.
 - `menu.go`: el menú encima del juego. La ventana de la app va por delante de todas solo mientras está abierto.
 - `switch.go`, `ps3.go`, `wiiu.go`, `wiiu_imagen.go`, `xbox.go`, `carpetas.go`: lo propio de cada consola.
 - `partidas_juego.go`: una copia de la partida al cerrar cada juego, y volver a una de antes.

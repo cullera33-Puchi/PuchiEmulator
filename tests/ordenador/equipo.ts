@@ -1,7 +1,7 @@
 /** Un ordenador de prueba: el programa de verdad con sus carpetas en un sitio aparte */
 import { expect } from '@playwright/test'
 import { execFileSync, spawn, type ChildProcess } from 'node:child_process'
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 
@@ -39,20 +39,27 @@ export interface Equipo {
   emulacion: string
   clave: string
   cerrar: () => void
+  /** De golpe, como si se fuera la luz, y otra vez en marcha con las mismas carpetas */
+  otraVez: () => Promise<Equipo>
 }
 
-export async function equipo(preparar: (e: Omit<Equipo, 'url' | 'clave' | 'cerrar'>) => void, puerto = '0'): Promise<Equipo> {
-  const d = mkdtempSync(join(tmpdir(), 'puchi-ally-'))
+export async function equipo(preparar: (e: Omit<Equipo, 'url' | 'clave' | 'cerrar' | 'otraVez'>) => void, puerto = '0', entorno: Record<string, string> = {}, donde?: string): Promise<Equipo> {
+  const d = donde ?? mkdtempSync(join(tmpdir(), 'puchi-ally-'))
   const e = { d, nube: join(d, 'casa', 'iCloudDrive'), emulacion: join(d, 'Emulacion') }
   mkdirSync(join(e.nube, 'PuchiEmulator', 'Partidas'), { recursive: true })
   preparar(e)
   const local = join(d, 'casa', 'AppData', 'Local')
+  if (donde) rmSync(join(local, 'PuchiSincro', 'en-marcha.json'), { force: true })
   const p: ChildProcess = spawn(join(bin, 'app' + EXE), ['fondo'], {
-    env: { ...process.env, USERPROFILE: join(d, 'casa'), APPDATA: join(d, 'casa', 'AppData', 'Roaming'), LOCALAPPDATA: local, PUCHI_UNIDAD: d, PUCHI_PUERTO: puerto, ProgramFiles: join(d, 'programas'), 'ProgramFiles(x86)': join(d, 'programas86'), PUCHI_EMU_MS: '11000' },
+    env: { ...process.env, USERPROFILE: join(d, 'casa'), APPDATA: join(d, 'casa', 'AppData', 'Roaming'), LOCALAPPDATA: local, PUCHI_UNIDAD: d, PUCHI_PUERTO: puerto, ProgramFiles: join(d, 'programas'), 'ProgramFiles(x86)': join(d, 'programas86'), PUCHI_EMU_MS: '11000', ...entorno },
     stdio: 'inherit',
   })
   const ficha = join(local, 'PuchiSincro', 'en-marcha.json')
   await expect.poll(() => existsSync(ficha), { timeout: 20_000 }).toBe(true)
   const m = JSON.parse(readFileSync(ficha, 'utf8')) as Record<string, unknown>
-  return { ...e, clave: String(m.clave), url: `http://127.0.0.1:${m.puerto ?? m.Puerto}/?c=${m.clave ?? m.Clave}`, cerrar: () => void p.kill() }
+  return { ...e, clave: String(m.clave), url: `http://127.0.0.1:${m.puerto ?? m.Puerto}/?c=${m.clave ?? m.Clave}`, cerrar: () => void p.kill(), otraVez: async () => {
+      p.kill('SIGKILL')
+      await new Promise((r) => setTimeout(r, 300))
+      return equipo(() => undefined, puerto, entorno, d)
+    } }
 }

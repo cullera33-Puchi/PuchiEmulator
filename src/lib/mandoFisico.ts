@@ -209,7 +209,12 @@ export function repartoEntero(a: Ajustes, juegoId: string, sistema: Sistema): Re
   const salida: Record<string, number[]> = {}
   for (const i of [...CAMBIABLES, 8, 9]) {
     const d = r[i] ?? botonDeSiempre(sistema, i, m, !!a.mandoFisico?.porEtiqueta)
-    if (!d || d === 'nada') continue
+    if (!d) continue
+    // «Nada» se dice también: el programa pone en su sitio de siempre los botones de los que no sabe nada
+    if (d === 'nada') {
+      ;(salida['app:nada'] ??= []).push(i)
+      continue
+    }
     // El turbo lo lleva cada emulador a su manera: de momento, el botón sin él
     const que = d.replace(/^turbo:/, '')
     ;(salida[que] ??= []).push(i)

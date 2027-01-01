@@ -25,6 +25,9 @@ type Config struct {
 	ConRapidos bool `json:"conRapidos,omitempty"`
 	// Tamano de la app: «normal» o «grande». Vacío, según la pantalla
 	Tamano string `json:"tamano,omitempty"`
+	// SinRecomendados: lo que está en «Auto» se queda como esté en el emulador. SinPantalla: no se cambia el refresco ni la energía
+	SinRecomendados bool `json:"sinRecomendados,omitempty"`
+	SinPantalla     bool `json:"sinPantalla,omitempty"`
 }
 
 // Conocido es un juego del iPhone y lo que se sabe de su partida en este ordenador
@@ -59,6 +62,9 @@ type Estado struct {
 	// Avisado: los choques de los que ya se ha avisado
 	Avisado string `json:"avisado,omitempty"`
 }
+
+func propio(n string) string { return filepath.Join(carpetaPropia(), n) }
+func borrarPropio(n string)  { os.Remove(propio(n)) }
 
 func carpetaPropia() string { return filepath.Join(env("LOCALAPPDATA"), "PuchiSincro") }
 

@@ -48,6 +48,7 @@ var lleva = map[string]struct {
 	"switch": {"Switch", []string{".xci", ".nsp"}},
 	"x360":   {"Xbox360", []string{".iso", ".zar"}},
 	"wiiu":   {"WiiU", []string{".wua", ".wux", ".wud"}},
+	"n64":    {"N64", []string{".z64", ".n64", ".v64"}},
 	"psx":    {"PS1", []string{".m3u", ".cue", ".chd", ".pbp", ".iso", ".bin"}},
 }
 

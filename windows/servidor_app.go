@@ -197,6 +197,24 @@ func (s *servidor) accionApp(que string, cuerpo []byte) (res any, err error) {
 			return nil, errors.New("Cierra antes el juego.")
 		}
 		return hecho, liberar(leerConfig(), &q.Juego)
+	case "recomendado":
+		return recomendado(leerConfig(), &q.Juego), nil
+	case "olvidar-aprendido":
+		return hecho, olvidarAprendido(q.Juego.ID)
+	case "recomendados":
+		if !slices.Contains([]string{"imagen", "sin-imagen", "pantalla", "sin-pantalla"}, q.Clave) {
+			return nil, errors.New("No sé hacer eso.")
+		}
+		s.hacer("", func(p *Programa) {
+			switch q.Clave {
+			case "imagen", "sin-imagen":
+				p.c.SinRecomendados = q.Clave == "sin-imagen"
+			default:
+				p.c.SinPantalla = q.Clave == "sin-pantalla"
+			}
+			err = guardarJSON("ajustes.json", p.c)
+		})
+		return hecho, err
 	case "energia":
 		if !slices.Contains([]string{"suspender", "apagar", "reiniciar"}, q.Clave) {
 			return nil, errors.New("No sé hacer eso.")
@@ -262,7 +280,7 @@ func (s *servidor) accionApp(que string, cuerpo []byte) (res any, err error) {
 		case "consolas":
 			defer s.cambios.Add(-1)
 			l := []Consola{}
-			for _, x := range []string{"ps2", "gc", "wii", "wiiu", "x360", "ps3", "switch", "eden", "psx"} {
+			for _, x := range []string{"ps2", "gc", "wii", "wiiu", "x360", "ps3", "switch", "eden", "psx", "n64"} {
 				k := Consola{Sistema: x}
 				e := deSistema(p.es, p.c, x)
 				if x == "switch" && p.emulador("ryujinx") != nil {
@@ -276,7 +294,7 @@ func (s *servidor) accionApp(que string, cuerpo []byte) (res any, err error) {
 				switch {
 				case e == nil || e.Exe == "":
 					k.Falta = "emulador"
-				case e.Clave == "retroarch" && nucleoPsx(e) == "":
+				case e.Clave == "retroarch" && nucleoDe(e, x) == "":
 					k.Emulador, k.Falta = e.Nombre, "nucleo"
 				case e.destino != nil && e.destino.Problema() != "" && (e.Clave == "dolphin" || e.Clave == "pcsx2" && hay(filepath.Join(e.Datos, "inis", "PCSX2.ini"))):
 					// Uno que ya tenía el usuario, con las partidas de todos los juegos en un solo fichero
@@ -288,7 +306,7 @@ func (s *servidor) accionApp(que string, cuerpo []byte) (res any, err error) {
 				}
 				l = append(l, k)
 			}
-			res = map[string]any{"consolas": l, "icloud": carpetaICloud(p.c) != "", "juegos": carpetaJuegos(p.c), "instalado": instalado(), "version": version, "tamano": cmp.Or(p.c.Tamano, "auto")}
+			res = map[string]any{"consolas": l, "icloud": carpetaICloud(p.c) != "", "juegos": carpetaJuegos(p.c), "instalado": instalado(), "version": version, "tamano": cmp.Or(p.c.Tamano, "auto"), "recomendados": !p.c.SinRecomendados, "pantalla": !p.c.SinPantalla}
 		case "poner":
 			c, ok := deCada[q.Clave]
 			if q.Clave == "eden" {

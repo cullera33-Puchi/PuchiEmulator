@@ -189,6 +189,7 @@ func (s *servidor) hacerJuego(q pedido, parar chan struct{}) error {
 	}
 	anotar("Abriendo un juego de %s con %s, %d ms desde el toque", j.Sistema, e.Nombre, time.Since(t0).Milliseconds())
 	inicio := time.Now()
+	dejarDeContar := contarJugado()
 	// Cada vuelta es el emulador abierto una vez: cambiar la imagen o los botones lo cierra y lo abre en el mismo punto
 	desde := ""
 	if j.Sistema == "switch" {
@@ -197,19 +198,46 @@ func (s *servidor) hacerJuego(q pedido, parar chan struct{}) error {
 		}
 	}
 	var sinAbrir error
+	// La pantalla y la energía, para todo lo que dure, aunque se abra más de una vez
+	if !c.SinPantalla {
+		if hz := conRefresco(j, situacion()); hz > 0 {
+			defer ponerRefresco(hz)()
+		}
+		if situacion().Enchufada {
+			ponerRendimiento()
+			defer volverRendimiento()
+		}
+	}
 	for {
+		elegida := q.Imagen
+		rec := recomendado(c, j)
+		sola := completar(&q.Imagen, rec)
+		anotar("Ajustes: %s, x%d, %s %s", rec.Donde, q.Imagen.Escala, q.Imagen.Mejora, q.Imagen.Consola)
 		if j.Sistema == "switch" {
 			q.Imagen.extras = carpetaExtras(c)
 		}
-		q.Imagen.Wii = j.Sistema == "wii"
+		q.Imagen.Wii, q.Imagen.sistema = j.Sistema == "wii", j.Sistema
+		if j.Sistema == "n64" {
+			// Los del iPhone van con un motor de la app, que aquí no está
+			q.Trucos = nil
+		}
 		if q.Imagen.deTrucos, err = ficherosDeTrucos(e, identificarDisco(j, ruta), ruta, q.Trucos); err != nil {
 			// Se juega sin ellos, y se dice
 			cambiar(func(m *Marcha) { m.Avisos = append(m.Avisos, err.Error()) })
 		}
+		mide := &medidor{bateria: -1, situado: rec.Situacion}
+		para := make(chan struct{})
+		go mide.hasta(para)
 		otra, momento, err := abrirUnaVez(e, j, ruta, desde, q)
+		close(para)
+		if err == nil {
+			mide.apuntarAprendido(j, q.Imagen.Escala, sola, elegida.Consola == "")
+		}
+		q.Imagen = elegida
 		if err != nil {
 			if desde == "" {
 				dejarSdl()
+				dejarDeContar()
 				return err
 			}
 			// Ya se había jugado: lo jugado se apunta y se guarda igual
@@ -226,7 +254,7 @@ func (s *servidor) hacerJuego(q pedido, parar chan struct{}) error {
 	traerApp(false)
 	apuntarDisco(e, j)
 	fin := time.Now()
-	ms := fin.Sub(inicio).Milliseconds()
+	ms := dejarDeContar().Milliseconds()
 	anotar("Cerrado %s tras %d s", e.Nombre, ms/1000)
 	if ms >= 10_000 {
 		if err := apuntar(Jugada{JuegoID: j.ID, Nombre: j.Nombre, Sistema: j.Sistema, Inicio: inicio.UnixMilli(), Fin: fin.UnixMilli(), Ms: ms}); err != nil {
@@ -303,6 +331,36 @@ func abrirUnaVez(e *Emulador, j *JuegoApp, ruta, desde string, q pedido) (*pedid
 	return delJuego.otra, delJuego.desde, nil
 }
 
+// contarJugado cuenta a trozos: con la consola suspendida y el juego abierto, el reloj sigue y nadie está jugando. En el menú tampoco
+func contarJugado() func() time.Duration {
+	para, hecho := make(chan struct{}), make(chan time.Duration)
+	go func() {
+		var t time.Duration
+		antes := time.Now()
+		suma := func() {
+			if d := time.Since(antes); d < 5*time.Second {
+				if m := marcha(); m == nil || !m.Menu {
+					t += d
+				}
+			}
+			antes = time.Now()
+		}
+		toca := time.NewTicker(500 * time.Millisecond)
+		defer toca.Stop()
+		for {
+			select {
+			case <-para:
+				suma()
+				hecho <- t
+				return
+			case <-toca.C:
+				suma()
+			}
+		}
+	}()
+	return func() time.Duration { close(para); return <-hecho }
+}
+
 // partidaAntes trae lo nuevo del iPhone antes de jugar. Si este juego se ha jugado en los dos sitios, hay que elegir
 func (p *Programa) partidaAntes(j *JuegoApp, elegida string) (espera bool, err error) {
 	if carpetaPartidas(p.c) == "" {
@@ -328,13 +386,13 @@ func (p *Programa) partidaAntes(j *JuegoApp, elegida string) (espera bool, err e
 	return false, err
 }
 
-var nombreSistema = map[string]string{"ps2": "PlayStation 2", "gc": "GameCube", "wii": "Wii", "wiiu": "Wii U", "x360": "Xbox 360", "ps3": "PlayStation 3", "switch": "Switch", "psx": "PlayStation"}
+var nombreSistema = map[string]string{"ps2": "PlayStation 2", "gc": "GameCube", "wii": "Wii", "wiiu": "Wii U", "x360": "Xbox 360", "ps3": "PlayStation 3", "switch": "Switch", "psx": "PlayStation", "n64": "Nintendo 64"}
 
-// nucleosPsx: los de PlayStation que se pueden mejorar, por orden
-var nucleosPsx = []string{"swanstation", "mednafen_psx_hw", "mednafen_psx", "pcsx_rearmed"}
+// nucleosDe: los de RetroArch que valen para cada consola, por orden. El primero es el que instala la app, con su nombre para RetroArch
+var nucleosDe = map[string][]string{"psx": {"swanstation", "mednafen_psx_hw", "mednafen_psx", "pcsx_rearmed"}, "n64": {"mupen64plus_next"}}
 
-func nucleoPsx(e *Emulador) string {
-	for _, n := range nucleosPsx {
+func nucleoDe(e *Emulador, sistema string) string {
+	for _, n := range nucleosDe[sistema] {
 		if p := filepath.Join(e.Datos, "cores", n+"_libretro.dll"); hay(p) {
 			return p
 		}
@@ -380,9 +438,9 @@ func ordenDe(e *Emulador, sistema, ruta string, deImagen []string) (*exec.Cmd, e
 		}
 		args = []string{"-f", "-g", ruta}
 	case "retroarch":
-		n := nucleoPsx(e)
+		n := nucleoDe(e, sistema)
 		if n == "" {
-			return nil, errors.New("A RetroArch le falta el emulador de PlayStation. En Ajustes, Este ordenador, se instala con un toque.")
+			return nil, fmt.Errorf("A RetroArch le falta el emulador de %s. En Ajustes, Este ordenador, se instala con un toque.", nombreSistema[sistema])
 		}
 		args = append(append([]string{"-f", "-L", n}, deImagen...), ruta)
 	default:
@@ -411,7 +469,7 @@ func faltaBios(e *Emulador, sistema string) error {
 		return nil
 	}
 	d := carpetaBios(e)
-	if d == "" || sistema == "gc" || sistema == "wii" {
+	if d == "" || sistema == "gc" || sistema == "wii" || sistema == "n64" {
 		return nil
 	}
 	es, _ := os.ReadDir(d)

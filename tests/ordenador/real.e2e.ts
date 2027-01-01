@@ -61,6 +61,7 @@ test('se bajan, se preparan y Dolphin abre un disco', async () => {
       ['PS2', 'prueba-ps2.iso', 'Prueba2.iso'],
       ['PS1', 'prueba-psx.cue', 'prueba-psx.cue'],
       ['PS1', 'prueba-psx.bin', 'prueba-psx.bin'],
+      ['N64', 'prueba.z64', 'Prueba64.z64'],
     ])
       poner(join(emulacion, carpeta, a), readFileSync(join('tests', 'fixtures', de)))
     // Las BIOS, propias y vacías: dan vueltas sin hacer nada, y basta para ver que se abre, se para, guarda y vuelve
@@ -69,7 +70,7 @@ test('se bajan, se preparan y Dolphin abre un disco', async () => {
     const ficha = (n: string, nombre: string, sistema: string, nombreFichero: string, tam: number) => ({ id: n.repeat(40), nombre, sistema, titulo: '', nombreFichero, tam, anadido: Date.now() })
     poner(
       join(nube, 'PuchiEmulator', 'PuchiEmulator-partidas-2027-01-01-10.00.00.puchicopia'),
-      copia({ biblioteca: [ficha('a', 'Prueba', 'gc', 'Prueba.iso', tam), ficha('b', 'Prueba dos', 'ps2', 'Prueba2.iso', statSync('tests/fixtures/prueba-ps2.iso').size), ficha('c', 'Prueba uno', 'psx', 'prueba-psx.cue', statSync('tests/fixtures/prueba-psx.bin').size)] }),
+      copia({ biblioteca: [ficha('a', 'Prueba', 'gc', 'Prueba.iso', tam), ficha('b', 'Prueba dos', 'ps2', 'Prueba2.iso', statSync('tests/fixtures/prueba-ps2.iso').size), ficha('c', 'Prueba uno', 'psx', 'prueba-psx.cue', statSync('tests/fixtures/prueba-psx.bin').size), ficha('d', 'Prueba cuatro', 'n64', 'Prueba64.z64', statSync('tests/fixtures/prueba.z64').size)] }),
     )
   })
   const base = e.url.split('/?')[0]
@@ -82,7 +83,7 @@ test('se bajan, se preparan y Dolphin abre un disco', async () => {
   const fallos: string[] = []
   let app: Awaited<ReturnType<typeof chromium.launchPersistentContext>> | undefined
   try {
-    for (const clave of ['gc', 'ps2', 'psx', 'wiiu', 'x360', 'ps3', 'switch', 'eden']) {
+    for (const clave of ['gc', 'ps2', 'psx', 'n64', 'wiiu', 'x360', 'ps3', 'switch', 'eden']) {
       const t0 = Date.now()
       try {
         await pedir('poner', { clave })
@@ -104,6 +105,10 @@ test('se bajan, se preparan y Dolphin abre un disco', async () => {
       if (!f || !readFileSync(join(e.d, f), 'utf8').includes(de)) fallos.push(`sin ${de}`)
       else writeFileSync(join(e.d, f), readFileSync(join(e.d, f), 'utf8').replace(de, a))
     }
+    // Y la Nintendo 64, con el dibujo por el procesador, que no pide OpenGL. Un guardado rápido de antes, que tiene que seguir ahí
+    const retro = join(e.d, ajustes.find((x) => /retroarch\.cfg$/.test(x)) ?? '', '..')
+    poner(join(retro, 'config', 'Mupen64Plus-Next', 'Mupen64Plus-Next.opt'), 'mupen64plus-rdp-plugin = "angrylion"\r\nmupen64plus-rsp-plugin = "cxd4"\r\n')
+    poner(join(retro, 'states', 'Prueba64.state'), 'del usuario')
     for (const clave of ['ps2', 'psx']) {
       const l = (await pedir('bios-halladas', { clave })) as unknown as string[]
       await pedir('bios', { clave, ruta: l[0] })
@@ -152,6 +157,10 @@ test('se bajan, se preparan y Dolphin abre un disco', async () => {
     app = await chromium.launchPersistentContext(join(e.d, 'edge'), { channel: process.env.CANAL, headless: false, args: [`--app=${e.url}`, '--start-fullscreen', '--disable-backgrounding-occluded-windows', '--disable-renderer-backgrounding'] })
     const page = app.pages()[0]
     await page.getByRole('button', { name: /Traer mi biblioteca/ }).click()
+    await expect(page.getByTestId('puesta-en-marcha')).toBeVisible()
+    await espera(1)
+    pantalla(test.info().outputPath('guia.png'))
+    await page.goto(e.url)
     await expect(page.getByRole('button', { name: /^GameCube/ }).first()).toBeVisible()
     await espera(1)
     pantalla(test.info().outputPath('app.png'))
@@ -159,6 +168,7 @@ test('se bajan, se preparan y Dolphin abre un disco', async () => {
       [/^GameCube/, /^Prueba/, 'Dolphin', 'gc'],
       [/^PlayStation 2/, /^Prueba dos/, 'PCSX2', 'ps2'],
       [/^PlayStation,/, /^Prueba uno/, 'RetroArch', 'psx'],
+      [/^Nintendo 64/, /^Prueba cuatro/, 'RetroArch', 'n64'],
     ] as [RegExp, RegExp, string, string][]) {
       try {
         await page.goto(e.url)
@@ -181,7 +191,7 @@ test('se bajan, se preparan y Dolphin abre un disco', async () => {
         await expect(page.getByTestId('menu-ordenador')).toBeHidden({ timeout: 20_000 })
         await espera(10)
         pantalla(test.info().outputPath(`${n}-reabierto.png`))
-        if (!reabiertas(e.d).includes(emulador)) fallos.push(`${n}: no ha vuelto al mismo punto`)
+        if (reabiertas(e.d).filter((x) => x === emulador).length < (n === 'n64' ? 2 : 1)) fallos.push(`${n}: no ha vuelto al mismo punto`)
       } catch (x) {
         fallos.push(`${n}: ${(x as Error).message.slice(0, 400)}`)
         pantalla(test.info().outputPath(`${n}-fallo.png`))
@@ -191,6 +201,7 @@ test('se bajan, se preparan y Dolphin abre un disco', async () => {
       await expect.poll(async () => ((await pedir('marcha')) as { marcha?: { fase: string } }).marcha?.fase, { timeout: 30_000 }).not.toBe('jugando')
       await pedir('parar')
     }
+    if (readFileSync(join(retro, 'states', 'Prueba64.state'), 'utf8') !== 'del usuario') fallos.push('el guardado rápido del usuario ha cambiado')
   } finally {
     const r = join(e.d, 'casa', 'AppData', 'Local', 'PuchiSincro', 'registro.txt')
     if (existsSync(r)) console.log(readFileSync(r, 'utf8'))

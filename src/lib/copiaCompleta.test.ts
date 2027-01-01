@@ -24,7 +24,8 @@ import {
   type JuegoFuera,
 } from './almacen'
 import { cambiarAjustes, leerAjustes, POR_DEFECTO, volverAjustes } from './ajustes'
-import { importarCopia, importarCopias, mirarCopia, prepararCopia } from './copias'
+import { quitadosAlli, quitadosResueltos } from './borrados'
+import { importarCopia, importarCopias, mirarCopia, prepararBiblioteca, prepararCopia } from './copias'
 import { cambiarEstado } from './diario'
 
 const borrarBase = () =>
@@ -345,5 +346,31 @@ describe('sincronizar con otro aparato (v0.225.0)', () => {
     await importarCopia(f, undefined, true)
     expect((await leerJuego(disco.id))?.nombre).toBe('Disco')
     expect((await leerNota(disco.id))?.texto).toBe('Apunte')
+  })
+})
+
+describe('quitar en un aparato y en el otro (v0.226.0)', () => {
+  it('lo que se quita viaja con la biblioteca, el otro lo pregunta, y lo que se decide dejar no se pregunta otra vez', async () => {
+    const m = new Map<string, string>()
+    vi.stubGlobal('localStorage', { getItem: (k: string) => m.get(k) ?? null, setItem: (k: string, v: string) => void m.set(k, v), removeItem: (k: string) => void m.delete(k) })
+    await llenar()
+    await quitarJuego(disco.id)
+    const f = (await prepararBiblioteca('x'))!.fichero
+    // El otro aparato, que lo tiene
+    m.clear()
+    await guardarJuego(disco)
+    const r = await importarCopia(f, undefined, true, undefined, true)
+    expect(r).toBeTruthy()
+    expect(quitadosAlli().map((q) => [q.tipo, q.id])).toEqual([['juego', disco.id]])
+    // Nunca solo
+    expect(await leerJuego(disco.id)).toBeTruthy()
+    quitadosResueltos(quitadosAlli())
+    await importarCopia(f, undefined, true, undefined, true)
+    expect(quitadosAlli()).toEqual([])
+    // Una copia elegida por el usuario no pregunta nada
+    m.clear()
+    await importarCopia(f, undefined, true)
+    expect(quitadosAlli()).toEqual([])
+    vi.unstubAllGlobals()
   })
 })

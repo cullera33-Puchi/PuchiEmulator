@@ -38,8 +38,13 @@ import {
   pararJuego,
   pedirSincro,
   partidasAnteriores,
+  decirRecomendado,
   energia,
+  olvidarAprendido,
   otraVentana,
+  ponerRecomendados,
+  recomendadoPara,
+  type Recomendado,
   ponerBios,
   volverAPartida,
   ponerEmulador,
@@ -295,6 +300,17 @@ export function JugarEnOrdenador({ juego, soloBajar, yaAbierto, alCerrar, alAcab
                 Cerrar
               </button>
             </div>
+            {/^Falta|^A RetroArch|no está\. En Ajustes/.test(fallo) && (
+              <button
+                className="boton-lleno mt-2 w-full"
+                onClick={() => {
+                  alCerrar()
+                  window.dispatchEvent(new Event('puesta-en-marcha'))
+                }}
+              >
+                Ver qué falta
+              </button>
+            )}
           </>
         ) : m?.fase === 'elegir' ? (
           <>
@@ -559,6 +575,9 @@ function ExtrasDelJuego({ juego, enElJuego }: { juego: Juego; enElJuego?: boolea
 function ImagenEnOrdenador({ juego, enElJuego }: { juego: Juego; enElJuego?: boolean }) {
   const { imagenOrdenador } = useAjustes()
   const suya: ImagenOrdenador = imagenOrdenador?.[juego.id] ?? {}
+  const [rec, setRec] = useState<Recomendado | null>(null)
+  const mirar = useCallback(() => void recomendadoPara(juego).then(setRec, () => undefined), [juego])
+  useEffect(mirar, [mirar])
   const poner = (c: Partial<ImagenOrdenador>) => cambiarAjustes({ imagenOrdenador: { ...imagenOrdenador, [juego.id]: { ...suya, ...c } } })
   const fila = <T extends string>(titulo: string, valor: T, opciones: [T, string][], alCambiar: (v: T) => void) => (
     <div className="fila flex-col items-stretch gap-2 py-3">
@@ -592,7 +611,19 @@ function ImagenEnOrdenador({ juego, enElJuego }: { juego: Juego; enElJuego?: boo
           </>
         )}
       </div>
-      <p className="pie-grupo">{enElJuego ? 'Al seguir, el juego se abre otra vez en el mismo punto. ' : 'Se aplica al abrir el juego. '}En la pantalla de la consola, x2 ya se ve bien y x3 llega a todos sus puntos gastando más batería. «Auto»: como esté puesto en el emulador.</p>
+      <p className="pie-grupo">{enElJuego ? 'Al seguir, el juego se abre otra vez en el mismo punto. ' : 'Se aplica al abrir el juego. '}</p>
+      {rec && (
+        <p className="pie-grupo" data-testid="recomendado">
+          {decirRecomendado(rec, suya)}
+        </p>
+      )}
+      {rec?.activos && !!rec.aprendido.escala && !enElJuego && (
+        <div className="lista mt-3">
+          <button className="fila text-acento dark:text-acento-oscuro" onClick={() => void olvidarAprendido(juego).then(mirar, () => undefined)}>
+            Volver a ajustarlo desde el principio
+          </button>
+        </div>
+      )}
     </>
   )
 }
@@ -643,6 +674,26 @@ export function useTamanoDePantalla() {
   }, [])
 }
 
+/** La BIOS, el firmware o las claves que haya dejado el usuario en sus carpetas, puestos en su emulador. Dice cómo ha ido */
+export function useBuscarBios() {
+  const { elegir } = useInterfaz()
+  return async (s: Equipo['consolas'][number]['sistema']) => {
+    const l = await biosHalladas(s)
+    if (s === 'switch') {
+      if (!l.length) return 'Saca de tu consola las claves (prod.keys) y el firmware, déjalos en la carpeta de juegos, dentro de «Switch», y vuelve a tocar'
+      await ponerBios(s, '')
+      return 'Claves y firmware de Switch puestos'
+    }
+    if (!l.length && s === 'ps3') return 'Descarga PS3UPDAT.PUP de la web de PlayStation (Soporte, actualización del software de PS3), déjalo en la carpeta de juegos o en iCloud Drive y vuelve a tocar'
+    if (!l.length) return `No encuentro la BIOS de ${SISTEMAS[s].nombre}. Déjala en iCloud Drive o en la carpeta de juegos y vuelve a buscar`
+    const nombre = (r: string) => r.split(/[\\/]/).pop()!
+    const cual = l.length === 1 ? 0 : await elegir({ primera: true, titulo: `BIOS de ${SISTEMAS[s].nombre}`, opciones: l.slice(0, 8).map(nombre) })
+    if (cual === null || cual < 0) return
+    await ponerBios(s, l[cual])
+    return s === 'ps3' ? 'Firmware de PlayStation 3 instalado' : `BIOS puesta: ${nombre(l[cual])}`
+  }
+}
+
 /* ---- Ajustes, Este ordenador ---- */
 
 const ATAJOS = 'Con los controles de la consola o con cualquier mando por Bluetooth: se juega con el último que se ha tocado. Mientras juegas: Select con Start (Create con Options, en el de PlayStation 5), el menú; con L1, guardar; con R1, cargar; y con R2, avance rápido. Igual que en el iPhone.'
@@ -691,7 +742,7 @@ const FALTA = { emulador: 'Instalar', nucleo: 'Instalar', tarjeta: 'Preparar', b
 const falta = (c: Equipo['consolas'][number]) => (c.sistema === 'switch' && c.falta === 'bios' ? 'Buscar las claves' : FALTA[c.falta ?? 'emulador'])
 
 export function EsteOrdenador() {
-  const { avisar, elegir } = useInterfaz()
+  const { avisar } = useInterfaz()
   const [nueva, setNueva] = useState<string | null>(null)
   const [carpeta, setCarpeta] = useState<'icloud' | 'juegos' | null>(null)
   const [e, setE] = useState<Equipo | null>(null)
@@ -712,21 +763,7 @@ export function EsteOrdenador() {
       void mirarSitios()
     }
   }
-  const buscarBios = async (s: Equipo['consolas'][number]['sistema']) => {
-    const l = await biosHalladas(s)
-    if (s === 'switch') {
-      if (!l.length) return 'Saca de tu consola las claves (prod.keys) y el firmware, déjalos en la carpeta de juegos, dentro de «Switch», y vuelve a tocar'
-      await ponerBios(s, '')
-      return 'Claves y firmware de Switch puestos'
-    }
-    if (!l.length && s === 'ps3') return 'Descarga PS3UPDAT.PUP de la web de PlayStation (Soporte, actualización del software de PS3), déjalo en la carpeta de juegos o en iCloud Drive y vuelve a tocar'
-    if (!l.length) return `No encuentro la BIOS de ${SISTEMAS[s].nombre}. Déjala en iCloud Drive o en la carpeta de juegos y vuelve a buscar`
-    const nombre = (r: string) => r.split(/[\\/]/).pop()!
-    const cual = l.length === 1 ? 0 : await elegir({ primera: true, titulo: `BIOS de ${SISTEMAS[s].nombre}`, opciones: l.slice(0, 8).map(nombre) })
-    if (cual === null || cual < 0) return
-    await ponerBios(s, l[cual])
-    return s === 'ps3' ? 'Firmware de PlayStation 3 instalado' : `BIOS puesta: ${nombre(l[cual])}`
-  }
+  const buscarBios = useBuscarBios()
   const alDiaConICloud = async () => {
     const r = await pedirSincro<{ traido: { puestas?: string[]; choques?: string[] } | null; avisos: string[] }>('sincronizar')
     const t = await traerBiblioteca()
@@ -745,6 +782,15 @@ export function EsteOrdenador() {
   if (!e) return <p className="pie-grupo">Mirando el ordenador…</p>
   return (
     <div data-testid="este-ordenador">
+      <div className="lista mb-5">
+        <button className="fila justify-between" onClick={() => window.dispatchEvent(new Event('puesta-en-marcha'))}>
+          <span>Puesta en marcha</span>
+          <span className="flex items-center gap-1 texto-15 text-zinc-500">
+            Qué está listo y qué falta
+            <ChevronRight size={18} className="text-zinc-400" />
+          </span>
+        </button>
+      </div>
       <p className="cabecera-grupo">Consolas</p>
       <div className="lista">
         {e.consolas.map((c, i) => (
@@ -785,6 +831,20 @@ export function EsteOrdenador() {
         </div>
       </div>
       <p className="pie-grupo">«Auto»: normal en la pantalla de la consola y grande en una tele. Al cambiarlo, la app se cierra y se abre otra vez. No cambia los juegos.</p>
+
+      <p className="cabecera-grupo mt-5">Ajustes recomendados</p>
+      <div className="lista" data-testid="recomendados">
+        <div className="fila justify-between">
+          <span>Imagen de cada juego</span>
+          <Interruptor etiqueta="Ajustar la imagen sola" activo={e.recomendados} alCambiar={(si) => void ponerRecomendados(si ? 'imagen' : 'sin-imagen').then(mirar, (x: Error) => avisar(x.message))} />
+        </div>
+        <div className="separador" />
+        <div className="fila justify-between">
+          <span>Pantalla a 60 Hz y máximo rendimiento</span>
+          <Interruptor etiqueta="Pantalla a 60 Hz y máximo rendimiento" activo={e.pantalla} alCambiar={(si) => void ponerRecomendados(si ? 'pantalla' : 'sin-pantalla').then(mirar, (x: Error) => avisar(x.message))} />
+        </div>
+      </div>
+      <p className="pie-grupo">La app elige la resolución de lo que dejes en «Auto» según juegues en la mano, enchufada o en la tele, y la corrige con lo que le cueste cada juego a esta consola. Lo que elijas a mano no lo toca. La pantalla y la energía cambian solo mientras juegas; el máximo rendimiento, solo enchufada. En Armoury Crate, lo mejor es «Turbo» enchufada y «Rendimiento» con batería.</p>
 
       <p className="cabecera-grupo mt-5">Mando</p>
       <div className="lista">
@@ -928,6 +988,8 @@ export function EmpezarEnOrdenador({ alTraer }: { alTraer: () => void }) {
       setCerrada(true)
       avisarJuegosCambiados()
       alTraer()
+      // Con la biblioteca ya se sabe qué consolas hacen falta
+      window.dispatchEvent(new Event('puesta-en-marcha'))
     } catch (e) {
       avisar((e as Error).message)
     } finally {

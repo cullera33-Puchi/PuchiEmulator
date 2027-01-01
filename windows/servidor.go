@@ -123,6 +123,7 @@ func servir(conVentana bool) error {
 	}) {
 		volverImagen()
 	}
+	volverRendimiento()
 	abrirApp = func() { s.ventana() }
 	vigia := make(chan struct{})
 	go func() {

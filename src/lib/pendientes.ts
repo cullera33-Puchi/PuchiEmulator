@@ -4,6 +4,7 @@
  * plataforma: un «Resident Evil 4» pendiente en PlayStation 5 no es el de GameCube, y eso lo decide el usuario. Lo que está
  * jugando, terminado o abandonado fuera no se toca nunca.
  */
+import { soloAqui } from './borrados'
 import { guardarNota, leerCritica, leerNota, listarDiario, listarFuera, listarPlan, ponerCritica, ponerFuera, ponerPlan, type Juego, type JuegoFuera } from './almacen'
 import { palabras } from './caratulas'
 import { clavePlan, textoHorasPlan } from './plan'
@@ -126,7 +127,8 @@ export async function pasarALaApp(parejas: Pareja[]): Promise<() => Promise<void
     vueltas.push(() => ponerPlan(suyos, puestos.map((p) => p.clave)))
   }
   // Lo último: si algo falla antes, siguen en los pendientes. Su comentario y su carátula se quedan, por si se devuelven
-  await ponerFuera([], quitados.map((f) => f.id))
+  // No se han quitado: están ya en la app, que es lo que llega al otro aparato
+  await soloAqui(() => ponerFuera([], quitados.map((f) => f.id)))
   registrar('info', 'Pendientes que ya están en la app, quitados', { cuantos: quitados.length })
   return async () => {
     await ponerFuera(quitados)

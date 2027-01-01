@@ -16,6 +16,7 @@ import { clavePlan } from './plan'
 import { esBiosMcd } from './bios'
 import { CONSOLAS, CONSOLAS_ORDENADOR, CONSOLAS_APP, consolaDe, leerRom, nombreDesdeFichero, romsetNeoGeo, tituloInterno, type Consola, type RomLeida, type Sistema } from './sistemas'
 import { conPantallaEncendida } from './tele'
+import { soloAqui } from './borrados'
 import { esZipDeLaApp, leerBlob, trozosDeZip } from './zipFichero'
 import { pareceTraduccion } from './traduccionVita'
 
@@ -473,7 +474,7 @@ export async function juntarDiscosSueltos(grupo: DiscosSueltos, alProgreso?: (fr
     const r = await juntarDiscos(destino, discos[0], (f) => alProgreso?.((i + f) / grupo.sueltos.length))
     if (r.tipo !== 'juntado') continue
     await pasarLoApuntado(suelto.id, destino)
-    await quitarJuego(suelto.id)
+    await soloAqui(() => quitarJuego(suelto.id))
     await borrarCaratula(suelto.id).catch(() => undefined)
     await borrarCarpetaDisco(suelto.disco.carpeta).catch(() => undefined)
     hechos++

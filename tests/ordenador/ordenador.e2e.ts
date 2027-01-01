@@ -83,6 +83,15 @@ async function mando(page: Page) {
   return { pulsar, irA, marcado }
 }
 
+/** Al traer la biblioteca sale la puesta en marcha (v0.226.0) */
+async function cerrarGuia(page: Page, m: { pulsar: (...b: number[]) => Promise<void> }) {
+  await expect(page.getByTestId('puesta-en-marcha')).toBeVisible()
+  await page.waitForTimeout(500)
+  await page.screenshot({ path: test.info().outputPath('guia.png') })
+  await m.pulsar(MANDO.B)
+  await expect(page.getByTestId('puesta-en-marcha')).toBeHidden()
+}
+
 const isoGc = () => {
   const b = Buffer.alloc(4000)
   b.write('GFZE01')
@@ -114,6 +123,7 @@ test('con el mando y nada más: traer la biblioteca, jugar, y las horas y los ju
     await m.pulsar(MANDO.ABAJO)
     await m.irA(/Traer mi biblioteca/)
     await m.pulsar(MANDO.A)
+    await cerrarGuia(page, m)
     await expect(page.getByText(/Tu biblioteca: 2 juegos/)).toBeVisible()
     await page.screenshot({ path: test.info().outputPath('inicio.png') })
 
@@ -181,6 +191,7 @@ test('el menú encima del juego: cambiar la resolución lo abre otra vez en el m
     await m.pulsar(MANDO.ABAJO)
     await m.irA(/Traer mi biblioteca/)
     await m.pulsar(MANDO.A)
+    await cerrarGuia(page, m)
     await m.irA(/GameCube/)
     await m.pulsar(MANDO.A)
     await m.irA(/Carrera de prueba/)
@@ -246,6 +257,7 @@ test('escribir, cambiar un botón y elegir una carpeta, también con el mando', 
     await m.pulsar(MANDO.ABAJO)
     await m.irA(/Traer mi biblioteca/)
     await m.pulsar(MANDO.A)
+    await cerrarGuia(page, m)
     await expect(page.getByText(/Tu biblioteca: 2 juegos/)).toBeVisible()
     await expect(page.getByText('PlayStation 3').first()).toBeVisible()
 
@@ -274,6 +286,7 @@ test('escribir, cambiar un botón y elegir una carpeta, también con el mando', 
 })
 
 test('un solo botón: por Google Drive, lo del iPhone llega al ordenador y lo del ordenador al iPhone', async ({ browser, page }) => {
+  test.setTimeout(120_000)
   const google = new DriveFalso()
   const e = await equipo(({ emulacion }) => {
     poner(join(emulacion, 'GameCube', 'Carrera.iso'), isoGc())
@@ -349,6 +362,38 @@ test('un solo botón: por Google Drive, lo del iPhone llega al ordenador y lo de
     await expect(iphone.getByRole('button', { name: /^Juego nuevo/ }).first()).toBeVisible({ timeout: 20_000 })
     // Con el permiso vigente no se vuelve a preguntar a Google
     expect(google.permisos).toBe(2)
+
+    // Lo que se quita en el ordenador se pregunta en el iPhone, que puede dejarlo (v0.226.0)
+    const quitar = async (cual: RegExp) => {
+      await page.getByRole('button', { name: /^GameCube/ }).first().click()
+      await page.getByRole('button', { name: cual }).first().click({ delay: 900 })
+      await page.getByRole('button', { name: 'Quitar de la biblioteca' }).click()
+      await page.reload()
+      await page.getByRole('button', { name: /^Sincronizar/ }).first().click()
+      await expect(page.getByText('Todo al día')).toBeVisible({ timeout: 20_000 })
+      // Al abrirse sincroniza solo
+      await iphone.goto('http://localhost:4199/')
+    }
+    await quitar(/^Juego nuevo/)
+    await expect(iphone.getByText('En el ordenador has quitado «Juego nuevo»')).toBeVisible({ timeout: 20_000 })
+    await iphone.screenshot({ path: test.info().outputPath('quitado.png') })
+    // Las confirmaciones no hacen caso nada más abrirse
+    await iphone.waitForTimeout(600)
+    await iphone.getByRole('button', { name: 'Quitar también aquí' }).click()
+    await expect(iphone.getByText('«Juego nuevo» quitado')).toBeVisible()
+    await quitar(/^Carrera/)
+    await expect(iphone.getByRole('button', { name: 'Dejarlo aquí' })).toBeVisible({ timeout: 20_000 })
+    await iphone.waitForTimeout(600)
+    await iphone.getByRole('button', { name: 'Dejarlo aquí' }).click()
+    // Ni se pierde aquí, ni vuelve solo allí, ni se pregunta otra vez
+    await iphone.goto('http://localhost:4199/')
+    await iphone.getByRole('button', { name: 'Sincronizar', exact: true }).click()
+    await expect(iphone.getByText('Todo al día')).toBeVisible({ timeout: 20_000 })
+    await iphone.waitForTimeout(1500)
+    await expect(iphone.getByText(/has quitado/)).toBeHidden()
+    await iphone.getByRole('button', { name: /^GameCube/ }).first().click()
+    await expect(iphone.getByRole('button', { name: /^Carrera/ }).first()).toBeVisible()
+    await expect(iphone.getByRole('button', { name: /^Juego nuevo/ })).toHaveCount(0)
   } finally {
     await movil.close()
     e.cerrar()
@@ -371,6 +416,7 @@ test('volver a una partida anterior, cambiar los botones de la Switch y suspende
     await m.pulsar(MANDO.ABAJO)
     await m.irA(/Traer mi biblioteca/)
     await m.pulsar(MANDO.A)
+    await cerrarGuia(page, m)
     // Jugar, y que el juego guarde su partida mientras tanto
     await m.irA(/GameCube/)
     await m.pulsar(MANDO.A)
@@ -414,6 +460,7 @@ test('volver a una partida anterior, cambiar los botones de la Switch y suspende
     await m.irA(/^En la tele$/)
     await m.pulsar(MANDO.A)
     await expect(page.getByRole('radio', { name: 'Eden' })).toBeChecked()
+    await expect(page.getByTestId('recomendado')).toContainText('en la mano y enchufada')
     await m.irA(/^Qué hace cada botón/)
     await page.screenshot({ path: test.info().outputPath('switch.png') })
     await m.pulsar(MANDO.A)

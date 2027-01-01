@@ -154,20 +154,58 @@ func mandar(e *Emulador, tecla uint16) error {
 	defer c.Close()
 	manda := func(x string) { c.Write([]byte(x + "\n")) }
 	if tecla == tMomento {
-		// No sabe guardar en una ranura que se le diga: se va hasta la 10, se guarda y se vuelve. Hace una orden de cada clase por imagen
-		for range 10 {
-			manda("STATE_SLOT_PLUS")
-			time.Sleep(50 * time.Millisecond)
-		}
-		manda("SAVE_STATE")
-		time.Sleep(50 * time.Millisecond)
-		for range 10 {
-			manda("STATE_SLOT_MINUS")
-			time.Sleep(50 * time.Millisecond)
-		}
-		return nil
+		return momentoRetro(c)
 	}
 	manda(map[uint16]string{tGuardar: "SAVE_STATE", tCargar: "LOAD_STATE", tAvance: "FAST_FORWARD"}[tecla])
+	return nil
+}
+
+// momentoRetro guarda en la ranura 10. RetroArch no sabe guardar en una que se le diga: se va de una en una, y una orden solo cuenta si en
+// la imagen anterior no estaba. Por eso se le pregunta después de cada una: la segunda respuesta es de una imagen posterior. Sin
+// respuesta no se guarda nada, que iría a parar a otra ranura
+func momentoRetro(c net.Conn) error {
+	b := make([]byte, 4096)
+	pregunta := func(vale string, plazo time.Duration) bool {
+		for t := time.Now(); time.Since(t) < plazo; {
+			c.Write([]byte("GET_STATUS\n"))
+			c.SetReadDeadline(time.Now().Add(plazo - time.Since(t)))
+			n, err := c.Read(b)
+			if err != nil {
+				return false
+			}
+			if strings.Contains(string(b[:n]), vale) {
+				return true
+			}
+			time.Sleep(20 * time.Millisecond)
+		}
+		return false
+	}
+	orden := func(x string) bool {
+		c.Write([]byte(x + "\n"))
+		for range 2 {
+			if !pregunta("GET_STATUS", 2*time.Second) {
+				return false
+			}
+			// Que acabe de leer lo de esa imagen: lo que se mande ahora tiene que ser de otra
+			time.Sleep(4 * time.Millisecond)
+		}
+		return true
+	}
+	// Tarda un momento en seguir tras recuperar el foco
+	if !pregunta("PLAYING", 5*time.Second) {
+		return errors.New("El emulador no contesta: nada ha cambiado.")
+	}
+	n := 0
+	for n < 10 && orden("STATE_SLOT_PLUS") {
+		n++
+	}
+	bien := n == 10 && orden("SAVE_STATE")
+	for ; n > 0; n-- {
+		orden("STATE_SLOT_MINUS")
+	}
+	if !bien {
+		return errors.New("El emulador no contesta: nada ha cambiado.")
+	}
 	return nil
 }
 
@@ -209,6 +247,7 @@ func (s *servidor) deMenu(que string, q pedido) error {
 	antes := time.Now()
 	volverAlJuego()
 	if err := mandar(e, tMomento); err != nil {
+		abrirMenu()
 		return err
 	}
 	f := esperarMomento(e, antes)

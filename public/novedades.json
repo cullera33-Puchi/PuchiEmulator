@@ -1,5 +1,16 @@
 [
   {
+    "version": "0.226.0",
+    "fecha": "02/01/2027",
+    "cambios": [
+      "Si quitas un juego en un aparato, al sincronizar el otro te pregunta si lo quitas también.",
+      "En el ordenador: la imagen se ajusta sola a cada juego, según juegues en la mano, enchufado o en la tele.",
+      "En el ordenador: «Puesta en marcha» te dice qué falta y prepara casi todo con un botón.",
+      "En el ordenador: Nintendo 64.",
+      "En el ordenador: cambiar la imagen de un juego de PlayStation vuelve siempre al mismo punto."
+    ]
+  },
+  {
     "version": "0.225.0",
     "fecha": "01/01/2027",
     "cambios": [

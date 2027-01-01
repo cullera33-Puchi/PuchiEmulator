@@ -1,5 +1,18 @@
 # Cambios
 
+## 0.226.0 (02/01/2027)
+
+Los cinco puntos del plan de la noche acordado con el usuario el 1/1, para la ROG Ally, y lo que se quita de la biblioteca.
+
+- **Ajustes recomendados** (`windows/recomendar.go`): lo que se deja en «Auto» lo pone la app según dónde se juega (en la mano con batería, en la mano enchufada o en la tele) y según cómo ha ido ese mismo juego en esa consola. Mide la tarjeta gráfica con los contadores de Windows: si va al límite, baja un paso y no vuelve a subir solo; si sobra mucho, sube. En Switch, en la tele, si no llega pasa a dibujar como en la mano. La hoja de imagen de cada juego dice qué hay puesto, por qué y cuánta batería gasta por hora, y lo elegido a mano no se toca. Mientras se juega, la pantalla va a 60 imágenes por segundo (salvo los juegos europeos de PlayStation y PlayStation 2, a 50) y, enchufada, con el máximo rendimiento de Windows; al cerrar, todo vuelve. Dos interruptores en Ajustes, Este ordenador.
+- **Nintendo 64**: con RetroArch y Mupen64Plus-Next, con imagen, botones (también los C en cualquier botón), guardados rápidos y partida compartida con el iPhone.
+- **Puesta en marcha** (`PuestaEnMarcha.tsx`): la primera vez y desde Ajustes, qué está listo y qué falta (iCloud, juegos, mando, Google Drive y cada consola de la que hay juegos), con un botón que prepara todo lo que se puede sin el usuario. Las BIOS, el firmware y las claves los pone él. Si un juego no se abre porque falta algo, «Ver qué falta» lleva ahí.
+- **Lo que se quita en un aparato** se pregunta en el otro al sincronizar: quitarlo también o dejarlo. Nunca sale con un juego cuyo fichero solo está en ese aparato, y se puede deshacer.
+- **Cambiar la imagen desde el menú en PlayStation** podía no volver al mismo punto si el equipo iba lento: RetroArch no sabe guardar en una ranura concreta, la app las pasaba de una en una a tiempo fijo y se saltaba alguna. Ahora espera a que conteste a cada paso, y si no contesta no guarda en ninguna (`momentoRetro`). Visto en el Windows de GitHub.
+- En RetroArch, los atajos del mando iban con Start y no con Select.
+- **Aguante** (`tests/ordenador/aguante.e2e.ts`): quince aperturas y cierres seguidos, un corte de golpe con un juego abierto, y jugar sin iCloud y sin Internet. Las horas con la consola suspendida o en el menú ya no cuentan como jugadas.
+- **Revisión independiente** antes de publicar: una sincronización que fallaba a medias apuntaba como quitados los juegos que acababan de llegar, y no volvían (ya pasaba en la v0.225.0); «Quitar también aquí» se habría llevado el pack de texturas o la traducción del juego; y un botón puesto en «Nada» seguía haciendo lo de siempre en PlayStation.
+
 ## 0.225.0 (01/01/2027)
 
 La noche de la ROG Ally, con los seis puntos del plan acordado con el usuario el 1/1.

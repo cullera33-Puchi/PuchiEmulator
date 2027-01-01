@@ -27,7 +27,8 @@ type Imagen struct {
 	// Emulador, si el juego se abre con otro que el de siempre de su consola: «eden», en la Switch
 	Emulador string `json:"emulador,omitempty"`
 	// Wii: el juego es de Wii y lleva su mando y el idioma de la consola
-	Wii bool `json:"-"`
+	Wii     bool `json:"-"`
+	sistema string
 	// Texturas: con su pack en HD, si lo tiene
 	Texturas bool `json:"texturas,omitempty"`
 	// De los trucos: los ficheros que se escriben
@@ -111,6 +112,31 @@ func argsDolphin(m Imagen) []string {
 	case "forzado":
 		pon("Settings.AspectRatio", "1")
 		pon("Settings.wideScreenHack", "True")
+	}
+	return r
+}
+
+// cambiosMupen: Nintendo 64. Los botones C se pueden poner en cualquiera, y no solo en la palanca derecha
+func cambiosMupen(e *Emulador, m Imagen) []cambioIni {
+	f := filepath.Join(e.Datos, "config", "Mupen64Plus-Next", "Mupen64Plus-Next.opt")
+	r := []cambioIni{{f, "", "mupen64plus-alt-map", `"True"`}}
+	pon := func(k, v string) { r = append(r, cambioIni{f, "", "mupen64plus-" + k, `"` + v + `"`}) }
+	if m.Escala > 0 {
+		pon("EnableNativeResFactor", strconv.Itoa(m.Escala))
+	}
+	switch m.Mejora {
+	case "no":
+		pon("MultiSampling", "0")
+	case "bordes", "nitida":
+		pon("MultiSampling", "4")
+	}
+	switch m.Panoramico {
+	case "no":
+		pon("aspect", "4:3")
+	case "juego":
+		pon("aspect", "16:9")
+	case "forzado":
+		pon("aspect", "16:9 adjusted")
 	}
 	return r
 }
@@ -215,8 +241,12 @@ func ponerJuego(e *Emulador, m Imagen, b Botones) ([]string, error) {
 	case "retroarch":
 		// Se para al perder el foco y escucha las órdenes del menú en su puerto
 		f := filepath.Join(e.Datos, "retroarch.cfg")
-		cambios = append(cambiosSwan(e, m), cambioIni{f, "", "pause_nonactive", `"true"`}, cambioIni{f, "", "network_cmd_enable", `"true"`}, cambioIni{f, "", "network_cmd_port", `"` + puertoRetro + `"`}, cambioIni{f, "", "input_menu_toggle_btn", `"nul"`}, cambioIni{f, "", "state_slot", `"0"`}, cambioIni{f, "", "savestate_auto_index", `"false"`})
-		for _, x := range m.mando.retroarch() {
+		cambios = cambiosSwan(e, m)
+		if m.sistema == "n64" {
+			cambios = cambiosMupen(e, m)
+		}
+		cambios = append(cambios, cambioIni{f, "", "pause_nonactive", `"true"`}, cambioIni{f, "", "network_cmd_enable", `"true"`}, cambioIni{f, "", "network_cmd_port", `"` + puertoRetro + `"`}, cambioIni{f, "", "input_menu_toggle_btn", `"nul"`}, cambioIni{f, "", "state_slot", `"0"`}, cambioIni{f, "", "savestate_auto_index", `"false"`})
+		for _, x := range m.mando.retroarch(m.sistema, b) {
 			cambios = append(cambios, cambioIni{f, "", x[0], `"` + x[1] + `"`})
 		}
 	}
