@@ -1,0 +1,642 @@
+/** Lo que la app solo enseña dentro del programa de Windows (v0.222.0): abrir un juego en su emulador y «Este ordenador» */
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react'
+import { Check, Laptop } from 'lucide-react'
+import { listarJuegos, modificarJuego, type Juego } from '../lib/almacen'
+import { alAbrir } from '../lib/biblioteca'
+import { importarCopia } from '../lib/copias'
+import { duracion } from '../lib/estadisticas'
+import { cuando, plural, tamano } from '../lib/formato'
+import { buscarCaratulasPendientes } from '../lib/caratulasAuto'
+import {
+  actualizarPrograma,
+  ANADIR_EN_ORDENADOR,
+  anadirNuevo,
+  apuntarJugadas,
+  bajarCopia,
+  copiaParaEmpezar,
+  copiasEnNube,
+  DEL_ORDENADOR,
+  biosHalladas,
+  equipo,
+  EN_ORDENADOR,
+  estadoPrograma,
+  jugarAqui,
+  juegosNuevos,
+  liberarJuego,
+  llevarBiblioteca,
+  pararJuego,
+  pedirSincro,
+  ponerBios,
+  ponerEmulador,
+  prepararEnvio,
+  sitiosDe,
+  traerBiblioteca,
+  usarCarpeta,
+  verCarpeta,
+  versionNueva,
+  type CopiaEnNube,
+  type Equipo,
+  type ImagenOrdenador,
+  type JuegoNuevo,
+  type Marcha,
+  type SitioOrdenador,
+} from '../lib/ordenador'
+import { registrar, textoRegistro } from '../lib/registro'
+import { CONSOLAS_APP, consolaDe, SISTEMAS } from '../lib/sistemas'
+import { cambiarAjustes, useAjustes } from '../lib/ajustes'
+import { BotonesMando, BotonesPorConsola } from './BotonesMando'
+import { conectado, permisoVigente } from '../lib/google'
+import { sincronizar } from '../lib/sincro/drive'
+import { AjustesSincronizar } from './Sincronizar'
+import { Hoja, Segmentado, useInterfaz } from './Interfaz'
+import { avisarJuegosCambiados, useJuegosCambiados } from './JuegosEnNube'
+
+/* ---- Dónde está cada juego ---- */
+
+let sitios: Record<string, SitioOrdenador> = {}
+const oyentes = new Set<() => void>()
+async function mirarSitios() {
+  try {
+    sitios = await sitiosDe(await listarJuegos())
+    for (const f of oyentes) f()
+  } catch {
+    // El programa se está cerrando
+  }
+}
+
+/** En el disco, en iCloud o en ninguno de los dos */
+export const useSitio = (id: string): SitioOrdenador | undefined =>
+  useSyncExternalStore(
+    (f) => {
+      oyentes.add(f)
+      return () => oyentes.delete(f)
+    },
+    () => sitios[id],
+  )
+
+/* ---- En segundo plano ---- */
+
+/** Las horas de los emuladores, lo nuevo del iPhone y lo de aquí para el iPhone, sin que haya que tocar nada */
+export function useOrdenador() {
+  const { avisar } = useInterfaz()
+  const trabajando = useRef(false)
+  const vuelta = useCallback(async () => {
+    if (!EN_ORDENADOR || trabajando.current) return
+    trabajando.current = true
+    try {
+      const { jugadas } = await estadoPrograma()
+      const horas = await apuntarJugadas(jugadas)
+      const t = await traerBiblioteca()
+      if (horas || t) avisarJuegosCambiados()
+      // Lo jugado, al iPhone. Con el permiso caducado, la ventana de Google se abre y se cierra sola
+      if (jugadas.length && conectado()) window.dispatchEvent(new CustomEvent('sincronizar-drive', { detail: 'solo' }))
+      if (t && (t.juegos || t.sesiones)) avisar(`Al día con el iPhone${t.juegos ? `: ${plural(t.juegos, 'juego nuevo', 'juegos nuevos')}` : ''}`)
+      await llevarBiblioteca()
+    } catch (e) {
+      registrar('aviso', 'Sin poner al día con el iPhone', (e as Error).message)
+    } finally {
+      trabajando.current = false
+    }
+  }, [avisar])
+  useEffect(() => {
+    if (!EN_ORDENADOR) return
+    void vuelta().then(mirarSitios)
+    const reloj = setInterval(() => void vuelta(), 60_000)
+    const alVolver = () => void vuelta().then(mirarSitios)
+    window.addEventListener('focus', alVolver)
+    return () => {
+      clearInterval(reloj)
+      window.removeEventListener('focus', alVolver)
+    }
+  }, [vuelta])
+  useJuegosCambiados(useCallback(() => (EN_ORDENADOR ? mirarSitios() : undefined), []))
+  return vuelta
+}
+
+/** Instala la versión nueva: esta ventana se cierra y se abre la suya */
+async function actualizar() {
+  await actualizarPrograma()
+  setTimeout(() => window.close(), 300)
+}
+
+/** Al abrir la app, una vez: si hay versión nueva, se ofrece */
+export function useVersionNueva() {
+  const { avisar } = useInterfaz()
+  useEffect(() => {
+    if (!EN_ORDENADOR) return
+    const t = setTimeout(() => {
+      versionNueva().then(
+        (v) => v.hay && avisar(`Hay una versión nueva, la ${v.version}`, { texto: 'Actualizar', fn: () => void actualizar().catch((e: Error) => avisar(e.message)) }),
+        () => undefined,
+      )
+    }, 4000)
+    return () => clearTimeout(t)
+  }, [avisar])
+}
+
+/* ---- Jugar ---- */
+
+const TEXTO: Partial<Record<Marcha['fase'], string>> = {
+  buscando: 'Buscando el juego',
+  trayendo: 'Trayendo el juego de iCloud',
+  sacando: 'Preparando el juego',
+  partidas: 'Poniendo al día tu partida',
+}
+
+/** Desde que se toca un juego hasta que se cierra su emulador */
+export function JugarEnOrdenador({ juego, soloBajar, alCerrar, alAcabar }: { juego: Juego | null; soloBajar?: boolean; alCerrar: () => void; alAcabar: () => void }) {
+  const { avisar } = useInterfaz()
+  const [marcha, setMarcha] = useState<Marcha | null>(null)
+  const [fallo, setFallo] = useState<string | null>(null)
+  const fin = useRef({ alCerrar, alAcabar })
+  fin.current = { alCerrar, alAcabar }
+
+  const empezar = useCallback(
+    async (elegida: '' | 'iphone' | 'windows' = '') => {
+      if (!juego) return
+      setFallo(null)
+      setMarcha({ id: juego.id, fase: 'buscando', hecho: 0, ms: 0 })
+      try {
+        if (!DEL_ORDENADOR.includes(juego.sistema)) throw new Error(`${CONSOLAS_APP[consolaDe(juego.sistema)].nombre} todavía no se juega en el ordenador: por ahora, en el iPhone.`)
+        // Lo último del iPhone, si Google contesta a tiempo
+        const token = soloBajar || elegida ? null : permisoVigente()
+        if (token) await Promise.race([sincronizar(token).catch(() => undefined), new Promise((r) => setTimeout(r, 8000))])
+        await jugarAqui(juego, elegida, soloBajar)
+      } catch (e) {
+        setFallo((e as Error).message)
+      }
+    },
+    [juego, soloBajar],
+  )
+  useEffect(() => {
+    if (juego) void empezar()
+    else setMarcha(null)
+  }, [juego, empezar])
+
+  useEffect(() => {
+    if (!juego || fallo) return
+    let vivo = true
+    let abierto = false
+    const mirar = async () => {
+      try {
+        const { marcha: m } = await estadoPrograma()
+        if (!vivo || m?.id !== juego.id) return
+        setMarcha(m)
+        if (m.fase === 'jugando' && !abierto) {
+          abierto = true
+          registrar('info', 'Juego abierto en el ordenador', { sistema: juego.sistema, emulador: m.emulador })
+          await modificarJuego(juego.id, (j) => alAbrir(j))
+        }
+        if (m.fase === 'fallo') return setFallo(m.error ?? 'No se ha podido abrir.')
+        if (m.fase === 'cerrado' || m.fase === 'listo') {
+          vivo = false
+          if (m.fase === 'listo') avisar('Ya está en este ordenador')
+          else if (m.ms) avisar([`Has jugado ${duracion(m.ms)}`, ...(m.avisos ?? [])].join('. '))
+          fin.current.alCerrar()
+          fin.current.alAcabar()
+        }
+      } catch (e) {
+        if (vivo) setFallo((e as Error).message)
+      }
+    }
+    void mirar()
+    const reloj = setInterval(() => void mirar(), 500)
+    return () => {
+      vivo = false
+      clearInterval(reloj)
+    }
+  }, [juego, fallo, avisar])
+
+  const enviar = async () => {
+    try {
+      await enviarRegistro(juego ?? undefined)
+    } catch (e) {
+      avisar((e as Error).message)
+    }
+  }
+  const m = marcha
+  const seVa = m?.fase === 'trayendo' || m?.fase === 'sacando'
+  return (
+    <Hoja
+      abierta={!!juego}
+      alCerrar={() => {
+        if (m?.fase === 'jugando' && !fallo) return
+        void pararJuego().catch(() => undefined)
+        alCerrar()
+      }}
+      titulo={juego?.nombre}
+    >
+      <div data-testid="jugar-ordenador">
+        {fallo ? (
+          <>
+            <p className="texto-15" role="alert">
+              {fallo}
+            </p>
+            <div className="mt-4 grid grid-cols-2 gap-2">
+              <button className="h-12 rounded-xl bg-zinc-200 texto-17 font-semibold dark:bg-zinc-800" onClick={() => void enviar()}>
+                Enviar registro
+              </button>
+              <button className="boton-lleno" data-foco-inicial onClick={alCerrar}>
+                Cerrar
+              </button>
+            </div>
+          </>
+        ) : m?.fase === 'elegir' ? (
+          <>
+            <p className="texto-15 text-zinc-500">Has jugado en los dos sitios desde la última vez. ¿Con qué partida sigues? La otra se guarda en este ordenador.</p>
+            <div className="mt-4 grid gap-2">
+              <button className="boton-lleno" data-foco-inicial onClick={() => void empezar('iphone')}>
+                La del iPhone{m.fechaAlli ? `, ${cuando(m.fechaAlli).toLowerCase()}` : ''}
+              </button>
+              <button className="h-12 rounded-xl bg-zinc-200 texto-17 font-semibold dark:bg-zinc-800" onClick={() => void empezar('windows')}>
+                La de este ordenador{m.fechaAqui ? `, ${cuando(m.fechaAqui).toLowerCase()}` : ''}
+              </button>
+            </div>
+          </>
+        ) : m?.fase === 'jugando' ? (
+          <p className="texto-15 text-zinc-500">Jugando en {m.emulador}. Al cerrarlo, tu partida y las horas se guardan solas.</p>
+        ) : (
+          <>
+            <p className="texto-15 text-zinc-500" role="status">
+              {TEXTO[m?.fase ?? 'buscando']}
+              {seVa ? `, ${Math.floor((m?.hecho ?? 0) * 100)} %` : '…'}
+            </p>
+            {seVa && (
+              <div className="mt-3 h-1.5 overflow-hidden rounded-full bg-zinc-300 dark:bg-zinc-800">
+                <div className="h-full rounded-full bg-acento dark:bg-acento-oscuro" style={{ width: `${(m?.hecho ?? 0) * 100}%` }} />
+              </div>
+            )}
+          </>
+        )}
+      </div>
+    </Hoja>
+  )
+}
+
+/** Deja los ficheros en iCloud Drive, para adjuntarlos en el chat desde el iPhone: en la consola no hay ratón */
+async function enviarRegistro(j?: Juego, todo = false): Promise<string> {
+  const r = await prepararEnvio(textoRegistro(), j, todo)
+  return `${plural(r.ficheros.length, 'fichero guardado', 'ficheros guardados')} en iCloud Drive, PuchiEmulator, «Para enviar»: adjúntalos en el chat desde el iPhone${r.grandes.length ? `. Pasan de 30 MB y no caben: ${r.grandes.join(', ')}` : ''}`
+}
+
+/* ---- En las opciones de un juego ---- */
+
+export function OpcionesEnOrdenador({ juego, alBajar }: { juego: Juego; alBajar: () => void }) {
+  const { avisar } = useInterfaz()
+  const sitio = useSitio(juego.id)
+  const [ocupado, setOcupado] = useState(false)
+  if (!DEL_ORDENADOR.includes(juego.sistema)) return null
+  const hacer = (f: () => Promise<string>) => {
+    setOcupado(true)
+    void f()
+      .then(avisar, (e: Error) => avisar(e.message))
+      .finally(() => {
+        setOcupado(false)
+        void mirarSitios()
+      })
+  }
+  return (
+    <>
+      <ImagenEnOrdenador juego={juego} />
+      <p className="cabecera-grupo mt-5">Mando</p>
+      <div className="lista">
+        <BotonesMando id={juego.id} sistema={juego.sistema} />
+      </div>
+      <p className="pie-grupo">{ATAJOS}</p>
+      <p className="cabecera-grupo mt-5">En este ordenador</p>
+      <div className="lista" data-testid="opciones-ordenador">
+        {sitio === 'icloud' && (
+          <button className="fila justify-between" onClick={alBajar}>
+            <span className="text-acento dark:text-acento-oscuro">Traer de iCloud</span>
+            <span className="text-zinc-500">{tamano(juego.tam)}</span>
+          </button>
+        )}
+        {sitio === 'aqui' && (
+          <button className="fila text-acento disabled:opacity-40 dark:text-acento-oscuro" disabled={ocupado} onClick={() => hacer(async () => (await liberarJuego(juego), 'El juego se queda en iCloud'))}>
+            Liberar su espacio
+          </button>
+        )}
+        {!sitio && <p className="fila text-zinc-500">No está en la carpeta de juegos ni en iCloud Drive</p>}
+        <div className="separador" />
+        <button className="fila text-acento disabled:opacity-40 dark:text-acento-oscuro" disabled={ocupado} onClick={() => hacer(() => enviarRegistro(juego, true))}>
+          Enviar registro, guardados y capturas
+        </button>
+      </div>
+      <p className="pie-grupo">Para estudiar un problema: junta el registro, los guardados rápidos y las capturas de hoy de este juego y los deja en iCloud, para adjuntarlos en el chat desde el iPhone. En PlayStation 2, un fotograma se captura con Select e Y mientras juegas.</p>
+    </>
+  )
+}
+
+/** La resolución y la imagen de un juego, con los nombres de siempre */
+function ImagenEnOrdenador({ juego }: { juego: Juego }) {
+  const { imagenOrdenador } = useAjustes()
+  const suya: ImagenOrdenador = imagenOrdenador?.[juego.id] ?? {}
+  const poner = (c: Partial<ImagenOrdenador>) => cambiarAjustes({ imagenOrdenador: { ...imagenOrdenador, [juego.id]: { ...suya, ...c } } })
+  const fila = <T extends string>(titulo: string, valor: T, opciones: [T, string][], alCambiar: (v: T) => void) => (
+    <div className="fila flex-col items-stretch gap-2 py-3">
+      <span>{titulo}</span>
+      <Segmentado<T> etiqueta={titulo} valor={valor} opciones={opciones} alCambiar={alCambiar} />
+    </div>
+  )
+  return (
+    <>
+      <p className="cabecera-grupo mt-5">Imagen</p>
+      <div className="lista" data-testid="imagen-ordenador">
+        {fila('Resolución', String(suya.escala ?? 'auto'), [['auto', 'Auto'], ['1', 'x1'], ['2', 'x2'], ['3', 'x3'], ['4', 'x4']], (v) => poner({ escala: v === 'auto' ? undefined : (Number(v) as ImagenOrdenador['escala']) }))}
+        <div className="separador" />
+        {fila('Mejorar imagen', suya.mejora ?? 'auto', [['auto', 'Auto'], ['no', 'No'], ['bordes', 'Bordes'], ['nitida', 'Nítida']], (v) => poner({ mejora: v === 'auto' ? undefined : (v as ImagenOrdenador['mejora']) }))}
+        <div className="separador" />
+        {fila('Panorámico', suya.panoramico ?? 'auto', [['auto', 'Auto'], ['no', 'No'], ['juego', 'El del juego'], ['forzado', 'Forzado']], (v) => poner({ panoramico: v === 'auto' ? undefined : (v as ImagenOrdenador['panoramico']) }))}
+      </div>
+      <p className="pie-grupo">Se aplica al abrir el juego. En la pantalla de la consola, x2 ya se ve bien y x3 llega a todos sus puntos gastando más batería. «Auto»: como esté puesto en el emulador.</p>
+    </>
+  )
+}
+
+/* ---- Ajustes, Este ordenador ---- */
+
+const ATAJOS = 'Mientras juegas: Select con Start, el menú; con L1, guardar; con R1, cargar; y con R2, avance rápido. Igual que en el iPhone.'
+
+/** Elegir en una lista con el mando, en lugar de en la ventana de Windows */
+function HojaElegirCarpeta({ que, alCerrar, alElegir }: { que: 'icloud' | 'juegos' | null; alCerrar: () => void; alElegir: (ruta: string) => void }) {
+  const { avisar } = useInterfaz()
+  const [v, setV] = useState<Awaited<ReturnType<typeof verCarpeta>> | null>(null)
+  const ir = useCallback((ruta: string) => verCarpeta(ruta).then(setV, (e: Error) => avisar(e.message)), [avisar])
+  useEffect(() => {
+    setV(null)
+    if (que) void ir('')
+  }, [que, ir])
+  return (
+    <Hoja abierta={!!que} alCerrar={alCerrar} titulo={que === 'icloud' ? 'Carpeta de iCloud Drive' : 'Carpeta de juegos'}>
+      {v?.ruta && <p className="mb-2 break-all px-1 texto-13 text-zinc-500">{v.ruta}</p>}
+      <div className="lista" data-testid="elegir-carpeta">
+        {v?.ruta && (
+          <button className="fila text-acento dark:text-acento-oscuro" onClick={() => void ir(v.arriba)}>
+            Subir
+          </button>
+        )}
+        {v?.carpetas.map((c) => (
+          <div key={c.ruta}>
+            <div className="separador" />
+            <button className="fila" onClick={() => void ir(c.ruta)}>
+              <span className="truncate">{c.nombre}</span>
+            </button>
+          </div>
+        ))}
+        {v && !v.carpetas.length && <p className="fila text-zinc-500">Sin más carpetas</p>}
+      </div>
+      {v?.ruta && (
+        <div data-pie className="pie-hoja -mx-4 mt-4 border-t border-zinc-300/70 bg-[#F2F2F7] px-4 pt-3 dark:border-zinc-700 dark:bg-zinc-950">
+          <button className="boton-lleno w-full py-3" onClick={() => alElegir(v.ruta)}>
+            Usar esta carpeta
+          </button>
+        </div>
+      )}
+    </Hoja>
+  )
+}
+
+const FALTA = { emulador: 'Instalar', nucleo: 'Instalar', tarjeta: 'Preparar', bios: 'Buscar la BIOS' } as const
+
+export function EsteOrdenador() {
+  const { avisar, elegir } = useInterfaz()
+  const [nueva, setNueva] = useState<string | null>(null)
+  const [carpeta, setCarpeta] = useState<'icloud' | 'juegos' | null>(null)
+  const [e, setE] = useState<Equipo | null>(null)
+  const [haciendo, setHaciendo] = useState<string | null>(null)
+  const mirar = useCallback(() => equipo().then(setE, (x: Error) => avisar(x.message)), [avisar])
+  useEffect(() => void mirar(), [mirar])
+  useEffect(() => void versionNueva().then((v) => v.hay && setNueva(v.version), () => undefined), [])
+  const hacer = async (que: string, f: () => Promise<string | void>) => {
+    setHaciendo(que)
+    try {
+      const t = await f()
+      if (t) avisar(t)
+    } catch (x) {
+      avisar((x as Error).message)
+    } finally {
+      setHaciendo(null)
+      await mirar()
+      void mirarSitios()
+    }
+  }
+  const buscarBios = async (s: Equipo['consolas'][number]['sistema']) => {
+    const l = await biosHalladas(s)
+    if (!l.length) return `No encuentro la BIOS de ${SISTEMAS[s].nombre}. Déjala en iCloud Drive o en la carpeta de juegos y vuelve a buscar`
+    const nombre = (r: string) => r.split(/[\\/]/).pop()!
+    const cual = l.length === 1 ? 0 : await elegir({ titulo: `BIOS de ${SISTEMAS[s].nombre}`, opciones: l.slice(0, 8).map(nombre) })
+    if (cual === null || cual < 0) return
+    await ponerBios(s, l[cual])
+    return `BIOS puesta: ${nombre(l[cual])}`
+  }
+  const alDiaConICloud = async () => {
+    const r = await pedirSincro<{ traido: { puestas?: string[]; choques?: string[] } | null; avisos: string[] }>('sincronizar')
+    const t = await traerBiblioteca()
+    await llevarBiblioteca()
+    if (t) avisarJuegosCambiados()
+    const puestas = r.traido?.puestas?.length ?? 0
+    const partes = [puestas ? plural(puestas, 'partida actualizada', 'partidas actualizadas') : 'Todo al día', ...(r.traido?.choques?.length ? [`Jugado en los dos sitios, se elige al abrirlo: ${r.traido.choques.join(', ')}`] : []), ...r.avisos]
+    return partes.join('. ')
+  }
+  const fila = (texto: string, f: () => Promise<string | void>, derecha?: string) => (
+    <button className="fila justify-between disabled:opacity-40" disabled={!!haciendo} onClick={() => void hacer(texto, f)}>
+      <span className="text-acento dark:text-acento-oscuro">{haciendo === texto ? `${texto}…` : texto}</span>
+      {derecha && <span className="ml-3 truncate text-zinc-500">{derecha}</span>}
+    </button>
+  )
+  if (!e) return <p className="pie-grupo">Mirando el ordenador…</p>
+  return (
+    <div data-testid="este-ordenador">
+      <p className="cabecera-grupo">Consolas</p>
+      <div className="lista">
+        {e.consolas.map((c, i) => (
+          <div key={c.sistema}>
+            {i > 0 && <div className="separador" />}
+            <div className="fila justify-between gap-3">
+              <span className="min-w-0">
+                <span className="block">{SISTEMAS[c.sistema].nombre}</span>
+                {c.emulador && <span className="block texto-13 text-zinc-500">{c.emulador}</span>}
+              </span>
+              {c.listo ? (
+                <Check size={20} className="text-green-600 dark:text-green-500" aria-label="Lista" />
+              ) : (
+                <button
+                  className="boton-texto shrink-0 disabled:opacity-40"
+                  disabled={!!haciendo}
+                  onClick={() => void hacer(c.sistema, async () => (c.falta === 'bios' ? buscarBios(c.sistema) : c.falta === 'tarjeta' ? (await pedirSincro('preparar', { clave: c.clave }), 'Listo para pasar partidas con el iPhone') : (await ponerEmulador(c.sistema), `${SISTEMAS[c.sistema].nombre} instalada`)))}
+                >
+                  {haciendo === c.sistema ? (c.falta === 'bios' ? 'Buscando…' : c.falta === 'tarjeta' ? 'Preparando…' : 'Instalando…') : FALTA[c.falta ?? 'emulador']}
+                </button>
+              )}
+            </div>
+          </div>
+        ))}
+      </div>
+      <p className="pie-grupo">Los emuladores se bajan de su web oficial y quedan con el mando y la pantalla de la consola ya puestos. Los que ya tengas instalados se usan como están. La BIOS la pones tú. «Preparar» pasa su tarjeta de memoria a una carpeta, para llevar las partidas al iPhone; la de antes no se toca.</p>
+
+      <p className="cabecera-grupo mt-5">Mando</p>
+      <div className="lista">
+        <BotonesPorConsola />
+      </div>
+      <p className="pie-grupo">{ATAJOS}</p>
+
+      <div className="mt-5">
+        <AjustesSincronizar />
+      </div>
+      <p className="cabecera-grupo mt-5">iCloud</p>
+      <div className="lista">
+        {fila('Poner al día con lo de iCloud', alDiaConICloud)}
+        <div className="separador" />
+        {fila('Carpeta de iCloud Drive', async () => setCarpeta('icloud'), e.icloud ? 'Encontrada' : 'No la encuentro')}
+      </div>
+      <p className="pie-grupo">De ahí salen los juegos y las copias. También lo que se envía con un fichero, sin Google Drive.</p>
+
+      <p className="cabecera-grupo mt-5">Juegos</p>
+      <div className="lista">{fila('Carpeta de juegos', async () => setCarpeta('juegos'), e.juegos)}</div>
+      <p className="pie-grupo">Se buscan ahí y en toda la carpeta de iCloud Drive. Uno que esté en iCloud se trae al tocarlo.</p>
+
+      <div className="lista mt-5">
+        {nueva
+          ? fila(`Actualizar a la ${nueva}`, actualizar)
+          : fila('Buscar actualización', async () => {
+              const v = await versionNueva()
+              if (v.hay) setNueva(v.version)
+              else return `Tienes la última versión (${e.version})`
+            })}
+        <div className="separador" />
+        {fila('Enviar el registro', () => enviarRegistro())}
+        {!e.instalado && (
+          <>
+            <div className="separador" />
+            {fila('Instalar en este ordenador', async () => {
+              await pedirSincro('instalar')
+              window.close()
+            })}
+          </>
+        )}
+        <div className="separador" />
+        {fila('Salir', async () => window.close())}
+      </div>
+      <p className="pie-grupo">Versión {e.version}.</p>
+      <HojaElegirCarpeta
+        que={carpeta}
+        alCerrar={() => setCarpeta(null)}
+        alElegir={(ruta) => {
+          const c = carpeta!
+          setCarpeta(null)
+          void hacer('Carpeta', async () => void (await usarCarpeta(c, ruta)))
+        }}
+      />
+    </div>
+  )
+}
+
+/* ---- «+»: lo que hay en la carpeta y no en la biblioteca ---- */
+
+export function AnadirEnOrdenador() {
+  const { avisar } = useInterfaz()
+  const [nuevos, setNuevos] = useState<JuegoNuevo[] | null>(null)
+  const [haciendo, setHaciendo] = useState<string | null>(null)
+  useEffect(() => {
+    const abrir = () => {
+      void listarJuegos()
+        .then(juegosNuevos)
+        .then(setNuevos, (e: Error) => avisar(e.message))
+    }
+    window.addEventListener(ANADIR_EN_ORDENADOR, abrir)
+    return () => window.removeEventListener(ANADIR_EN_ORDENADOR, abrir)
+  }, [avisar])
+  const anadir = async (l: JuegoNuevo[]) => {
+    let n = 0
+    try {
+      for (const j of l) {
+        setHaciendo(l.length > 1 ? `Añadiendo ${n + 1} de ${l.length}` : 'Añadiendo')
+        await anadirNuevo(j)
+        n++
+      }
+      avisar(`${plural(n, 'juego añadido', 'juegos añadidos')}: también saldrán en el iPhone`)
+    } catch (e) {
+      avisar((e as Error).message)
+    } finally {
+      setHaciendo(null)
+      setNuevos((v) => v?.filter((x) => !l.slice(0, n).includes(x)) ?? null)
+      avisarJuegosCambiados()
+      void buscarCaratulasPendientes().then(avisarJuegosCambiados, () => undefined)
+    }
+  }
+  return (
+    <Hoja abierta={!!nuevos} alCerrar={() => !haciendo && setNuevos(null)} titulo="Añadir juegos">
+      {nuevos?.length ? (
+        <div className="lista" data-testid="juegos-nuevos">
+          {nuevos.map((j, i) => (
+            <div key={j.ruta}>
+              {i > 0 && <div className="separador" />}
+              <button className="fila disabled:opacity-40" disabled={!!haciendo} onClick={() => void anadir([j])}>
+                <span className="min-w-0 flex-1">
+                  <span className="block truncate">{j.nombre}</span>
+                  <span className="block texto-13 text-zinc-500">
+                    {SISTEMAS[j.sistema].nombre}, {tamano(j.tam)}
+                  </span>
+                </span>
+              </button>
+            </div>
+          ))}
+        </div>
+      ) : (
+        <p className="texto-15 text-zinc-500">No hay juegos nuevos. Copia los ficheros en la carpeta de juegos, dentro de «PS2», «GameCube» o «PS1», y vuelve a entrar. Los que pasaste a iCloud desde el iPhone ya están en la biblioteca.</p>
+      )}
+      <button className="boton-lleno mt-4 w-full disabled:opacity-60" disabled={!!haciendo} onClick={() => (nuevos?.length ? void anadir(nuevos) : setNuevos(null))}>
+        {haciendo ? `${haciendo}…` : nuevos?.length ? `Añadir ${nuevos.length === 1 ? 'el juego' : `los ${nuevos.length}`}` : 'Entendido'}
+      </button>
+    </Hoja>
+  )
+}
+
+/* ---- La primera vez ---- */
+
+/** Con la biblioteca vacía: traer la copia del iPhone que ya está en iCloud */
+export function EmpezarEnOrdenador({ alTraer }: { alTraer: () => void }) {
+  const { avisar } = useInterfaz()
+  const [copia, setCopia] = useState<CopiaEnNube | null | undefined>()
+  const [vacia, setVacia] = useState(false)
+  const [haciendo, setHaciendo] = useState(false)
+  const [cerrada, setCerrada] = useState(false)
+  useEffect(() => {
+    void listarJuegos().then(async (j) => {
+      if (j.length) return
+      setCopia(copiaParaEmpezar(await copiasEnNube().catch(() => [])) ?? null)
+      setVacia(true)
+    })
+  }, [])
+  const traer = async () => {
+    setHaciendo(true)
+    try {
+      const r = await importarCopia(await bajarCopia(copia!.nombre), undefined, true)
+      avisar(`Tu biblioteca: ${plural(r.juegos, 'juego', 'juegos')}${r.sesiones ? ` y ${plural(r.sesiones, 'rato jugado', 'ratos jugados')}` : ''}`)
+      setCerrada(true)
+      avisarJuegosCambiados()
+      alTraer()
+    } catch (e) {
+      avisar((e as Error).message)
+    } finally {
+      setHaciendo(false)
+    }
+  }
+  return (
+    <Hoja abierta={vacia && !cerrada} alCerrar={() => !haciendo && setCerrada(true)} titulo="Tu biblioteca">
+      <div className="lista">
+        <div className="fila items-start py-3">
+          <Laptop size={26} strokeWidth={1.5} className="mt-0.5 shrink-0 text-acento dark:text-acento-oscuro" />
+          <p className="texto-15">
+            {copia
+              ? `En iCloud Drive hay una copia de tu app de ${cuando(copia.fecha).toLowerCase()} (${tamano(copia.tam)}). Con ella llegan tus juegos, las horas, las notas, el diario, el plan y las carátulas.`
+              : 'No encuentro ninguna copia de tu app en iCloud Drive. En el iPhone: Ajustes, Copia de toda la app, «Guardar en Archivos», y vuelve a abrir este programa.'}
+          </p>
+        </div>
+      </div>
+      <button className="boton-lleno mt-4 w-full disabled:opacity-60" data-foco-inicial disabled={haciendo} onClick={() => (copia ? void traer() : setCerrada(true))}>
+        {haciendo ? 'Trayendo tu biblioteca…' : copia ? 'Traer mi biblioteca' : 'Entendido'}
+      </button>
+    </Hoja>
+  )
+}

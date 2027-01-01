@@ -43,13 +43,15 @@ import { cuando, cuandoCorto, plural, tamano } from '../lib/formato'
 import { avisoTamano, extensionPartida, nombreFicheroPartida, partidaEnCarpeta, problemaPartida } from '../lib/partidaFichero'
 import { registrar } from '../lib/registro'
 import { crearCopia } from '../lib/seguridad'
-import { SISTEMAS } from '../lib/sistemas'
+import { SISTEMAS, soloOrdenador } from '../lib/sistemas'
 import { BorrarEstados, elegibles, nombreDeRanura } from './BorrarEstados'
 import { CapturaEstado } from './CapturaEstado'
 import { CapturasJuego } from './CapturasJuego'
 import { hayPanel, InsigniaMia, PanelCritica } from './Critica'
 import { HojaCaratula } from './HojaCaratula'
 import { HojaPasar } from './JuegosEnNube'
+import { JugarEnOrdenador, OpcionesEnOrdenador } from './Ordenador'
+import { EN_ORDENADOR } from '../lib/ordenador'
 import { Hoja, Interruptor, useInterfaz } from './Interfaz'
 import { HojaNota } from './Diario'
 import { EditorNotas } from './Notas'
@@ -177,6 +179,7 @@ export function useOpcionesJuego({ alJugar, alCambiar }: Opciones): { abrir: (ju
 
   // Pasar el juego a iCloud (v0.136.0; antes, «Quitar la descarga»)
   const [pasar, setPasar] = useState<Juego | null>(null)
+  const [bajar, setBajar] = useState<Juego | null>(null)
 
   /* ---- La partida como fichero (v0.38.0) ---- */
 
@@ -297,6 +300,10 @@ export function useOpcionesJuego({ alJugar, alCambiar }: Opciones): { abrir: (ju
               </div>
             )}
             <CapturasJuego juego={detalle.juego} />
+            {!EN_ORDENADOR && soloOrdenador(detalle.juego.sistema) ? (
+              <p className="pie-grupo">Se juega en el ordenador. Aquí ves lo mismo que allí: sus horas, sus notas y su estado.</p>
+            ) : (
+              <>
             <div className="lista" data-foco-inicial>
               <button className="fila" onClick={() => jugar(detalle.juego, !!detalle.estado)}>
                 <span className="flex-1 text-acento dark:text-acento-oscuro">{detalle.estado ? 'Seguir donde lo dejé' : 'Jugar'}</span>
@@ -323,10 +330,12 @@ export function useOpcionesJuego({ alJugar, alCambiar }: Opciones): { abrir: (ju
               )}
             </div>
             <p className="pie-grupo">
-              {detalle.juego.enNube ? 'El juego no está en el iPhone: al abrirlo, la app te pide su fichero. ' : ''}
+              {detalle.juego.enNube && !EN_ORDENADOR ? 'El juego no está en el iPhone: al abrirlo, la app te pide su fichero. ' : ''}
               {detalle.estado ? `Lo dejaste ${cuando(detalle.estado)}. ` : ''}
               {detalle.estado ? 'Arrancar desde el principio carga la partida que guardaste dentro del juego.' : ''}
             </p>
+              </>
+            )}
 
             <div className="lista mt-5">
               <button className="fila text-acento dark:text-acento-oscuro" onClick={() => void cambiarFavorito(detalle.juego)}>
@@ -486,11 +495,13 @@ export function useOpcionesJuego({ alJugar, alCambiar }: Opciones): { abrir: (ju
             <div className="lista">
               <Dato titulo="Fichero" valor={detalle.juego.nombreFichero} />
               <div className="separador" />
-              <Dato titulo="Tamaño" valor={`${tamano(detalle.juego.tam)}${detalle.juego.enNube ? ', en iCloud' : ''}`} />
+              <Dato titulo="Tamaño" valor={`${tamano(detalle.juego.tam)}${detalle.juego.enNube && !EN_ORDENADOR && !soloOrdenador(detalle.juego.sistema) ? ', en iCloud' : ''}`} />
               <div className="separador" />
               <Dato titulo="Partida guardada" valor={detalle.partida ? cuando(detalle.partida) : 'Ninguna'} />
             </div>
 
+            {!EN_ORDENADOR && !soloOrdenador(detalle.juego.sistema) && (
+              <>
             <p className="cabecera-grupo mt-5">Partida en un fichero</p>
             <div className="lista">
               {detalle.partida && (
@@ -510,8 +521,11 @@ export function useOpcionesJuego({ alJugar, alCambiar }: Opciones): { abrir: (ju
                 ? 'La partida que guardas dentro del juego, en un formato propio de esta app: para tener una copia o llevarla a otro iPhone. Los estados guardados no van en el fichero.'
                 : 'La partida que guardas dentro del juego, en el formato de la mayoría de emuladores: para llevarla a otro o traerla de otro. Los estados guardados no van en el fichero.'}
             </p>
+              </>
+            )}
 
-            {!detalle.juego.enNube && (
+            {EN_ORDENADOR && <OpcionesEnOrdenador juego={detalle.juego} alBajar={() => setBajar(detalle.juego)} />}
+            {!detalle.juego.enNube && !EN_ORDENADOR && (
               <>
                 <div className="lista mt-5">
                   <button className="fila justify-between" onClick={() => setPasar(detalle.juego)}>
@@ -600,6 +614,7 @@ export function useOpcionesJuego({ alJugar, alCambiar }: Opciones): { abrir: (ju
 
       {detalle && traduccion.elementos}
       {detalle && texturas.elementos}
+      {EN_ORDENADOR && <JugarEnOrdenador juego={bajar} soloBajar alCerrar={() => setBajar(null)} alAcabar={() => undefined} />}
       <HojaPasar
         juego={pasar}
         alCerrar={() => setPasar(null)}

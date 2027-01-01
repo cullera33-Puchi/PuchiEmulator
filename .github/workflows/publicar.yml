@@ -68,6 +68,15 @@ jobs:
         run: npm run build
         env:
           BASE_PATH: /${{ github.event.repository.name }}/
+      # El programa de Windows (v0.222.0) se hace aquí y no va en el repositorio: pesa, y lleva la app dentro
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.24'
+          cache-dependency-path: windows/go.sum
+      - name: Programa de Windows
+        run: |
+          go install github.com/tc-hib/go-winres@v0.3.3
+          bash windows/compilar.sh
       - uses: actions/configure-pages@v5
       - uses: actions/upload-pages-artifact@v3
         with:

@@ -1,11 +1,13 @@
 {
   "name": "puchiemulator",
   "private": true,
-  "version": "0.221.0",
+  "version": "0.222.0",
   "type": "module",
   "scripts": {
     "dev": "vite",
     "build": "tsc -b && vite build",
+    "e2e:ordenador": "playwright test -c playwright.ordenador.config.ts",
+    "build:ordenador": "vite build --mode ordenador && node scripts/publico_ordenador.mjs",
     "preview": "vite preview",
     "test": "vitest run",
     "e2e": "playwright test --project=chromium",

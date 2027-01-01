@@ -1,16 +1,24 @@
-# PuchiSincro
+# PuchiEmulator para Windows
 
-Programa de Windows (v0.164.0) que tiene al día las partidas de los emuladores y las de PuchiEmulator en el iPhone, por
-iCloud Drive, y guarda una copia de seguridad de las partidas de todos los emuladores. La otra mitad está en la app:
-`src/lib/sincro` y `src/componentes/PartidasWindows.tsx`.
+El programa de la ROG Ally (v0.222.0; hasta entonces, PuchiSincro, solo la sincronización). Es la misma app del iPhone, compilada con
+`npm run build:ordenador` y metida dentro de un ejecutable en Go que la sirve en 127.0.0.1:47821, en una ventana de Edge a pantalla completa, y
+abre los juegos en los emuladores de Windows.
 
-- Un solo ejecutable en Go, sin instalador aparte ni permisos de administrador: se copia a
-  `%LOCALAPPDATA%\Programs\PuchiSincro`. Sus datos (ajustes, estado, registro y lo que había antes de cada cambio), en
-  `%LOCALAPPDATA%\PuchiSincro`. No está firmado: SmartScreen avisa la primera vez.
-- La pantalla es una página propia servida en 127.0.0.1, con clave, en una ventana de Edge. No sale nada a internet: lo
-  único que sube es lo que deja en la carpeta de iCloud Drive.
-- `compilar.sh` pasa las pruebas y deja `public/windows/PuchiSincro.exe`, que va compilado en el repositorio, como los
-  núcleos. La versión es la de `package.json`: al cambiar el programa, volver a compilar.
+- Se copia a `%LOCALAPPDATA%\Programs\PuchiEmulator`, sin permisos de administrador. Sus datos siguen en `%LOCALAPPDATA%\PuchiSincro`. No está
+  firmado: SmartScreen avisa la primera vez.
+- `compilar.sh [carpeta]` hace la app, pasa las pruebas y deja `PuchiEmulator.exe` y `version.json`. Lo hace GitHub al publicar: no va en el
+  repositorio.
+- A internet salen la descarga de los emuladores, de su web, la de las versiones nuevas del programa y, desde la página, las carátulas y
+  Google Drive.
+
+## Qué hay en cada fichero
+
+- `app.go`, `servidor_app.go`: la página y lo que pide (`/app-api/`).
+- `juegos.go`, `nuevos.go`: encontrar los juegos, traerlos de iCloud y reconocer los que no están en la biblioteca.
+- `jugar.go`: abrir un juego, las horas y la partida antes y después.
+- `emuladores_app.go`, `imagen.go`, `mandos.go`: bajar y preparar cada emulador, y sus ajustes de imagen y botones, que se devuelven al cerrar.
+- `actualizar.go`: la versión nueva.
+- El resto es la sincronización de partidas.
 
 ## Carpetas de iCloud Drive
 

@@ -12,6 +12,7 @@
  * Lo que hace cada botón en cada momento va a la barra de ayuda (`usoMando.ts`, v0.95.0). La palanca derecha desplaza
  * la pantalla.
  */
+import { EN_ORDENADOR } from './ordenador'
 import { useEffect, useRef } from 'react'
 import { MANDO, pulsadosMando } from '../emulador/botones'
 import { leerAjustes } from './ajustes'
@@ -34,7 +35,9 @@ const LEJOS = 1e6
 const MS_REPETIR = 400
 const MS_CADA = 120
 
-const SELECTOR = 'button:not([disabled]), [role="radio"], [role="switch"], input[type="range"], a[href]'
+/** En el ordenador (v0.222.0), también los campos de texto: se escribe con `TecladoMando` */
+export const CAMPO_TEXTO = 'input:not([type]), input[type="text"], input[type="search"], input[type="number"], textarea'
+const SELECTOR = `button:not([disabled]), [role="radio"], [role="switch"], input[type="range"], a[href]${EN_ORDENADOR ? `, ${CAMPO_TEXTO}` : ''}`
 
 /** Lo pulsado en todos los mandos, con la palanca izquierda como cruceta */
 export function leerPulsados(mandos: readonly (Gamepad | null)[], tabla?: readonly number[]): number {
@@ -180,6 +183,8 @@ function escucharMandos(alPulsar: Pulsaciones, desplaza: () => HTMLElement | nul
     }
     const hay = mandos.some(Boolean)
     siguiente(hay)
+    // En el ordenador, con un juego delante, el mando es del juego (v0.222.0)
+    if (EN_ORDENADOR && !document.hasFocus()) return
     if (!hay) {
       antes = -1
       return

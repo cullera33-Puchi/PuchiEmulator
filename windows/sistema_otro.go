@@ -58,3 +58,22 @@ func soloUno() (io.Closer, error) {
 }
 
 func avisoGrave(titulo, texto string) { os.Stderr.WriteString(titulo + ": " + texto + "\n") }
+
+// enNube: en las pruebas, el fichero que tiene al lado otro con «.nube»
+func enNube(ruta string) bool { _, err := os.Stat(ruta + ".nube"); return err == nil }
+
+func quedarse(ruta string, si bool) error {
+	if si {
+		os.Remove(ruta + ".nube")
+		return nil
+	}
+	return os.WriteFile(ruta+".nube", nil, 0o644)
+}
+
+func espacioLibre(string) int64 { return 0 }
+
+func abrirVentanaApp(url string) error { return abrirVentana(url) }
+
+func quitarPuchiSincro()                     {}
+func datosDelEquipo() string                 { return "Equipo de pruebas" }
+func oculto(n string, a ...string) *exec.Cmd { return exec.Command(n, a...) }

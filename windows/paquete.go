@@ -165,6 +165,30 @@ func leerPaquete(b []byte) (*Indice, []Partida, error) {
 	return &ind, partidas, nil
 }
 
+// deDentro: un fichero suelto del paquete, o nada si no lo lleva
+func deDentro(b []byte, nombre string) ([]byte, error) {
+	z, err := zip.NewReader(bytes.NewReader(b), int64(len(b)))
+	if err != nil {
+		return nil, errDanado
+	}
+	for _, f := range z.File {
+		if f.Name != nombre || f.UncompressedSize64 > maxBiblioteca {
+			continue
+		}
+		r, err := f.Open()
+		if err != nil {
+			return nil, errDanado
+		}
+		defer r.Close()
+		d, err := io.ReadAll(r)
+		if err != nil {
+			return nil, errDanado
+		}
+		return d, nil
+	}
+	return nil, nil
+}
+
 var reIlegal = regexp.MustCompile(`[\\/:*?"<>|\x00-\x1f]+`)
 var reEspacios = regexp.MustCompile(`\s+`)
 
@@ -180,6 +204,11 @@ func nombreLimpio(t string) string {
 }
 
 func hacerPaquete(partidas []Partida, ahora time.Time) ([]byte, error) {
+	return hacerPaqueteCon(partidas, nil, ahora)
+}
+
+// hacerPaqueteCon: con la biblioteca de la app de este ordenador (horas, notas, diario, plan), si la hay
+func hacerPaqueteCon(partidas []Partida, biblioteca []byte, ahora time.Time) ([]byte, error) {
 	var b bytes.Buffer
 	z := zip.NewWriter(&b)
 	z.RegisterCompressor(zip.Deflate, func(w io.Writer) (io.WriteCloser, error) { return flate.NewWriter(w, 6) })
@@ -206,6 +235,11 @@ func hacerPaquete(partidas []Partida, ahora time.Time) ([]byte, error) {
 			j.Ficheros = append(j.Ficheros, f.Ruta)
 		}
 		ind.Juegos = append(ind.Juegos, j)
+	}
+	if len(biblioteca) > 0 {
+		if err := poner(dentroBiblioteca, biblioteca); err != nil {
+			return nil, err
+		}
 	}
 	t, err := json.Marshal(ind)
 	if err == nil {

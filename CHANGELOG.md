@@ -1,5 +1,17 @@
 # Cambios
 
+## 0.222.0 (01/01/2027)
+
+PuchiEmulator para la ROG Ally (Windows), pedido por el usuario el 1/1: la misma app, con los juegos en los emuladores de Windows, todo con el mando y todo sincronizado con el iPhone. Base con PlayStation 2, GameCube y PlayStation.
+
+- **El programa de Windows es ahora la app entera** (`windows/`, en Go, con la app dentro, hecha con `npm run build:ordenador`). Sustituye a PuchiSincro, que era solo la sincronización, y conserva sus datos. Busca los juegos en la carpeta de juegos y en iCloud Drive, los trae al tocarlos, baja los emuladores de su web (PCSX2, Dolphin y RetroArch con SwanStation), los deja configurados, abre el juego y, al cerrarlo, apunta las horas y se lleva la partida.
+- **Todo con el mando.** Acepta el botón de abajo, hay un teclado en la pantalla para escribir (`TecladoMando`) y las carpetas y la BIOS se eligen en listas de la app. Los atajos de dentro del juego son los del iPhone. «Qué hace cada botón», por consola y por juego, pasa a PCSX2 y a Dolphin mientras dura el juego (`windows/mandos.go`); después vuelven sus ajustes. La ventana se abre con la escala justa para que la vista con mando ocupe la pantalla.
+- **Opciones de la app y no de cada emulador**: resolución, mejorar imagen y panorámico, por juego (`windows/imagen.go`).
+- **Se actualiza desde la propia app** (`windows/actualizar.go`): baja la versión publicada, comprueba su SHA-256 y se instala.
+- **Sincronizar por Google Drive** (`src/lib/google.ts`, `src/lib/drive.ts`, `src/lib/sincro/drive.ts`, `Sincronizar.tsx`), petición del usuario, como en su app de libros: un botón en el inicio y en Ajustes de los dos aparatos. Van las partidas, las horas, las notas, el diario, el plan y la lista de juegos; los juegos y las copias siguen en iCloud. Cada aparato escribe solo en su fichero. Si se ha jugado en los dos sitios, se elige. Con la app aislada no sirve la ventana de Google Identity Services: Google vuelve a `conectar.html`. Falta una dirección en Google Cloud, que pone el usuario, y probarlo con Google de verdad.
+- **Wii, Wii U, Xbox 360, PlayStation 3 y Nintendo Switch** existen como consolas en las dos apps (`soloOrdenador`): sus juegos salen en el iPhone con su ficha, sus horas y sus notas, aunque allí no se abran. Jugarlos en la Ally viene después.
+- Pruebas: tres de punta a punta con el programa de verdad, un emulador de mentira, un mando simulado y un Google Drive simulado (`npm run e2e:ordenador`), y un flujo en GitHub con Windows y Edge que además baja los emuladores reales y abre un disco de prueba propio en Dolphin (`windows.yml`). Sin probar en la ROG Ally ni con juegos comerciales.
+
 ## 0.221.0 (01/01/2027)
 
 Nintendo 3DS, con el registro de Super Smash Bros. del usuario del 1/1 (v0.220.0). En combate va a 60 imágenes por segundo, con 0 a 5 perdidas cada 30 segundos, pero el juego hacía esperar a la tarjeta gráfica unas 20 veces por segundo, con paradas de hasta 0,4 segundos en los menús. Pidió arreglarlo sin esperar a sus guardados.

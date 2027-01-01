@@ -104,6 +104,8 @@ export function elegirAutomatica(consulta: string, candidatos: Candidato[]): Can
 }
 
 function cargarIndice(sistema: Sistema): Promise<Indice> {
+  // De la Switch no hay carátulas en ese archivo (v0.222.0)
+  if (sistema === 'switch') return Promise.resolve({ repo: '', nombres: [], normalizados: [] })
   let p = indices.get(sistema)
   if (!p) {
     p = fetch(`${import.meta.env.BASE_URL}caratulas/${sistema}.json`)

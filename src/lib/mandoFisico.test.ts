@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { leerAjustes, type Ajustes } from './ajustes'
-import { aceptaAbajo, ajustePalancas, loFijo, CAMBIABLES, destinosDe, deSiempre, modeloDe, nombreFisico, repartoBase, repartoDe, soloImagenCon, textoDestino } from './mandoFisico'
+import { aceptaAbajo, ajustePalancas, loFijo, CAMBIABLES, destinosDe, deSiempre, modeloDe, repartoEntero, nombreFisico, repartoBase, repartoDe, soloImagenCon, textoDestino } from './mandoFisico'
 import { mandoDe } from './mandoJuego'
 import { CONSOLAS_APP, SISTEMAS, type Sistema } from './sistemas'
 import { quiereVistaMando } from './vistaMando'
@@ -125,7 +125,16 @@ describe('qué hace cada botón (v0.91.0)', () => {
       for (const [d, t] of todos) expect(textoDestino(s, d, c), `${s} ${d}`).toBe(t)
       for (const i of CAMBIABLES) expect(deSiempre(s, i, c, false), `${s} ${i}`).toBeTruthy()
     }
-    expect(Object.keys(CONSOLAS_APP).length).toBe(18)
+    expect(Object.keys(CONSOLAS_APP).length).toBe(23)
+  })
+
+  it('el reparto entero, para el emulador del ordenador (v0.222.0)', () => {
+    const a = { ...leerAjustes(), mandoFisico: undefined, mandos: {} }
+    expect(repartoEntero(a, 'x', 'ps2')).toMatchObject({ B: [0], A: [1], Y: [2], X: [3], L: [4], R: [5], L2: [6], R2: [7], SELECT: [8], START: [9] })
+    expect(repartoEntero(a, 'x', 'gc')).toMatchObject({ A: [0], X: [1], B: [2], Y: [3], Z: [4, 5], L: [6], R: [7], START: [9] })
+    const suyo = repartoEntero({ ...a, mandos: { x: { reparto: { 0: 'nada', 10: 'B', 11: 'app:menu' } } } } as unknown as typeof a, 'x', 'ps2')
+    expect(suyo.B).toEqual([10])
+    expect(suyo['app:menu']).toEqual([11])
   })
 
   it('lo de siempre sale con el nombre del botón en la consola', () => {

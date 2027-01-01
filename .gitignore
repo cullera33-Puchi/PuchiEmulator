@@ -137,3 +137,6 @@ __pycache__/
 # Partidas inventadas para las pruebas de PuchiSincro (v0.164.0), hechas por ellas mismas
 !windows/testdata/del-iphone.zip
 !windows/testdata/de-windows.zip
+
+# La app que va dentro del programa de Windows: la hace «npm run build:ordenador»
+windows/app/

@@ -9,7 +9,7 @@ import { textoFecha } from './fuera'
 import { duracion, porConsola, porHora, franjaFavorita, total, type SesionJuego } from './estadisticas'
 import { esFinal, textoNota } from './notaJuego'
 import { entre } from './resumen'
-import { CONSOLAS, consolaDe, SISTEMAS } from './sistemas'
+import { CONSOLAS, CONSOLAS_ORDENADOR, consolaDe, SISTEMAS } from './sistemas'
 
 export interface DatosBiblioteca {
   juegos: Juego[]
@@ -115,7 +115,7 @@ export function textoParaRecomendar({ juegos, sesiones, diario, notas, critica =
     }
   }
 
-  const ordenConsola = new Map(CONSOLAS.map((c, i) => [c, i]))
+  const ordenConsola = new Map([...CONSOLAS, ...CONSOLAS_ORDENADOR].map((c, i) => [c, i]))
   const orden = (a: Juego, b: Juego) => ordenConsola.get(consolaDe(a.sistema))! - ordenConsola.get(consolaDe(b.sistema))! || a.nombre.localeCompare(b.nombre, 'es')
   const estadoReal = (j: Juego): EstadoJuego => enDiario.get(j.id)?.estado ?? estadoDe(j)
   lineas.push('', `## Biblioteca: ${juegos.length} ${juegos.length === 1 ? 'juego' : 'juegos'}`)

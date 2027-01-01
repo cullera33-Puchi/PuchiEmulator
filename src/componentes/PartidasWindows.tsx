@@ -1,17 +1,21 @@
 /**
  * Las partidas entre el iPhone y un ordenador con Windows (v0.164.0): un fichero para llevarlas, otro para traerlas y, antes
- * de cambiar nada, qué pasa con cada juego. La otra mitad es el programa de Windows (`windows/`).
+ * de cambiar nada, qué pasa con cada juego. Desde la v0.222.0 va también la biblioteca: horas, notas, diario, plan y lista de juegos. La otra mitad es el programa de Windows (`windows/`).
  */
-import { useRef, useState } from 'react'
+import { useCallback, useRef, useState } from 'react'
+import { cierreDelJuego } from '../emulador/sesion'
 import { duracion } from '../lib/estadisticas'
 import { cuando, plural } from '../lib/formato'
-import type { Juego } from '../lib/almacen'
+import { listarSesiones, type Juego } from '../lib/almacen'
 import { guardarEnArchivos } from '../lib/nube'
+import { DEL_ORDENADOR } from '../lib/ordenador'
 import { registrar } from '../lib/registro'
 import { CONSOLAS_APP, consolaDe } from '../lib/sistemas'
 import { ErrorPaquete, TAM_MAXIMO_PAQUETE } from '../lib/sincro/paquete'
-import { abrirPaquete, prepararLlevar, traerPartidas, type Llegada, type PaqueteAbierto, type ParaLlevar } from '../lib/sincro/sincro'
+import { abrirPaquete, haEnviado, prepararLlevar, traerPartidas, type Llegada, type PaqueteAbierto, type ParaLlevar } from '../lib/sincro/sincro'
+import { conectado } from '../lib/google'
 import { Hoja, Segmentado, useInterfaz } from './Interfaz'
+import { AjustesSincronizar, sincronizarSolo } from './Sincronizar'
 import { avisarJuegosCambiados } from './JuegosEnNube'
 
 type Eleccion = 'windows' | 'iphone' | 'luego'
@@ -42,6 +46,41 @@ function Lista<T extends { juego: Juego }>({ titulo, juegos, detalle }: { titulo
   )
 }
 
+/**
+ * Al salir de un juego que también se juega en el ordenador (v0.222.0), enviar lo nuevo con un toque. Solo si ya se ha enviado alguna vez
+ * y se ha jugado un rato. Dice si lo ha ofrecido
+ */
+export function useEnviarAlSalir(sinJuego: () => boolean): (j: Pick<Juego, 'id' | 'sistema'>) => Promise<boolean> {
+  const { avisar } = useInterfaz()
+  return useCallback(
+    async ({ id, sistema }) => {
+      if (!DEL_ORDENADOR.includes(sistema) || (!haEnviado() && !conectado())) return false
+      await cierreDelJuego()
+      const ultima = (await listarSesiones()).filter((s) => s.juegoId === id).at(-1)
+      if (!ultima || ultima.ms < 120_000 || Date.now() - ultima.fin > 120_000 || !sinJuego()) return false
+      if (conectado()) {
+        // Con el permiso de Google vigente, solo; si no, con un toque
+        if (!sincronizarSolo()) avisar('¿Sincronizar lo que has jugado?', { texto: 'Sincronizar', fn: () => window.dispatchEvent(new CustomEvent('sincronizar-drive', { detail: 'boton' })) })
+        return true
+      }
+      const p = await prepararLlevar().catch(() => null)
+      if (!p || !sinJuego()) return false
+      const ofrecer = () =>
+        avisar('¿Enviar lo que has jugado al ordenador?', {
+          texto: 'Enviar',
+          fn: () =>
+            void guardarEnArchivos(p.fichero).then((r) => {
+              if (r === 'sin-permiso') ofrecer()
+              else if (r !== 'cancelado') avisar('Enviado al ordenador')
+            }),
+        })
+      ofrecer()
+      return true
+    },
+    [avisar, sinJuego],
+  )
+}
+
 export function PartidasWindows() {
   const { avisar } = useInterfaz()
   const selector = useRef<HTMLInputElement>(null)
@@ -61,7 +100,7 @@ export function PartidasWindows() {
     }
     if (r === 'cancelado') return
     const fuera = p.sinEntender.length ? ` No van ${plural(p.sinEntender.length, 'una que la app no entiende', 'que la app no entiende')}: ${p.sinEntender.join(', ')}.` : ''
-    avisar(`${plural(p.partidas, 'partida guardada', 'partidas guardadas')} para Windows.${fuera}`)
+    avisar(`Enviado al ordenador: ${p.partidas ? `${plural(p.partidas, 'partida', 'partidas')}, ` : ''}horas, notas y plan.${fuera}`)
   }
 
   const llevar = async () => {
@@ -72,10 +111,10 @@ export function PartidasWindows() {
         setPreparado(p)
         setVerPreparado(true)
       } else if (p) await entregar(p)
-      else avisar('Aún no hay ninguna partida guardada dentro de un juego')
+      else avisar('Aún no hay nada que enviar')
     } catch (e) {
       registrar('error', 'No se pudieron preparar las partidas para Windows', (e as Error).message)
-      avisar('No se han podido preparar las partidas')
+      avisar('No se ha podido preparar el envío')
     } finally {
       setOcupado(null)
     }
@@ -91,6 +130,12 @@ export function PartidasWindows() {
     setOcupado('Leyendo el fichero')
     try {
       const p = await abrirPaquete(new Uint8Array(await f.arrayBuffer()))
+      if (p.biblioteca) avisarJuegosCambiados()
+      // Solo horas, notas o plan: no hay nada que elegir
+      if (p.biblioteca && !p.llegadas.some((l) => l.decision === 'entra' || l.decision === 'choque')) {
+        avisar(`Al día con el ordenador${p.biblioteca.sesiones ? `: ${plural(p.biblioteca.sesiones, 'rato de juego', 'ratos de juego')}` : ''}`)
+        return
+      }
       setElecciones({})
       setAbierto(p)
       setVerAbierto(true)
@@ -135,7 +180,7 @@ export function PartidasWindows() {
   const enviarEnlace = async () => {
     const url = new URL(PROGRAMA, document.baseURI).href
     try {
-      if (navigator.share) await navigator.share({ title: 'PuchiSincro para Windows', url })
+      if (navigator.share) await navigator.share({ title: 'PuchiEmulator para Windows', url })
       else {
         await navigator.clipboard.writeText(url)
         avisar('Enlace copiado')
@@ -147,13 +192,15 @@ export function PartidasWindows() {
 
   return (
     <>
+      <AjustesSincronizar />
+      <p className="cabecera-grupo mt-5">Sin Google Drive, con un fichero</p>
       <div className="lista">
         <button className="fila text-acento disabled:opacity-40 dark:text-acento-oscuro" disabled={!!ocupado} onClick={() => void llevar()}>
-          Llevar mis partidas a Windows
+          Enviar al ordenador
         </button>
         <div className="separador" />
         <button className="fila text-acento disabled:opacity-40 dark:text-acento-oscuro" disabled={!!ocupado} onClick={() => selector.current?.click()}>
-          Traer mis partidas de Windows
+          Recibir del ordenador
         </button>
         {ocupado && !verAbierto && (
           <>
@@ -166,8 +213,8 @@ export function PartidasWindows() {
       </div>
       <input ref={selector} type="file" className="hidden" data-testid="selector-partidas-windows" onChange={(e) => void abrir(e.target.files?.[0])} />
       <p className="pie-grupo">
-        Van las partidas guardadas dentro de cada juego, no los guardados rápidos: antes de cambiar de aparato, guarda en el propio juego. Al llevarlas, elige la carpeta «Partidas» que crea el programa en iCloud Drive. Al traerlas, elige en esa carpeta el
-        fichero «Partidas de Windows» más reciente.
+        Van las partidas guardadas dentro de cada juego, las horas, las notas, el diario, el plan y la lista de tus juegos. Los guardados rápidos no: antes de cambiar de aparato, guarda en el propio juego. Al enviar, elige la carpeta «Partidas» que crea el
+        programa en iCloud Drive. Al recibir, elige en esa carpeta el fichero «Partidas de Windows» más reciente.
       </p>
       <p className="cabecera-grupo mt-5">En el ordenador</p>
       <div className="lista">
@@ -175,7 +222,7 @@ export function PartidasWindows() {
           Enviar el enlace del programa de Windows
         </button>
       </div>
-      <p className="pie-grupo">Ábrelo en el ordenador para instalar PuchiSincro, que pone las partidas en PCSX2, Dolphin y el resto de emuladores y las recoge al terminar. En los dos lados tiene que estar el mismo juego y de la misma región.</p>
+      <p className="pie-grupo">Ábrelo en el ordenador para instalar PuchiEmulator: tu biblioteca, con los juegos en emuladores de Windows, y todo igual en los dos sitios. En los dos tiene que estar el mismo juego y de la misma región.</p>
 
       <Hoja abierta={verPreparado} alCerrar={() => setVerPreparado(false)} titulo="Antes de llevarlas">
         {preparado && (

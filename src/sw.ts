@@ -36,7 +36,7 @@ precacheAndRoute(self.__WB_MANIFEST)
 cleanupOutdatedCaches()
 // Cualquier dirección de la app abre la página de inicio guardada (salvo las novedades y el programa de Windows,
 // que van a la red)
-registerRoute(new NavigationRoute(createHandlerBoundToURL('index.html'), { denylist: [/novedades\.json$/, /\/windows\//] }))
+registerRoute(new NavigationRoute(createHandlerBoundToURL('index.html'), { denylist: [/novedades\.json$/, /\/windows\//, /\/conectar\.html$/] }))
 // Lo demás del mismo sitio (novedades, índices de carátulas y de trucos), de la red y con las cabeceras; lo
 // de otros sitios (las carátulas y los trucos de libretro) no pasa por aquí
 registerRoute(

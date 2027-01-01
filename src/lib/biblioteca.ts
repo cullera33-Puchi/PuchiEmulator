@@ -14,7 +14,7 @@ import { horasDe, pasaFiltro, type FiltroCritica } from './critica'
 import { cambiarAjustes } from './ajustes'
 import { clavePlan } from './plan'
 import { esBiosMcd } from './bios'
-import { CONSOLAS, CONSOLAS_APP, consolaDe, leerRom, nombreDesdeFichero, romsetNeoGeo, tituloInterno, type Consola, type RomLeida, type Sistema } from './sistemas'
+import { CONSOLAS, CONSOLAS_ORDENADOR, CONSOLAS_APP, consolaDe, leerRom, nombreDesdeFichero, romsetNeoGeo, tituloInterno, type Consola, type RomLeida, type Sistema } from './sistemas'
 import { conPantallaEncendida } from './tele'
 import { esZipDeLaApp, leerBlob, trozosDeZip } from './zipFichero'
 import { pareceTraduccion } from './traduccionVita'
@@ -864,8 +864,12 @@ export function ordenarConsolas(juegos: Pick<Juego, 'sistema'>[], sesiones: { si
   const tiempo = new Map<Consola, number>()
   for (const s of sesiones) tiempo.set(consolaDe(s.sistema), (tiempo.get(consolaDe(s.sistema)) ?? 0) + s.ms)
   const cuantos = (c: Consola) => juegos.filter((j) => CONSOLAS_APP[c].sistemas.includes(j.sistema)).length
-  const conJuegos = CONSOLAS.filter((c) => cuantos(c) > 0).sort(
-    (a, b) => (tiempo.get(b) ?? 0) - (tiempo.get(a) ?? 0) || cuantos(b) - cuantos(a) || CONSOLAS.indexOf(a) - CONSOLAS.indexOf(b),
+  // Las que solo se juegan en el ordenador (v0.222.0), solo si tienen juegos
+  const todas: Consola[] = [...CONSOLAS, ...CONSOLAS_ORDENADOR]
+  const conJuegos = todas.filter((c) => cuantos(c) > 0).sort(
+    (a, b) => (tiempo.get(b) ?? 0) - (tiempo.get(a) ?? 0) || cuantos(b) - cuantos(a) || todas.indexOf(a) - todas.indexOf(b),
   )
-  return { conJuegos, sinJuegos: CONSOLAS.filter((c) => cuantos(c) === 0) }
+  // En el ordenador, sin juegos solo las que ya se juegan allí
+  const vacias = import.meta.env.MODE === 'ordenador' ? CONSOLAS.filter((c) => c === 'ps2' || c === 'gc' || c === 'psx') : CONSOLAS
+  return { conJuegos, sinJuegos: vacias.filter((c) => cuantos(c) === 0) }
 }

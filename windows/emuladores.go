@@ -311,6 +311,10 @@ func buscarEmuladores(c *Config) []*Emulador {
 		if datos == "" {
 			datos = d.datos(exe)
 		}
+		if datos == "" && exe != "" {
+			// Instalado y sin abrir todavía: donde va a guardar
+			datos = map[string]string{"pcsx2": filepath.Join(documentos(), "PCSX2"), "dolphin": filepath.Join(env("APPDATA"), "Dolphin Emulator")}[d.clave]
+		}
 		if datos == "" || (exe == "" && !esCarpeta(datos)) {
 			continue
 		}

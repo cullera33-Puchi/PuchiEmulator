@@ -36,6 +36,8 @@ import { DatosN3ds } from '../componentes/DatosN3ds'
 import { DatosVita } from '../componentes/DatosVita'
 import { ParaRecomendar } from '../componentes/ParaRecomendar'
 import { PartidasWindows } from '../componentes/PartidasWindows'
+import { EsteOrdenador } from '../componentes/Ordenador'
+import { EN_ORDENADOR } from '../lib/ordenador'
 import { aplicarActualizacion, buscarActualizacion, useActualizacionPendiente } from '../lib/actualizacion'
 
 function useRegistro() {
@@ -47,7 +49,7 @@ function useRegistro() {
 const MOTIVOS: Record<MetaCopia['motivo'], string> = { diaria: 'Diaria', manual: 'Manual', previa: 'Antes de recuperar' }
 
 /** Apartados de Ajustes (v0.25.0): una lista corta, como en los Ajustes del iPhone, y una pantalla por apartado. */
-type Apartado = 'sonido' | 'pantalla' | 'mando' | 'tele' | 'cama' | 'temas' | 'caratulas' | 'bios' | 'partidas' | 'windows' | 'copias' | 'almacenamiento' | 'aspecto' | 'recomendar' | 'n3ds' | 'vita' | 'comprobacion' | 'registro' | 'acerca'
+type Apartado = 'sonido' | 'pantalla' | 'mando' | 'tele' | 'cama' | 'temas' | 'caratulas' | 'bios' | 'partidas' | 'ordenador' | 'windows' | 'copias' | 'almacenamiento' | 'aspecto' | 'recomendar' | 'n3ds' | 'vita' | 'comprobacion' | 'registro' | 'acerca'
 
 /** Consolas, núcleo, licencia y código fuente. */
 const NUCLEOS: [string, string, string, string][] = [
@@ -621,7 +623,8 @@ export function Ajustes({ alVolver }: { alVolver: () => void }) {
     caratulas: { titulo: 'Carátulas', icono: ImageIcon, color: '#AF52DE', valor: a.caratulasAuto ? 'Automáticas' : 'A mano' },
     bios: { titulo: 'BIOS', icono: Disc, color: '#8A8A93', valor: valorBios(a) },
     partidas: { titulo: 'Copia de toda la app', valor: a.ultimaCopia ? cuandoCorto(a.ultimaCopia) : 'Sin copia', icono: FolderOpen, color: '#007AFF' },
-    windows: { titulo: 'Partidas con Windows', icono: Laptop, color: '#5856D6' },
+    ordenador: { titulo: 'Este ordenador', icono: Laptop, color: '#5856D6' },
+    windows: { titulo: 'Sincronizar con el ordenador', icono: Laptop, color: '#5856D6' },
     copias: { titulo: 'Copias en este iPhone', icono: ArchiveRestore, color: '#34C759', valor: copias ? String(copias.length) : undefined },
     almacenamiento: { titulo: 'Almacenamiento', icono: HardDrive, color: '#8E8E93', valor: espacio ? tamano(espacio.usado) : undefined },
     aspecto: { titulo: 'Aspecto', icono: SunMoon, color: '#007AFF', valor: NOMBRE_TEMA[a.tema] },
@@ -633,7 +636,8 @@ export function Ajustes({ alVolver }: { alVolver: () => void }) {
     acerca: { titulo: 'Acerca de', icono: Info, color: '#8E8E93', valor: APP_VERSION },
   }
 
-  const GRUPOS: Apartado[][] = [
+  // En el ordenador (v0.222.0), sin lo que es del iPhone o de sus emuladores
+  const GRUPOS: Apartado[][] = EN_ORDENADOR ? [['ordenador'], ['caratulas', 'aspecto'], ['recomendar', 'registro', 'acerca']] : [
     ['sonido', 'pantalla', 'mando', 'tele', 'cama', 'temas', 'caratulas', 'bios'],
     ['partidas', 'windows', 'copias', 'almacenamiento'],
     ['aspecto'],
@@ -936,6 +940,8 @@ export function Ajustes({ alVolver }: { alVolver: () => void }) {
             <p className="pie-grupo">Actualizar la app no borra nada de esto; la copia es por si se borra la app o cambias de iPhone. Al recuperarla, elige todos sus ficheros a la vez: sustituye las partidas de los juegos que lleva y no quita nada más.</p>
           </>
         )
+      case 'ordenador':
+        return <EsteOrdenador />
       case 'windows':
         return <PartidasWindows />
       case 'copias':

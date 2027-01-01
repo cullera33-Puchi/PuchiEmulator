@@ -37,6 +37,11 @@ REPOS = {
     'n3ds': 'Nintendo_-_Nintendo_3DS',
     # Mega CD (v0.75.0)
     'mcd': 'Sega_-_Mega-CD_-_Sega_CD',
+    # Las que se juegan en el ordenador (v0.222.0). De la Switch no hay
+    'wii': 'Nintendo_-_Wii',
+    'wiiu': 'Nintendo_-_Wii_U',
+    'x360': 'Microsoft_-_Xbox_360',
+    'ps3': 'Sony_-_PlayStation_3',
     # Neo Geo (v0.53.0): las de FinalBurn Neo, con los nombres de sus juegos, solo las de Neo Geo
     'neogeo': 'FBNeo_-_Arcade_Games',
 }

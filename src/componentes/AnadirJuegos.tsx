@@ -2,6 +2,7 @@
  * Añadir juegos desde Archivos, desde el inicio o desde la biblioteca de una consola. Cada juego va
  * a su consola, aunque se añada desde otra.
  */
+import { ANADIR_EN_ORDENADOR, EN_ORDENADOR } from '../lib/ordenador'
 import { useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { leerAjustes } from '../lib/ajustes'
@@ -401,5 +402,5 @@ export function useAnadirJuegos(alTerminar: () => void | Promise<void>, desde?: 
     como.current = c
     selector.current?.click()
   }
-  return { abrir: () => abrir({}), abrirSinDescargar: () => abrir({ sinDescargar: true }), abrirEstos: (ids: Iterable<string>) => abrir({ estos: new Set(ids) }), elementos }
+  return { abrir: () => (EN_ORDENADOR ? void window.dispatchEvent(new Event(ANADIR_EN_ORDENADOR)) : abrir({})), abrirSinDescargar: () => abrir({ sinDescargar: true }), abrirEstos: (ids: Iterable<string>) => abrir({ estos: new Set(ids) }), elementos }
 }

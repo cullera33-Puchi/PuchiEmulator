@@ -34,7 +34,7 @@ import {
   type SesionJuego,
 } from '../lib/estadisticas'
 import { cuandoCorto, plural } from '../lib/formato'
-import { CONSOLAS, CONSOLAS_APP, consolaDe, SISTEMAS, type Consola } from '../lib/sistemas'
+import { CONSOLAS, CONSOLAS_ORDENADOR, CONSOLAS_APP, consolaDe, SISTEMAS, type Consola } from '../lib/sistemas'
 
 const PERIODOS: [Periodo, string][] = [
   ['semana', 'Semana'],
@@ -228,7 +228,7 @@ export function Estadisticas({ alJugar, alVolver }: { alJugar: (juego: Juego, re
 
             {d.consolas.size > 0 && (
               <Tarjeta titulo="Por consola" testid="por-consola">
-                {CONSOLAS
+                {[...CONSOLAS, ...CONSOLAS_ORDENADOR]
                   .filter((s) => d.consolas.get(s))
                   .sort((a, b) => (d.consolas.get(b) ?? 0) - (d.consolas.get(a) ?? 0))
                   .map((s) => {

@@ -29,8 +29,10 @@ const versionNucleo3ds = createHash('sha256').update(readFileSync(new URL('publi
 // Ruta de publicación: en GitHub Pages, /<repositorio>/ (la pone el flujo de publicación); en local, /
 const base = process.env.BASE_PATH ?? '/'
 
-export default defineConfig({
+// El programa de Windows (v0.222.0) lleva dentro la misma app, sin los emuladores del iPhone ni service worker: la sirve él
+export default defineConfig(({ mode }) => ({
   base,
+  ...(mode === 'ordenador' ? { build: { outDir: 'windows/app', emptyOutDir: true, copyPublicDir: false } } : {}),
   define: {
     __APP_VERSION__: JSON.stringify(version),
     __VERSION_TRADUCCION_GC__: JSON.stringify(versionTraduccionGc),
@@ -40,6 +42,7 @@ export default defineConfig({
     react(),
     tailwindcss(),
     VitePWA({
+      disable: mode === 'ordenador',
       // La versión nueva espera a que se toque «Actualizar»: así nunca se corta una partida
       registerType: 'prompt',
       // Service worker propio (v0.60.0, src/sw.ts): el de siempre más las cabeceras que aíslan la app, para
@@ -80,4 +83,4 @@ export default defineConfig({
   test: {
     include: ['src/**/*.test.ts', 'tests/**/*.test.ts'],
   },
-})
+}))

@@ -1,0 +1,395 @@
+// Abrir un juego de la biblioteca en su emulador: encontrarlo, traerlo de iCloud, poner la partida del iPhone, esperar a que
+// se cierre y apuntar lo jugado
+package main
+
+import (
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"slices"
+	"strings"
+	"sync"
+	"time"
+)
+
+// Jugada es un rato de juego, para las estadísticas de la app
+type Jugada struct {
+	JuegoID string `json:"juegoId"`
+	Nombre  string `json:"nombre"`
+	Sistema string `json:"sistema"`
+	Inicio  int64  `json:"inicio"`
+	Fin     int64  `json:"fin"`
+	Ms      int64  `json:"ms"`
+}
+
+// Marcha es el juego que se está abriendo, o que está abierto
+type Marcha struct {
+	ID string `json:"id"`
+	// Fase: «buscando», «trayendo», «sacando», «partidas», «elegir», «jugando», «listo», «cerrado» o «fallo»
+	Fase     string  `json:"fase"`
+	Hecho    float64 `json:"hecho"`
+	Error    string  `json:"error,omitempty"`
+	Emulador string  `json:"emulador,omitempty"`
+	Ms       int64   `json:"ms"`
+	// Con «elegir»: cuándo es cada partida
+	FechaAlli int64    `json:"fechaAlli,omitempty"`
+	FechaAqui int64    `json:"fechaAqui,omitempty"`
+	Avisos    []string `json:"avisos,omitempty"`
+}
+
+var enMarchaJuego struct {
+	sync.Mutex
+	m     *Marcha
+	parar chan struct{}
+}
+
+func marcha() *Marcha {
+	enMarchaJuego.Lock()
+	defer enMarchaJuego.Unlock()
+	if enMarchaJuego.m == nil {
+		return nil
+	}
+	m := *enMarchaJuego.m
+	return &m
+}
+
+func jugando() bool {
+	m := marcha()
+	return m != nil && m.Fase != "cerrado" && m.Fase != "fallo" && m.Fase != "listo" && m.Fase != "elegir"
+}
+
+func cambiar(f func(m *Marcha)) {
+	enMarchaJuego.Lock()
+	defer enMarchaJuego.Unlock()
+	if enMarchaJuego.m != nil {
+		f(enMarchaJuego.m)
+	}
+}
+
+// pedido de la página. Elegida: con qué partida se queda, si se ha jugado en los dos sitios
+type pedido struct {
+	Juego    JuegoApp `json:"juego"`
+	Elegida  string   `json:"elegida"`
+	SoloBaja bool     `json:"soloBajar"`
+	Imagen   Imagen   `json:"imagen"`
+	Botones  Botones  `json:"botones"`
+}
+
+func (s *servidor) jugar(q pedido) error {
+	if _, ok := lleva[q.Juego.Sistema]; !ok {
+		return errors.New("Esa consola todavía no está en el ordenador.")
+	}
+	if jugando() {
+		return errors.New("Ya hay un juego abierto.")
+	}
+	enMarchaJuego.Lock()
+	enMarchaJuego.m = &Marcha{ID: q.Juego.ID, Fase: "buscando"}
+	enMarchaJuego.parar = make(chan struct{})
+	parar := enMarchaJuego.parar
+	enMarchaJuego.Unlock()
+	go func() {
+		if err := s.hacerJuego(q, parar); err == errParado {
+			cambiar(func(m *Marcha) { m.Fase = "cerrado" })
+		} else if err != nil {
+			anotar("Juego sin abrir (%s): %v", q.Juego.Sistema, err)
+			cambiar(func(m *Marcha) { m.Fase, m.Error = "fallo", err.Error() })
+		}
+	}()
+	return nil
+}
+
+func pararJuego() {
+	enMarchaJuego.Lock()
+	defer enMarchaJuego.Unlock()
+	if p := enMarchaJuego.parar; p != nil && enMarchaJuego.m.Fase != "jugando" {
+		select {
+		case <-p:
+		default:
+			close(p)
+		}
+	}
+}
+
+func (s *servidor) hacerJuego(q pedido, parar chan struct{}) error {
+	c := leerConfig()
+	j := &q.Juego
+	t0 := time.Now()
+	ruta, err := preparar(c, j, func(que string) Avance {
+		cambiar(func(m *Marcha) { m.Fase, m.Hecho = que, 0 })
+		return func(x float64) bool {
+			select {
+			case <-parar:
+				return false
+			default:
+			}
+			cambiar(func(m *Marcha) { m.Hecho = x })
+			return true
+		}
+	})
+	if err != nil {
+		return err
+	}
+	if q.SoloBaja {
+		cambiar(func(m *Marcha) { m.Fase = "listo" })
+		return nil
+	}
+	cambiar(func(m *Marcha) { m.Fase = "partidas" })
+	var e *Emulador
+	espera := false
+	s.hacer("Preparando la partida", func(p *Programa) {
+		if e = deSistema(p.es, p.c, j.Sistema); e == nil || e.Exe == "" {
+			err = fmt.Errorf("Falta el emulador de %s. En Ajustes, Este ordenador, se instala con un toque.", nombreSistema[j.Sistema])
+			return
+		}
+		if err = faltaBios(e, j.Sistema); err != nil {
+			return
+		}
+		espera, err = p.partidaAntes(j, q.Elegida)
+	})
+	if err != nil {
+		return err
+	}
+	if espera {
+		return nil
+	}
+	deImagen, err := ponerJuego(e, q.Imagen, q.Botones)
+	if err != nil {
+		return err
+	}
+	defer volverImagen()
+	orden, err := ordenDe(e, j.Sistema, ruta, deImagen)
+	if err != nil {
+		return err
+	}
+	select {
+	case <-parar:
+		return errParado
+	default:
+	}
+	anotar("Abriendo un juego de %s con %s, %d ms desde el toque", j.Sistema, e.Nombre, time.Since(t0).Milliseconds())
+	inicio := time.Now()
+	if err := orden.Start(); err != nil {
+		return fmt.Errorf("No se ha podido abrir %s: %v", e.Nombre, err)
+	}
+	cambiar(func(m *Marcha) { m.Fase, m.Emulador = "jugando", e.Nombre })
+	err = orden.Wait()
+	fin := time.Now()
+	ms := fin.Sub(inicio).Milliseconds()
+	anotar("Cerrado %s tras %d s (%v)", e.Nombre, ms/1000, err)
+	if ms >= 10_000 {
+		if err := apuntar(Jugada{JuegoID: j.ID, Nombre: j.Nombre, Sistema: j.Sistema, Inicio: inicio.UnixMilli(), Fin: fin.UnixMilli(), Ms: ms}); err != nil {
+			anotar("Sin apuntar lo jugado: %v", err)
+		}
+	}
+	// Lo que ha guardado el juego, al iPhone
+	avisos := []string{}
+	s.hacer("Guardando lo que has jugado", func(p *Programa) {
+		if carpetaPartidas(p.c) == "" {
+			return
+		}
+		if _, _, err := p.llevar(listaProcesos); err != nil {
+			avisos = append(avisos, err.Error())
+			anotar("Sin llevar: %v", err)
+		}
+	})
+	cambiar(func(m *Marcha) { m.Fase, m.Ms, m.Avisos = "cerrado", ms, avisos })
+	if ms < 10_000 {
+		return fmt.Errorf("%s se ha cerrado nada más abrirse. En Ajustes, Este ordenador, «Enviar el registro» dice por qué.", e.Nombre)
+	}
+	return nil
+}
+
+// partidaAntes trae lo nuevo del iPhone antes de jugar. Si este juego se ha jugado en los dos sitios, hay que elegir
+func (p *Programa) partidaAntes(j *JuegoApp, elegida string) (espera bool, err error) {
+	if carpetaPartidas(p.c) == "" {
+		return false, nil
+	}
+	m, err := p.mirar()
+	if err != nil {
+		// Sin conexión se juega con la de aquí, y se dice
+		cambiar(func(x *Marcha) { x.Avisos = append(x.Avisos, err.Error()) })
+		return false, nil
+	}
+	if m.Fichero == "" {
+		return false, nil
+	}
+	k := j.Sistema + ":" + j.ID
+	i := slices.IndexFunc(m.Filas, func(f Fila) bool { return f.Clave == k })
+	if i >= 0 && m.Filas[i].Decision == dChoque && elegida == "" {
+		f := m.Filas[i]
+		cambiar(func(x *Marcha) { x.Fase, x.FechaAlli, x.FechaAqui = "elegir", f.FechaAlli, f.FechaAqui })
+		return true, nil
+	}
+	_, err = p.traer(m, map[string]string{k: elegida}, listaProcesos)
+	return false, err
+}
+
+var nombreSistema = map[string]string{"ps2": "PlayStation 2", "gc": "GameCube", "psx": "PlayStation"}
+
+// nucleosPsx: los de PlayStation que se pueden mejorar, por orden
+var nucleosPsx = []string{"swanstation", "mednafen_psx_hw", "mednafen_psx", "pcsx_rearmed"}
+
+func nucleoPsx(e *Emulador) string {
+	for _, n := range nucleosPsx {
+		if p := filepath.Join(e.Datos, "cores", n+"_libretro.dll"); hay(p) {
+			return p
+		}
+	}
+	return ""
+}
+
+// ejecutable de un emulador, en su carpeta
+func ejecutable(e *Emulador) string {
+	es, _ := os.ReadDir(e.Exe)
+	for _, x := range e.Procesos {
+		for _, f := range es {
+			if strings.EqualFold(f.Name(), x) {
+				return filepath.Join(e.Exe, f.Name())
+			}
+		}
+	}
+	return ""
+}
+
+func ordenDe(e *Emulador, sistema, ruta string, deImagen []string) (*exec.Cmd, error) {
+	x := ejecutable(e)
+	if x == "" {
+		return nil, fmt.Errorf("No encuentro el programa de %s.", e.Nombre)
+	}
+	var args []string
+	switch e.Clave {
+	case "pcsx2", "duckstation":
+		args = []string{"-batch", "-nogui", "-fullscreen", "--", ruta}
+	case "dolphin":
+		args = append([]string{"-b", "-C", "Dolphin.Display.Fullscreen=True"}, append(deImagen, "-e", ruta)...)
+	case "retroarch":
+		n := nucleoPsx(e)
+		if n == "" {
+			return nil, errors.New("A RetroArch le falta el emulador de PlayStation. En Ajustes, Este ordenador, se instala con un toque.")
+		}
+		args = []string{"-f", "-L", n, ruta}
+	default:
+		return nil, fmt.Errorf("No sé abrir juegos con %s.", e.Nombre)
+	}
+	o := exec.Command(x, args...)
+	o.Dir = e.Exe
+	return o, nil
+}
+
+// faltaBios: PlayStation y PlayStation 2 necesitan la suya, que pone el usuario
+func faltaBios(e *Emulador, sistema string) error {
+	d := carpetaBios(e)
+	if d == "" || sistema == "gc" {
+		return nil
+	}
+	es, _ := os.ReadDir(d)
+	for _, f := range es {
+		i, err := f.Info()
+		if err != nil || f.IsDir() {
+			continue
+		}
+		if (sistema == "ps2" && i.Size() >= 4<<20 && i.Size() <= 9<<20) || (sistema == "psx" && i.Size() == 512<<10) {
+			return nil
+		}
+	}
+	return fmt.Errorf("Falta la BIOS de %s. En Ajustes, Este ordenador, se elige el fichero.", nombreSistema[sistema])
+}
+
+func carpetaBios(e *Emulador) string {
+	switch e.Clave {
+	case "pcsx2":
+		if v := leerIni(filepath.Join(e.Datos, "inis", "PCSX2.ini"))["Folders/Bios"]; v != "" {
+			return resolver(e.Datos, v)
+		}
+		return filepath.Join(e.Datos, "bios")
+	case "duckstation":
+		return filepath.Join(e.Datos, "bios")
+	case "retroarch":
+		if v := leerIni(filepath.Join(e.Datos, "retroarch.cfg"))["/system_directory"]; v != "" && v != "default" {
+			return resolver(e.Datos, v)
+		}
+		return filepath.Join(e.Datos, "system")
+	}
+	return ""
+}
+
+/* ---- Lo jugado ---- */
+
+var cerrojoJugadas sync.Mutex
+
+// apuntar guarda el rato en un fichero hasta que la página dice que ya lo tiene, aunque esté cerrada
+func apuntar(j Jugada) error {
+	cerrojoJugadas.Lock()
+	defer cerrojoJugadas.Unlock()
+	var l []Jugada
+	leerJSON("jugadas.json", &l)
+	return guardarJSON("jugadas.json", append(l, j))
+}
+
+func jugadas() []Jugada {
+	cerrojoJugadas.Lock()
+	defer cerrojoJugadas.Unlock()
+	l := []Jugada{}
+	leerJSON("jugadas.json", &l)
+	return l
+}
+
+func jugadasApuntadas(inicios []int64) error {
+	cerrojoJugadas.Lock()
+	defer cerrojoJugadas.Unlock()
+	var l []Jugada
+	leerJSON("jugadas.json", &l)
+	return guardarJSON("jugadas.json", slices.DeleteFunc(l, func(j Jugada) bool { return slices.Contains(inicios, j.Inicio) }))
+}
+
+/* ---- La biblioteca: horas, notas, diario, plan y lista de juegos ---- */
+
+const (
+	// dentroBiblioteca: en el paquete que va y viene con el iPhone
+	dentroBiblioteca = "biblioteca.puchicopia"
+	maxBiblioteca    = 200 << 20
+)
+
+// guardarBiblioteca: lo que da la página para que vaya al iPhone. La firma dice si ha cambiado algo
+func guardarBiblioteca(r io.Reader, firma string) error {
+	b, err := io.ReadAll(io.LimitReader(r, maxBiblioteca+1))
+	if err != nil {
+		return err
+	}
+	if len(b) > maxBiblioteca || len(b) < 24 || string(b[len(b)-8:]) != "PUCHIFIN" {
+		return errors.New("No es la biblioteca de la app.")
+	}
+	if err := escribir(filepath.Join(carpetaPropia(), dentroBiblioteca), b); err != nil {
+		return err
+	}
+	return escribir(filepath.Join(carpetaPropia(), dentroBiblioteca+".firma"), []byte(firma))
+}
+
+// bibliotecaDeAqui y su firma, o nada si la página aún no la ha dado
+func bibliotecaDeAqui() ([]byte, string) {
+	f, err := os.ReadFile(filepath.Join(carpetaPropia(), dentroBiblioteca+".firma"))
+	if err != nil {
+		return nil, ""
+	}
+	b, err := os.ReadFile(filepath.Join(carpetaPropia(), dentroBiblioteca))
+	if err != nil {
+		return nil, ""
+	}
+	return b, string(f)
+}
+
+// bibliotecaDelIPhone: la del último fichero que dejó el iPhone, si no es la que la página ya tiene
+func (p *Programa) bibliotecaDelIPhone(yaTiene string) (nombre string, b []byte, err error) {
+	if nombre = p.ultimoDelIPhone(); nombre == "" || nombre == yaTiene {
+		return "", nil, nil
+	}
+	z, err := leerConTope(filepath.Join(carpetaPartidas(p.c), nombre), 40*time.Second)
+	if err != nil {
+		return "", nil, err
+	}
+	b, err = deDentro(z, dentroBiblioteca)
+	return nombre, b, err
+}

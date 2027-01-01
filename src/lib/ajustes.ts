@@ -2,6 +2,7 @@
  * Preferencias del usuario. Son comodidades de este iPhone, así que van en localStorage; si no
  * está disponible, la app funciona con los valores por defecto.
  */
+import type { ImagenOrdenador } from './ordenador'
 import type { RepartosConsola, RespuestaPalanca, SoloImagen, ZonaMuerta } from './mandoFisico'
 import type { DibujoDePsx, DibujoN64, EscalaPsx, Resolucion3ds, ResolucionDc, ResolucionGc, ResolucionPs2, ResolucionN64, ResolucionPsp, ResolucionPsx, Segunda3ds } from './resolucion'
 import type { TexturasPsp } from './texturasPsp'
@@ -18,6 +19,8 @@ import type { Pantallas3ds, PantallasDS } from '../emulador/pantallasDS'
 export type ImagenesPs2 = 'auto' | 'todas' | 'mitad'
 
 export interface Ajustes {
+  /** La imagen de cada juego en el programa de Windows (v0.222.0) */
+  imagenOrdenador?: Record<string, ImagenOrdenador>
   sonido: boolean
   /** Suena aunque el interruptor de silencio del iPhone esté activado */
   sonarEnSilencio: boolean

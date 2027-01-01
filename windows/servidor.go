@@ -27,6 +27,8 @@ type enMarcha struct {
 	Puerto  int    `json:"puerto"`
 	Clave   string `json:"clave"`
 	Version string `json:"version"`
+	// Producto: PuchiSincro o PuchiEmulator. Vacío, un PuchiSincro de antes
+	Producto string `json:"producto,omitempty"`
 }
 
 func (m *enMarcha) url(r string) string { return fmt.Sprintf("http://127.0.0.1:%d/%s", m.Puerto, r) }
@@ -83,13 +85,17 @@ func (s *servidor) quitarFicha() {
 }
 
 func servir(conVentana bool) error {
-	l, err := net.Listen("tcp", "127.0.0.1:0")
+	donde := "127.0.0.1:0"
+	if laApp != nil && env("PUCHI_PUERTO") == "" {
+		donde = fmt.Sprintf("127.0.0.1:%d", puertoApp)
+	}
+	l, err := net.Listen("tcp", donde)
 	if err != nil {
 		return err
 	}
 	a := make([]byte, 16)
 	rand.Read(a)
-	s := &servidor{enMarcha: enMarcha{Puerto: l.Addr().(*net.TCPAddr).Port, Clave: hex.EncodeToString(a), Version: version}, fin: make(chan struct{})}
+	s := &servidor{enMarcha: enMarcha{Puerto: l.Addr().(*net.TCPAddr).Port, Clave: hex.EncodeToString(a), Version: version, Producto: producto}, fin: make(chan struct{})}
 	s.que.Store("")
 	s.pulso.Store(time.Now().UnixMilli())
 	if err := guardarJSON("en-marcha.json", s.enMarcha); err != nil {
@@ -100,12 +106,13 @@ func servir(conVentana bool) error {
 	go h.Serve(l)
 	anotar("En marcha, versión %s", version)
 	if conVentana {
-		if err := abrirVentana(s.url("?c=" + s.Clave)); err != nil {
+		if err := s.ventana(); err != nil {
 			return err
 		}
 	}
 	if instalado() {
 		os.Remove(rutaInstalado() + ".viejo")
+		os.Remove(filepath.Join(carpetaPropia(), producto+"-nuevo.exe"))
 	}
 	vigia := make(chan struct{})
 	go func() {
@@ -142,7 +149,8 @@ func (s *servidor) vigilar() {
 		case <-time.After(pausa):
 		}
 		c := leerConfig()
-		sinVentana := time.Since(time.UnixMilli(s.pulso.Load())) > 90*time.Second
+		// Con un juego delante, Edge casi para la página
+		sinVentana := time.Since(time.UnixMilli(s.pulso.Load())) > 150*time.Second && !jugando()
 		if !s.automatico(c) {
 			if sinVentana {
 				s.acabar()
@@ -198,7 +206,7 @@ func (s *servidor) vigilar() {
 				if aviso := m.Fichero + strings.Join(r.Choques, "|"); len(r.Choques) > 0 && aviso != p.e.Avisado && len(abiertos) == 0 {
 					p.e.Avisado = aviso
 					p.guardar()
-					abrirVentana(s.url("?c=" + s.Clave))
+					s.ventana()
 				}
 			})
 		}
@@ -211,6 +219,13 @@ func (s *servidor) vigilar() {
 			})
 		}
 	}
+}
+
+func (s *servidor) ventana() error {
+	if laApp != nil {
+		return abrirVentanaApp(s.url("?c=" + s.Clave))
+	}
+	return abrirVentana(s.url("?c=" + s.Clave))
 }
 
 func (s *servidor) hacer(que string, f func(p *Programa)) {
@@ -286,8 +301,11 @@ func (s *servidor) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("X-Content-Type-Options", "nosniff")
 	w.Header().Set("Content-Security-Policy", "default-src 'self' 'unsafe-inline'; img-src 'self' data:; frame-ancestors 'none'")
 	if r.Method == "GET" {
+		if servirApp(w, r) {
+			return
+		}
 		switch r.URL.Path {
-		case "/":
+		case "/", "/sincro":
 			b, _ := web.ReadFile("web/index.html")
 			w.Header().Set("Content-Type", "text/html; charset=utf-8")
 			w.Write(b)
@@ -302,6 +320,9 @@ func (s *servidor) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	if r.Header.Get("X-Clave") != s.Clave {
 		http.Error(w, "no", 403)
+		return
+	}
+	if s.deLaApp(w, r) {
 		return
 	}
 	cuerpo, _ := io.ReadAll(io.LimitReader(r.Body, 1<<20))
@@ -337,7 +358,7 @@ func (s *servidor) accion(que string, cuerpo []byte) (res any, err error) {
 		return map[string]any{"que": s.que.Load(), "cambios": s.cambios.Load()}, nil
 	case "ventana":
 		s.pulso.Store(time.Now().UnixMilli())
-		return hecho, abrirVentana(s.url("?c=" + s.Clave))
+		return hecho, s.ventana()
 	case "sigo":
 		// La ventana está abierta
 		s.pulso.Store(time.Now().UnixMilli())
@@ -452,7 +473,7 @@ func (p *Programa) sincronizar(elegido map[string]string, procesos Procesos) (*s
 	if r.Copia, err = p.copiarTodo(); err != nil {
 		return nil, err
 	}
-	if carpetaICloud(p.c) == "" {
+	if carpetaPartidas(p.c) == "" {
 		r.Avisos = append(r.Avisos, "No encuentro iCloud Drive: la copia se ha quedado en el ordenador y no se han pasado partidas con el iPhone.")
 		return r, nil
 	}

@@ -28,7 +28,7 @@ func main() {
 			otro.pedir("cerrar")
 		}
 		if err := desinstalarDeWindows(); err != nil {
-			avisoGrave("PuchiSincro", "No se ha podido quitar: "+err.Error())
+			avisoGrave(producto, "No se ha podido quitar: "+err.Error())
 		}
 		return
 	}
@@ -37,9 +37,20 @@ func main() {
 		return
 	}
 	defer permiso.Close()
+	// Una versión nueva, recién bajada por la de antes: se instala y sigue la instalada
+	if slices.Contains(args, "actualizar") && !instalado() {
+		err := instalar()
+		if err == nil {
+			err = lanzar(rutaInstalado())
+		}
+		if err != nil {
+			avisoGrave(producto, "No se ha podido actualizar: "+err.Error())
+		}
+		return
+	}
 	if err := servir(!enFondo); err != nil {
 		anotar("No se pudo empezar: %v", err)
-		avisoGrave("PuchiSincro", "No se ha podido abrir: "+err.Error())
+		avisoGrave(producto, "No se ha podido abrir: "+err.Error())
 		os.Exit(1)
 	}
 }
@@ -55,7 +66,7 @@ func turno(enFondo bool) io.Closer {
 				return nil
 			}
 			// Ya hay uno en marcha: que enseñe su ventana. Uno recién bajado, de otra versión, pide paso para instalarse
-			if (instalado() || otro.Version == version) && otro.pedir("ventana") == nil {
+			if (otro.Producto == producto || otro.Producto == "" && laApp == nil) && (instalado() || otro.Version == version) && otro.pedir("ventana") == nil {
 				return nil
 			}
 			otro.pedir("cerrar")
@@ -63,12 +74,12 @@ func turno(enFondo bool) io.Closer {
 		// El que se va puede estar acabando una copia
 		time.Sleep(200 * time.Millisecond)
 	}
-	avisoGrave("PuchiSincro", "El programa que ya estaba abierto no termina. Reinicia el ordenador y vuelve a abrirlo.")
+	avisoGrave(producto, "El programa que ya estaba abierto no termina. Reinicia el ordenador y vuelve a abrirlo.")
 	return nil
 }
 
 func rutaInstalado() string {
-	return filepath.Join(env("LOCALAPPDATA"), "Programs", "PuchiSincro", "PuchiSincro.exe")
+	return filepath.Join(env("LOCALAPPDATA"), "Programs", producto, producto+".exe")
 }
 
 // instalado: si este es el programa instalado y no el que se acaba de bajar
@@ -109,6 +120,9 @@ func instalar() error {
 	}
 	if err := instalarEnWindows(destino); err != nil {
 		return err
+	}
+	if laApp != nil {
+		quitarPuchiSincro()
 	}
 	c := leerConfig()
 	if err := ponerAlInicio(!c.SinAutomatico); err != nil {

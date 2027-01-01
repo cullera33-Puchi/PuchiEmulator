@@ -14,6 +14,8 @@ import { huella, type FicheroPartida } from './formas'
 export const FORMATO_SINCRO = 'puchiemulator-sincro'
 export const VERSION_SINCRO = 1
 export const INDICE = 'puchiemulator.json'
+/** La biblioteca de la app (v0.222.0): horas, notas, diario, plan y lista de juegos. Los de antes no la llevan */
+export const BIBLIOTECA = 'biblioteca.puchicopia'
 /** Cuántas huellas de antes se recuerdan de cada juego */
 export const MAX_PREVIAS = 40
 export const TAM_MAXIMO_PAQUETE = 600 * 1024 * 1024
@@ -61,7 +63,7 @@ export const nombreLimpio = (t: string): string => {
 /** Una ruta de dentro del paquete que no se sale de su carpeta */
 export const rutaSegura = (r: string): boolean => !!r && !/[\\\x00-\x1f]/.test(r) && !/^[a-z]:/i.test(r) && r.split('/').every((p) => p !== '' && p !== '.' && p !== '..')
 
-export function hacerPaquete(origen: 'iphone' | 'windows', juegos: (JuegoSincro | PartidaSincro)[], creado = Date.now()): Uint8Array {
+export function hacerPaquete(origen: 'iphone' | 'windows', juegos: (JuegoSincro | PartidaSincro)[], creado = Date.now(), biblioteca?: Uint8Array): Uint8Array {
   const zip: Zippable = {}
   const indice: IndiceSincro = { formato: FORMATO_SINCRO, version: VERSION_SINCRO, origen, creado, juegos: [] }
   for (const j of juegos) {
@@ -74,13 +76,15 @@ export function hacerPaquete(origen: 'iphone' | 'windows', juegos: (JuegoSincro 
     for (const f of contenido) zip[`${carpeta}/${f.ruta}`] = [f.datos, { level: 6 }]
     indice.juegos.push({ ...ficha, carpeta, ficheros: contenido.map((f) => f.ruta) })
   }
+  // Sus carátulas ya van comprimidas
+  if (biblioteca) zip[BIBLIOTECA] = [biblioteca, { level: 0 }]
   zip[INDICE] = [new TextEncoder().encode(JSON.stringify(indice)), { level: 6 }]
   return zipSync(zip, { mtime: new Date(Math.max(creado, Date.UTC(1981, 0, 1))) })
 }
 
 const danado = () => new ErrorPaquete('El fichero está dañado o incompleto. Si iCloud aún lo está bajando, espera un momento y vuelve a elegirlo.')
 
-export function leerPaquete(b: Uint8Array): { indice: IndiceSincro; partidas: PartidaSincro[] } {
+export function leerPaquete(b: Uint8Array): { indice: IndiceSincro; partidas: PartidaSincro[]; biblioteca?: Uint8Array } {
   let dentro: Record<string, Uint8Array>
   try {
     dentro = unzipSync(b)
@@ -110,7 +114,7 @@ export function leerPaquete(b: Uint8Array): { indice: IndiceSincro; partidas: Pa
     if (huella(j.sistema, contenido) !== j.huella) throw danado()
     partidas.push({ ...j, id: String(j.id ?? ''), base: String(j.base ?? ''), fecha: Number(j.fecha) || indice.creado, huella: j.huella, previas: Array.isArray(j.previas) ? j.previas.map(String) : [], contenido })
   }
-  return { indice, partidas }
+  return { indice, partidas, ...(dentro[BIBLIOTECA] ? { biblioteca: dentro[BIBLIOTECA] } : {}) }
 }
 
 /** Añade una huella al final de las de antes; si ya estaba, pasa a ser la última */

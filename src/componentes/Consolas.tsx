@@ -6,6 +6,8 @@
  * con el mismo borde gris.
  * El usuario puede sustituir cualquiera por una foto suya.
  */
+import { Gamepad2 } from 'lucide-react'
+import { CONSOLAS_APP, CONSOLAS_ORDENADOR } from '../lib/sistemas'
 import type { Consola } from '../lib/sistemas'
 
 /** Iconos de cada consola de la app; dos en las que juntan dos consolas (la segunda, delante) */
@@ -117,5 +119,7 @@ export function DibujoConsola({ consola }: { consola: Consola }) {
   const iconos = ICONOS_CONSOLA[consola]
   if (iconos) return <IconosConsola nombres={iconos} />
   if (consola === 'mcd') return <MegaCD />
+  // Las del ordenador (v0.222.0), sin dibujo propio por ahora
+  if ((CONSOLAS_ORDENADOR as readonly string[]).includes(consola)) return <Gamepad2 className="h-full w-auto max-w-full" strokeWidth={1.25} style={{ color: CONSOLAS_APP[consola].color }} aria-hidden />
   return <NeoGeo />
 }

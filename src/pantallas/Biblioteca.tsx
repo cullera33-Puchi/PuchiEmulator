@@ -7,6 +7,7 @@
  * Tocar un juego lo abre donde se dejó (si hay estado «auto»); mantenerlo pulsado o tocar «…» abre
  * sus opciones (`useOpcionesJuego`, las mismas que en el inicio desde la v0.86.0).
  */
+import { EN_ORDENADOR } from '../lib/ordenador'
 import { ArrowUpDown, Check, ChevronLeft, ChevronRight, Ellipsis, Gamepad2, Images, LayoutGrid, List, Plus, Search, Star, X } from 'lucide-react'
 import { useCallback, useDeferredValue, useEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
@@ -65,9 +66,9 @@ function Ficha({ juego, caratula, tiempo, nota, critica, conConsola, alJugar, al
       <button
         {...gestos}
         className="block w-full touch-manipulation self-end rounded-xl text-left transition-transform active:scale-[0.97]"
-        aria-label={`${juego.nombre}, ${s.nombre}${juego.enNube ? ', en iCloud' : ''}`}
+        aria-label={`${juego.nombre}, ${s.nombre}${juego.enNube && !EN_ORDENADOR ? ', en iCloud' : ''}`}
         data-juego={juego.id}
-        data-ayuda={juego.enNube ? 'Descargar' : 'Jugar'}
+        data-ayuda={juego.enNube && !EN_ORDENADOR ? 'Descargar' : 'Jugar'}
         onClick={() => {
           if (!fueLarga()) alJugar()
         }}
@@ -123,9 +124,9 @@ function FilaJuego({ juego, caratula, tiempo, nota, critica, conConsola, conTama
       <button
         {...gestos}
         className="flex min-w-0 flex-1 touch-manipulation items-center gap-3 py-2 pl-3 text-left active:bg-zinc-100 dark:active:bg-zinc-800"
-        aria-label={`${juego.nombre}, ${s.nombre}${juego.enNube ? ', en iCloud' : ''}`}
+        aria-label={`${juego.nombre}, ${s.nombre}${juego.enNube && !EN_ORDENADOR ? ', en iCloud' : ''}`}
         data-juego={juego.id}
-        data-ayuda={juego.enNube ? 'Descargar' : 'Jugar'}
+        data-ayuda={juego.enNube && !EN_ORDENADOR ? 'Descargar' : 'Jugar'}
         onClick={() => {
           if (!fueLarga()) alJugar()
         }}

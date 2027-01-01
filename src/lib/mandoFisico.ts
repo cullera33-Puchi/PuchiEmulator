@@ -59,7 +59,8 @@ export function modeloDe(id: string | undefined): ModeloMando {
 export function aceptaAbajo(fisico: { porEtiqueta?: boolean; modelo?: string } | undefined): boolean {
   if (fisico?.porEtiqueta) return true
   const m = modeloDe(fisico?.modelo)
-  return m.conocido && m.letras !== 'nintendo'
+  // En el ordenador (v0.222.0) son los de Xbox, aunque aún no se haya dicho cuál es
+  return (m.conocido || import.meta.env.MODE === 'ordenador') && m.letras !== 'nintendo'
 }
 
 /** Consolas donde «por su nombre» cambia los cuatro botones (Ajustes, Mando) */
@@ -187,11 +188,40 @@ export function destinosDe(sistema: Sistema, c: Contexto): GrupoDestinos[] {
   ]
 }
 
-/** Lo que hace un botón si no se cambia, leyéndolo como en el juego */
-export function deSiempre(sistema: Sistema, i: number, c: Contexto, porEtiqueta: boolean): string {
+/** El botón de la consola de uno del mando si no se cambia, leyéndolo como en el juego */
+function botonDeSiempre(sistema: Sistema, i: number, c: Contexto, porEtiqueta: boolean): NombreBoton | undefined {
+  const m = mascaraDeSiempre(sistema, i, c, porEtiqueta)
+  return botonesConsola(sistema, c).find((x) => bit(x) === m)
+}
+
+/**
+ * Qué botones del mando hacen cada cosa en un juego (v0.222.0), para dárselo al emulador del ordenador: los de la consola por su nombre
+ * («CRUZ» es la B de libretro en PlayStation, por ejemplo, y eso lo sabe el programa) y las funciones de la app como «app:menu»
+ */
+export function repartoEntero(a: Ajustes, juegoId: string, sistema: Sistema): Record<string, number[]> {
+  const modelo = modeloDe(a.mandoFisico?.modelo)
+  const m = mandoDe(a.mandos, juegoId, sistema)
+  const r = repartoDe(a, juegoId, sistema, modelo)
+  const salida: Record<string, number[]> = {}
+  for (const i of [...CAMBIABLES, 8, 9]) {
+    const d = r[i] ?? botonDeSiempre(sistema, i, m, !!a.mandoFisico?.porEtiqueta)
+    if (!d || d === 'nada') continue
+    // El turbo lo lleva cada emulador a su manera: de momento, el botón sin él
+    const que = d.replace(/^turbo:/, '')
+    ;(salida[que] ??= []).push(i)
+  }
+  return salida
+}
+
+function mascaraDeSiempre(sistema: Sistema, i: number, c: Contexto, porEtiqueta: boolean): number {
   const info = SISTEMAS[sistema]
   const mando = { buttons: Array.from({ length: 17 }, (_, k) => ({ pressed: k === i, touched: k === i, value: k === i ? 1 : 0 })), axes: [0, 0, 0, 0] } as unknown as Gamepad
-  const m = info.gc ? botonesDeMandoGc(mando, { porEtiqueta }) : botonesDeMando(mando, info.n64, cuatroHombros(sistema), usaL3(sistema, c.palancas), { porEtiqueta })
+  return info.gc ? botonesDeMandoGc(mando, { porEtiqueta }) : botonesDeMando(mando, info.n64, cuatroHombros(sistema), usaL3(sistema, c.palancas), { porEtiqueta })
+}
+
+/** Lo que hace un botón si no se cambia, con su nombre */
+export function deSiempre(sistema: Sistema, i: number, c: Contexto, porEtiqueta: boolean): string {
+  const m = mascaraDeSiempre(sistema, i, c, porEtiqueta)
   // mGBA hace turbo de A y de B con los otros dos botones
   if (sistema === 'gba' || sistema === 'gb' || sistema === 'gbc') {
     if (m === bit('X')) return 'A con turbo'

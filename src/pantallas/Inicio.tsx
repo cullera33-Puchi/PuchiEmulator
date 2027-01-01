@@ -3,6 +3,8 @@
  * más jugada a la menos, con su dibujo o una foto del usuario y cuántos juegos tienen; las que no
  * tienen juegos, juntas al final (v0.26.0). Tocar una consola abre su biblioteca.
  */
+import { BotonSincronizar } from '../componentes/Sincronizar'
+import { EN_ORDENADOR } from '../lib/ordenador'
 import { direccionesDeCaratulas, direccionesLeidas } from '../lib/urlsCaratulas'
 import { BarChart3, ChevronRight, Ellipsis, Play, Plus, Search, Settings, ShieldCheck, X } from 'lucide-react'
 import { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from 'react'
@@ -223,6 +225,7 @@ export function Inicio({ activa = true, alEstadisticas, alAbrirConsola, alAbrirT
         <h1 className="texto-22 font-bold">Consolas</h1>
         <div className="-mr-2 flex items-center">
           {vistaMando && <Reloj />}
+          <BotonSincronizar />
           <button className="boton-icono" aria-label="Estadísticas" onClick={alEstadisticas}>
             <BarChart3 size={22} />
           </button>
@@ -318,7 +321,7 @@ export function Inicio({ activa = true, alEstadisticas, alAbrirConsola, alAbrirT
       {!buscando && (
         <>
 
-      {necesitaCopia(partidas > 0, ajustes.ultimaCopia, ajustes.copiaAplazada) && (
+      {!EN_ORDENADOR && necesitaCopia(partidas > 0, ajustes.ultimaCopia, ajustes.copiaAplazada) && (
         <AvisoCopia
           dias={diasSinCopia(ajustes.ultimaCopia)}
           partidas={partidas}
@@ -363,9 +366,9 @@ export function Inicio({ activa = true, alEstadisticas, alAbrirConsola, alAbrirT
             <BotonLargo
               alMantener={() => void opcionesJuego.abrir(ultimo.juego)}
               data-juego={ultimo.juego.id}
-              data-ayuda={ultimo.juego.enNube ? 'Descargar' : 'Jugar'}
+              data-ayuda={ultimo.juego.enNube && !EN_ORDENADOR ? 'Descargar' : 'Jugar'}
               className="w-[150px] shrink-0 snap-start text-left active:opacity-70"
-              aria-label={`Seguir jugando a ${ultimo.juego.nombre}${ultimo.juego.enNube ? ', en iCloud' : ''}`}
+              aria-label={`Seguir jugando a ${ultimo.juego.nombre}${ultimo.juego.enNube && !EN_ORDENADOR ? ', en iCloud' : ''}`}
               onClick={() => {
                 void altavoz.activar(leerAjustes().sonarEnSilencio)
                 alJugar(ultimo.juego, ultimo.reanudar)
@@ -396,9 +399,9 @@ export function Inicio({ activa = true, alEstadisticas, alAbrirConsola, alAbrirT
                     key={r.juego.id}
                     alMantener={() => void opcionesJuego.abrir(r.juego)}
                     data-juego={r.juego.id}
-                    data-ayuda={r.juego.enNube ? 'Descargar' : 'Jugar'}
+                    data-ayuda={r.juego.enNube && !EN_ORDENADOR ? 'Descargar' : 'Jugar'}
                     className="w-24 shrink-0 snap-start text-left active:opacity-70"
-                    aria-label={`${r.juego.nombre}, ${SISTEMAS[r.juego.sistema].nombre}: seguir${r.juego.enNube ? ', en iCloud' : ''}`}
+                    aria-label={`${r.juego.nombre}, ${SISTEMAS[r.juego.sistema].nombre}: seguir${r.juego.enNube && !EN_ORDENADOR ? ', en iCloud' : ''}`}
                     onClick={() => {
                       void altavoz.activar(leerAjustes().sonarEnSilencio)
                       alJugar(r.juego, r.reanudar)

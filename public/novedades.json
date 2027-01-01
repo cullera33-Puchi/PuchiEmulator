@@ -1,5 +1,15 @@
 [
   {
+    "version": "0.222.0",
+    "fecha": "01/01/2027",
+    "cambios": [
+      "PuchiEmulator para Windows, pensado para la ROG Ally: tu biblioteca y tus partidas, con PlayStation 2, GameCube y PlayStation. Se maneja entero con el mando.",
+      "Botón «Sincronizar» por Google Drive: partidas, horas, notas, diario y plan, iguales en el iPhone y en el ordenador. Se conecta en Ajustes, Sincronizar con el ordenador.",
+      "Los juegos que tengas en el ordenador salen también aquí, aunque sean de PlayStation 3, Xbox 360, Wii, Wii U o Switch, con sus horas y sus notas.",
+      "Los juegos siguen en iCloud: en el ordenador se traen solos al tocarlos."
+    ]
+  },
+  {
     "version": "0.221.0",
     "fecha": "01/01/2027",
     "cambios": [

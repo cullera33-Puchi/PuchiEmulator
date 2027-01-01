@@ -1,0 +1,120 @@
+/**
+ * Un solo botón para dejar igual el iPhone y el ordenador, por Google Drive (v0.222.0). Cada aparato tiene allí su fichero, el mismo
+ * paquete que ya viajaba por iCloud, y solo escribe en el suyo: no hay nada que se pueda pisar. Los juegos y las copias siguen en iCloud
+ */
+import { bajarDrive, carpetaDrive, cuentaDe, ErrorDrive, ficherosDe, subirDrive, type FicheroDrive } from '../drive'
+import { cuentaGoogle, ponerCuenta } from '../google'
+import { EN_ORDENADOR, llevarBiblioteca, pedirSincro, recibirPaquete, sacarPaquete, traerBiblioteca } from '../ordenador'
+import { registrar } from '../registro'
+import { abrirPaquete, prepararLlevar, traerPartidas, type Llegada } from './sincro'
+
+type Aparato = 'iphone' | 'windows'
+const NOMBRE: Record<Aparato, string> = { iphone: 'Partidas del iPhone.zip', windows: 'Partidas del ordenador.zip' }
+const VISTO = 'puchiemulator-drive-visto'
+const SUBIDO = 'puchiemulator-drive-subido'
+const CUANDO = 'puchiemulator-drive-cuando'
+
+export interface Sincronizado {
+  /** Partidas que se han puesto aquí, con el nombre de sus juegos */
+  puestas: string[]
+  /** Jugados en los dos sitios: hay que elegir. En el ordenador se elige al abrir el juego */
+  choques: Llegada[]
+  juegos: number
+  sesiones: number
+  /** Ha subido algo */
+  subido: boolean
+  avisos: string[]
+  deshacer?: () => Promise<void>
+}
+
+export const ultimaSincro = (): number => Number(localStorage.getItem(CUANDO)) || 0
+export const olvidarDrive = (): void => {
+  for (const k of [VISTO, SUBIDO, CUANDO]) localStorage.removeItem(k)
+}
+
+const sello = (f: FicheroDrive) => `${f.id}:${f.md5Checksum ?? f.modifiedTime}`
+
+let cadena: Promise<unknown> = Promise.resolve()
+/** Una detrás de otra: la de «Sincronizar» y las que salen solas */
+export function sincronizar(token: string, sinJuego: () => boolean = () => true): Promise<Sincronizado> {
+  const r = cadena.then(() => hacer(token, sinJuego))
+  cadena = r.catch(() => undefined)
+  return r
+}
+
+async function hacer(token: string, sinJuego: () => boolean): Promise<Sincronizado> {
+  const t0 = performance.now()
+  const yo: Aparato = EN_ORDENADOR ? 'windows' : 'iphone'
+  const otro: Aparato = EN_ORDENADOR ? 'iphone' : 'windows'
+  const carpeta = await carpetaDrive(token)
+  const ficheros = await ficherosDe(token, carpeta)
+  const de = (a: Aparato) => ficheros.filter((f) => f.appProperties?.de === a).sort((a, b) => (a.modifiedTime < b.modifiedTime ? 1 : -1))[0] as FicheroDrive | undefined
+  const r: Sincronizado = { puestas: [], choques: [], juegos: 0, sesiones: 0, subido: false, avisos: [] }
+
+  // Primero lo que llega: lo que se sube después ya cuenta con ello
+  const suyo = de(otro)
+  if (suyo && sello(suyo) !== localStorage.getItem(VISTO)) {
+    const datos = await bajarDrive(token, suyo)
+    if (EN_ORDENADOR) await recibirPaquete(datos)
+    else {
+      // La partida de un juego abierto es la suya: al cerrarlo se vuelve a mirar
+      if (!sinJuego()) throw new ErrorDrive('Con un juego abierto no se cambia ninguna partida.')
+      const p = await abrirPaquete(datos)
+      r.juegos = p.biblioteca?.juegos ?? 0
+      r.sesiones = p.biblioteca?.sesiones ?? 0
+      const entran = p.llegadas.filter((l) => l.decision === 'entra')
+      const iguales = p.llegadas.filter((l) => l.decision === 'igual')
+      r.choques = p.llegadas.filter((l) => l.decision === 'choque')
+      if (entran.length || iguales.length) {
+        const t = await traerPartidas(entran, iguales)
+        r.puestas = entran.map((l) => l.juego.nombre).filter((n) => !t.fallos.includes(n) && !t.sinSitio.includes(n))
+        if (t.puestas) r.deshacer = t.deshacer
+        if (t.fallos.length) r.avisos.push(`No se entiende la partida de ${t.fallos.join(', ')}`)
+        if (t.sinSitio.length) r.avisos.push(`${t.sinSitio.join(', ')}: has jugado después de guardar y no queda ninguna ranura libre para conservarlo`)
+        if (t.apartados.length) r.avisos.push(`Lo que tenías sin guardar en ${t.apartados.join(', ')} está en sus estados guardados`)
+      }
+    }
+    // Con algo por elegir, la próxima vez se vuelve a mirar
+    if (!r.choques.length) localStorage.setItem(VISTO, sello(suyo))
+  }
+  if (EN_ORDENADOR) {
+    const s = await pedirSincro<{ traido: { puestas?: string[]; choques?: string[] } | null; avisos: string[] }>('sincronizar')
+    r.puestas = s.traido?.puestas ?? []
+    r.avisos.push(...s.avisos)
+    if (s.traido?.choques?.length) r.avisos.push(`Jugado en los dos sitios, se elige al abrirlo: ${s.traido.choques.join(', ')}`)
+    const b = await traerBiblioteca()
+    r.juegos = b?.juegos ?? 0
+    r.sesiones = b?.sesiones ?? 0
+    await llevarBiblioteca()
+  }
+
+  // Y lo de aquí, si ha cambiado
+  let firma: string
+  let datos: Uint8Array<ArrayBuffer>
+  if (EN_ORDENADOR) {
+    const p = await sacarPaquete()
+    firma = p?.nombre ?? ''
+    datos = p?.datos ?? new Uint8Array()
+  } else {
+    const p = await prepararLlevar()
+    firma = p?.firma ?? ''
+    datos = p ? new Uint8Array(await p.fichero.arrayBuffer()) : new Uint8Array()
+    const a = p?.atrasadas.filter((x) => x.fecha).map((x) => x.juego.nombre) ?? []
+    if (a.length) r.avisos.push(`En ${a.join(', ')} has jugado después de guardar: eso no pasa al ordenador hasta que guardes dentro del juego`)
+  }
+  const mio = de(yo)
+  if (datos.length && (!mio || localStorage.getItem(SUBIDO) !== `${mio.id}:${firma}`)) {
+    const f = await subirDrive(token, carpeta, NOMBRE[yo], datos, { de: yo }, mio)
+    localStorage.setItem(SUBIDO, `${f.id}:${firma}`)
+    r.subido = true
+  }
+  localStorage.setItem(CUANDO, String(Date.now()))
+  if (!cuentaGoogle()) {
+    const c = await cuentaDe(token).catch(() => undefined)
+    if (c) ponerCuenta(c)
+  }
+  registrar('info', 'Sincronizado por Google Drive', { puestas: r.puestas.length, choques: r.choques.length, juegos: r.juegos, sesiones: r.sesiones, subido: r.subido, kb: Math.round(datos.length / 1024), ms: Math.round(performance.now() - t0) })
+  return r
+}
+
+export { ErrorDrive }

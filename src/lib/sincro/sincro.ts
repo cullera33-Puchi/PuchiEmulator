@@ -4,9 +4,11 @@
  */
 import { borrarSoloPartida, importarProgreso, leerEstado, leerPartida, listarJuegos, listarPartidas, listarSesiones, RANURAS_USUARIO, resumenEstados, type Estado, type Juego, type Partida } from '../almacen'
 import { normalizar } from '../biblioteca'
+import { importarCopia, prepararBiblioteca } from '../copias'
 import type { SesionJuego } from '../estadisticas'
 import { registrar } from '../registro'
 import { crearCopia } from '../seguridad'
+import { APP_VERSION } from '../version'
 import { aFicheros, deFicheros, huella, sinPartidaPropia } from './formas'
 import { conHuella, decidir, hacerPaquete, leerPaquete, type Decision, type JuegoSincro, type PartidaSincro } from './paquete'
 
@@ -71,6 +73,8 @@ export interface ParaLlevar {
   atrasadas: Atrasada[]
   /** Juegos con una partida que no se ha entendido: no viajan */
   sinEntender: string[]
+  /** Cambia si cambia algo de lo que lleva, sin contar la hora (v0.222.0) */
+  firma: string
 }
 
 const dos = (n: number) => String(n).padStart(2, '0')
@@ -95,6 +99,17 @@ function siguienteNombre(ahora: Date): string {
   return nombre
 }
 
+/** Si ya se ha enviado algo al ordenador alguna vez */
+export const haEnviado = (): boolean => {
+  try {
+    return !!localStorage.getItem('puchiemulator-sincro-ultimo')
+  } catch {
+    return false
+  }
+}
+
+const resumen = async (x: unknown) => [...new Uint8Array(await crypto.subtle.digest('SHA-1', new TextEncoder().encode(JSON.stringify(x))))].map((b) => b.toString(16).padStart(2, '0')).join('')
+
 /** El paquete con todas las partidas de los juegos de la biblioteca. Null si no hay ninguna */
 export async function prepararLlevar(ahora = new Date()): Promise<ParaLlevar | null> {
   const [juegos, partidas, sesiones] = await Promise.all([listarJuegos(), listarPartidas(), listarSesiones()])
@@ -118,12 +133,15 @@ export async function prepararLlevar(ahora = new Date()): Promise<ParaLlevar | n
     h[j.id] = conHuella(h[j.id] ?? [], actual)
     return { ...ficha(j), fecha: p.fecha, huella: actual, previas: h[j.id].slice(0, -1), contenido }
   })
-  if (!n) return null
+  const biblioteca = await prepararBiblioteca(APP_VERSION)
+  if (!n && !biblioteca) return null
   guardarHistorias(h)
-  const datos = hacerPaquete('iphone', lista, ahora.getTime())
+  const datos = hacerPaquete('iphone', lista, ahora.getTime(), biblioteca ? new Uint8Array(await biblioteca.fichero.arrayBuffer()) : undefined)
   const atras = atrasadas(juegos, fechas, sesiones, ahora.getTime())
   registrar('info', 'Partidas preparadas para Windows', { partidas: n, sinEntender: sinEntender.length, atrasadas: atras.length, kb: Math.round(datos.length / 1024) })
-  return { fichero: new File([datos as BlobPart], siguienteNombre(ahora), { type: 'application/zip' }), partidas: n, atrasadas: atras, sinEntender }
+  // Lo que lleva, sin la hora: si no cambia, no hay nada que volver a subir
+  const firma = await resumen([lista.map((x) => [x.id, x.serie, 'contenido' in x ? [x.huella, x.previas?.length] : 0]), biblioteca?.firma])
+  return { fichero: new File([datos as BlobPart], siguienteNombre(ahora), { type: 'application/zip' }), partidas: n, atrasadas: atras, sinEntender, firma }
 }
 
 export interface Llegada {
@@ -140,6 +158,8 @@ export interface PaqueteAbierto {
   llegadas: Llegada[]
   /** Partidas de juegos que no están en la app */
   sinJuego: string[]
+  /** Lo que ha traído la biblioteca del otro aparato (v0.222.0): ya está puesto */
+  biblioteca?: { sesiones: number; juegos: number }
 }
 
 /** De qué juego de la app es una partida: por su identificador, por el código del disco o por el nombre de su fichero */
@@ -159,7 +179,9 @@ export function juegoDe(p: JuegoSincro, juegos: Juego[]): Juego | undefined {
 
 /** Abre el fichero que ha elegido el usuario y mira qué pasaría con cada juego, sin cambiar nada */
 export async function abrirPaquete(b: Uint8Array): Promise<PaqueteAbierto> {
-  const { indice, partidas } = leerPaquete(b)
+  const { indice, partidas, biblioteca } = leerPaquete(b)
+  // Antes que las partidas: puede traer juegos nuevos. Solo suma, y de cada cosa manda lo más nuevo, así que no hay nada que preguntar
+  const traido = biblioteca && (await importarCopia(new Blob([biblioteca as BlobPart]), undefined, true))
   const juegos = await listarJuegos()
   const h = historias()
   const llegadas: Llegada[] = []
@@ -183,7 +205,7 @@ export async function abrirPaquete(b: Uint8Array): Promise<PaqueteAbierto> {
     llegadas.push({ juego, llega, decision: decidir(llega, aqui), fechaAqui: p?.fecha })
   }
   registrar('info', 'Partidas de Windows abiertas', { origen: indice.origen, ...cuentas(llegadas), sinJuego: sinJuego.length })
-  return { creado: indice.creado, origen: indice.origen, llegadas, sinJuego }
+  return { creado: indice.creado, origen: indice.origen, llegadas, sinJuego, ...(traido ? { biblioteca: { sesiones: traido.sesiones, juegos: traido.juegos } } : {}) }
 }
 
 export const cuentas = (l: Llegada[]): Record<Decision, number> => {

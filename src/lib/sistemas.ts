@@ -4,12 +4,16 @@
  */
 import { unzipSync } from 'fflate'
 
-export type Sistema = 'gb' | 'gbc' | 'gba' | 'nes' | 'snes' | 'n64' | 'gc' | 'psx' | 'ps2' | 'nds' | 'sms' | 'gg' | 'md' | 'mcd' | 'neogeo' | 'saturn' | 'dc' | 'psp' | 'n3ds' | 'vita'
+export type Sistema = 'gb' | 'gbc' | 'gba' | 'nes' | 'snes' | 'n64' | 'gc' | 'psx' | 'ps2' | 'nds' | 'sms' | 'gg' | 'md' | 'mcd' | 'neogeo' | 'saturn' | 'dc' | 'psp' | 'n3ds' | 'vita' | SistemaOrdenador
+/** Las que solo se juegan en el programa de Windows (v0.222.0): en el iPhone, su ficha, sus horas y sus notas */
+export type SistemaOrdenador = 'wii' | 'wiiu' | 'x360' | 'ps3' | 'switch'
 export type NombreNucleo = 'mgba' | 'snes9x' | 'melonds' | 'fceumm' | 'genesis' | 'n64' | 'psx' | 'fbneo' | 'yabause' | 'play' | 'play2h' | 'dolphin' | 'dolphin2h' | 'flycast' | 'ppsspp' | 'azahar' | 'vita'
 
 export interface InfoSistema {
   nombre: string
   corto: string
+  /** Solo se juega en el ordenador (v0.222.0). Su núcleo no se usa nunca */
+  soloOrdenador?: true
   nucleo: NombreNucleo
   extension: string
   /** Botones que tiene la consola, para dibujar el mando */
@@ -134,6 +138,12 @@ export const SISTEMAS: Record<Sistema, InfoSistema> = {
   dc: { nombre: 'Dreamcast', corto: 'DC', nucleo: 'flycast', extension: 'gdi', hombros: true, cuatroBotones: true, rebobinado: false, tactil: false, color: '#8C949E', dc: true, relojHilo: true, sinSelect: true, etiquetas: { A: 'B', B: 'A', X: 'Y', Y: 'X' } },
   // PSP (v0.88.0), con PPSSPP: sin rebobinado (estados de 40 MB) y con el reloj del hilo. En libretro, ✕ es la B, ○
   // la A, □ la Y y △ la X, como en la PlayStation
+  // Las del ordenador (v0.222.0)
+  wii: { nombre: 'Wii', corto: 'Wii', nucleo: 'dolphin', extension: 'iso', hombros: true, cuatroBotones: true, rebobinado: false, tactil: false, color: '#6FA8C7', soloOrdenador: true },
+  wiiu: { nombre: 'Wii U', corto: 'Wii U', nucleo: 'dolphin', extension: 'iso', hombros: true, cuatroBotones: true, rebobinado: false, tactil: false, color: '#0E7C9B', soloOrdenador: true },
+  x360: { nombre: 'Xbox 360', corto: 'X360', nucleo: 'dolphin', extension: 'iso', hombros: true, cuatroBotones: true, rebobinado: false, tactil: false, color: '#4E8A2E', soloOrdenador: true },
+  ps3: { nombre: 'PlayStation 3', corto: 'PS3', nucleo: 'dolphin', extension: 'iso', hombros: true, cuatroBotones: true, rebobinado: false, tactil: false, color: '#26282E', soloOrdenador: true },
+  switch: { nombre: 'Nintendo Switch', corto: 'Switch', nucleo: 'dolphin', extension: 'iso', hombros: true, cuatroBotones: true, rebobinado: false, tactil: false, color: '#C4352B', soloOrdenador: true },
   psp: { nombre: 'PSP', corto: 'PSP', nucleo: 'ppsspp', extension: 'iso', hombros: true, cuatroBotones: true, rebobinado: false, tactil: false, color: '#17181C', psp: true, relojHilo: true, etiquetas: { A: '○', B: '✕', X: '△', Y: '□' } },
   // PS Vita (v0.94.0), con Vita3K: sin rebobinado ni estados y con el reloj del hilo. Los botones, como en la PSP
   vita: { nombre: 'PS Vita', corto: 'Vita', nucleo: 'vita', extension: 'vita', hombros: true, cuatroBotones: true, rebobinado: false, tactil: true, color: '#0E1726', vita: true, sinEstados: true, relojHilo: true, etiquetas: { A: '○', B: '✕', X: '△', Y: '□' } },
@@ -145,7 +155,7 @@ export const SISTEMAS: Record<Sistema, InfoSistema> = {
  * Color van juntas; por dentro siguen siendo dos sistemas, cada uno con su tema y sus opciones.
  * Game Boy Advance va aparte (decisión del usuario).
  */
-export type Consola = 'gb' | 'gba' | 'nes' | 'snes' | 'n64' | 'gc' | 'psx' | 'ps2' | 'nds' | 'sms' | 'md' | 'mcd' | 'saturn' | 'dc' | 'psp' | 'n3ds' | 'vita' | 'neogeo'
+export type Consola = 'gb' | 'gba' | 'nes' | 'snes' | 'n64' | 'gc' | 'psx' | 'ps2' | 'nds' | 'sms' | 'md' | 'mcd' | 'saturn' | 'dc' | 'psp' | 'n3ds' | 'vita' | 'neogeo' | SistemaOrdenador
 
 export interface InfoConsola {
   nombre: string
@@ -187,8 +197,18 @@ export const CONSOLAS_APP: Record<Consola, InfoConsola> = {
   vita: { nombre: 'PS Vita', titulo: 'PS Vita', descripcion: 'En pruebas', sistemas: ['vita'], color: '#0E1726', extensiones: '.zip y .vpk, sin cifrar' },
   dc: { nombre: 'Dreamcast', titulo: 'Dreamcast', descripcion: 'En pruebas', sistemas: ['dc'], color: '#8C949E', extensiones: '.gdi con sus pistas, .chd, .cdi y .cue' },
   // Neo Geo (v0.53.0): el ZIP de cada juego con el nombre de su romset (mslug.zip) y la BIOS del usuario
+  wii: { nombre: 'Wii', titulo: 'Wii', descripcion: 'En el ordenador', sistemas: ['wii'], color: '#6FA8C7', extensiones: '' },
+  wiiu: { nombre: 'Wii U', titulo: 'Wii U', descripcion: 'En el ordenador', sistemas: ['wiiu'], color: '#0E7C9B', extensiones: '' },
+  x360: { nombre: 'Xbox 360', titulo: 'Xbox 360', descripcion: 'En el ordenador', sistemas: ['x360'], color: '#4E8A2E', extensiones: '' },
+  ps3: { nombre: 'PlayStation 3', titulo: 'PlayStation 3', descripcion: 'En el ordenador', sistemas: ['ps3'], color: '#26282E', extensiones: '' },
+  switch: { nombre: 'Nintendo Switch', titulo: 'Nintendo Switch', descripcion: 'En el ordenador', sistemas: ['switch'], color: '#C4352B', extensiones: '' },
   neogeo: { nombre: 'Neo Geo', titulo: 'Neo Geo', descripcion: 'En pruebas', sistemas: ['neogeo'], color: '#202024', extensiones: '.zip con el nombre del juego, como mslug.zip' },
 }
+
+/** Las del ordenador, en el orden en que irán llegando. En el iPhone salen solo si tienen juegos */
+export const CONSOLAS_ORDENADOR: SistemaOrdenador[] = ['wii', 'wiiu', 'x360', 'ps3', 'switch']
+
+export const soloOrdenador = (s: Sistema): s is SistemaOrdenador => !!SISTEMAS[s]?.soloOrdenador
 
 /** Orden en el que se enseñan las consolas */
 export const CONSOLAS: Consola[] = ['gb', 'gba', 'nes', 'snes', 'n64', 'gc', 'psx', 'ps2', 'psp', 'vita', 'nds', 'n3ds', 'sms', 'md', 'mcd', 'saturn', 'dc', 'neogeo']

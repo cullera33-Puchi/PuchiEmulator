@@ -128,6 +128,10 @@ func carpetaPartidas(c *Config) string {
 	if i := carpetaICloud(c); i != "" {
 		return filepath.Join(i, "PuchiEmulator", "Partidas")
 	}
+	if laApp != nil {
+		// Sin iCloud, aquí mismo: la app las lleva y las trae por Google Drive
+		return filepath.Join(carpetaPropia(), "Partidas")
+	}
 	return ""
 }
 
@@ -154,6 +158,7 @@ func romsDe(base string) []string {
 		c := leerConfig()
 		romsVistas.lista = map[string][]string{}
 		carpetas := append([]string{}, c.CarpetasJuegos...)
+		carpetas = append(carpetas, carpetaJuegos(c))
 		for _, u := range unidades() {
 			carpetas = append(carpetas, filepath.Join(u, "Emulacion"), filepath.Join(u, "Emulation", "roms"), filepath.Join(u, "Roms"))
 		}
@@ -195,6 +200,13 @@ func romsDe(base string) []string {
 		}
 	}
 	return r
+}
+
+// olvidarRoms: han cambiado los ficheros, que se vuelvan a mirar
+func olvidarRoms() {
+	romsVistas.Lock()
+	romsVistas.lista = nil
+	romsVistas.Unlock()
 }
 
 func buscarRom(base string, extensiones ...string) string {

@@ -38,6 +38,10 @@ func rutaDolphin() string { return delRegistro(`Software\Dolphin Emulator`, "Use
 
 // unidades: los discos y las tarjetas, sin las de red
 func unidades() []string {
+	// Solo en las pruebas
+	if u := os.Getenv("PUCHI_UNIDAD"); u != "" {
+		return []string{u}
+	}
 	var r []string
 	m, err := windows.GetLogicalDrives()
 	if err != nil {
@@ -134,9 +138,8 @@ func elegirCarpeta(titulo string) (string, error) {
 }
 
 const (
-	claveInicio  = `Software\Microsoft\Windows\CurrentVersion\Run`
-	claveQuitar  = `Software\Microsoft\Windows\CurrentVersion\Uninstall\PuchiSincro`
-	nombreAccion = "PuchiSincro"
+	claveInicio = `Software\Microsoft\Windows\CurrentVersion\Run`
+	claveQuitar = `Software\Microsoft\Windows\CurrentVersion\Uninstall\`
 )
 
 func ponerAlInicio(si bool) error {
@@ -146,36 +149,36 @@ func ponerAlInicio(si bool) error {
 	}
 	defer k.Close()
 	if !si {
-		if err := k.DeleteValue(nombreAccion); err != nil && err != registry.ErrNotExist {
+		if err := k.DeleteValue(producto); err != nil && err != registry.ErrNotExist {
 			return err
 		}
 		return nil
 	}
-	return k.SetStringValue(nombreAccion, `"`+rutaInstalado()+`" fondo`)
+	return k.SetStringValue(producto, `"`+rutaInstalado()+`" fondo`)
 }
 
-func accesos() []string {
+func accesos(producto string) []string {
 	escritorio := delRegistro(`Software\Microsoft\Windows\CurrentVersion\Explorer\User Shell Folders`, "Desktop")
 	if escritorio == "" {
 		escritorio = filepath.Join(env("USERPROFILE"), "Desktop")
 	}
-	return []string{filepath.Join(escritorio, "PuchiSincro.lnk"), filepath.Join(env("APPDATA"), "Microsoft", "Windows", "Start Menu", "Programs", "PuchiSincro.lnk")}
+	return []string{filepath.Join(escritorio, producto+".lnk"), filepath.Join(env("APPDATA"), "Microsoft", "Windows", "Start Menu", "Programs", producto+".lnk")}
 }
 
 func instalarEnWindows(exe string) error {
 	g := "$w=New-Object -ComObject WScript.Shell; "
-	for _, a := range accesos() {
-		g += "$s=$w.CreateShortcut(" + psTexto(a) + "); $s.TargetPath=" + psTexto(exe) + "; $s.WorkingDirectory=" + psTexto(filepath.Dir(exe)) + "; $s.Description='Partidas entre el iPhone y este ordenador'; $s.Save(); "
+	for _, a := range accesos(producto) {
+		g += "$s=$w.CreateShortcut(" + psTexto(a) + "); $s.TargetPath=" + psTexto(exe) + "; $s.WorkingDirectory=" + psTexto(filepath.Dir(exe)) + "; $s.Description='Juegos y partidas, iguales en el iPhone y en este ordenador'; $s.Save(); "
 	}
 	if _, err := powershell(g); err != nil {
 		anotar("Sin accesos directos: %v", err)
 	}
-	k, _, err := registry.CreateKey(registry.CURRENT_USER, claveQuitar, registry.SET_VALUE)
+	k, _, err := registry.CreateKey(registry.CURRENT_USER, claveQuitar+producto, registry.SET_VALUE)
 	if err != nil {
 		return err
 	}
 	defer k.Close()
-	for n, v := range map[string]string{"DisplayName": "PuchiSincro", "DisplayVersion": version, "Publisher": "PuchiEmulator", "DisplayIcon": exe, "InstallLocation": filepath.Dir(exe), "UninstallString": `"` + exe + `" quitar`} {
+	for n, v := range map[string]string{"DisplayName": producto, "DisplayVersion": version, "Publisher": "PuchiEmulator", "DisplayIcon": exe, "InstallLocation": filepath.Dir(exe), "UninstallString": `"` + exe + `" quitar`} {
 		if err := k.SetStringValue(n, v); err != nil {
 			return err
 		}
@@ -189,10 +192,10 @@ func desinstalarDeWindows() error {
 	if err := ponerAlInicio(false); err != nil {
 		return err
 	}
-	for _, a := range accesos() {
+	for _, a := range accesos(producto) {
 		os.Remove(a)
 	}
-	if err := registry.DeleteKey(registry.CURRENT_USER, claveQuitar); err != nil && err != registry.ErrNotExist {
+	if err := registry.DeleteKey(registry.CURRENT_USER, claveQuitar+producto); err != nil && err != registry.ErrNotExist {
 		return err
 	}
 	// Un programa abierto no se puede borrar a sí mismo: lo hace Windows al cerrarse
@@ -219,4 +222,114 @@ func avisoGrave(titulo, texto string) {
 	a, _ := windows.UTF16PtrFromString(titulo)
 	b, _ := windows.UTF16PtrFromString(texto)
 	windows.MessageBox(0, b, a, windows.MB_ICONERROR)
+}
+
+const (
+	atrFuera    = 0x1000   // FILE_ATTRIBUTE_OFFLINE
+	atrFijado   = 0x80000  // FILE_ATTRIBUTE_PINNED: «Mantener siempre en este dispositivo»
+	atrSuelto   = 0x100000 // FILE_ATTRIBUTE_UNPINNED: «Liberar espacio»
+	atrSeTraera = 0x400000 // FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS
+)
+
+// enNube: el fichero se ve en iCloud Drive, pero sus datos no están en el disco
+func enNube(ruta string) bool {
+	p, err := windows.UTF16PtrFromString(ruta)
+	if err != nil {
+		return false
+	}
+	a, err := windows.GetFileAttributes(p)
+	return err == nil && a&(atrFuera|atrSeTraera) != 0
+}
+
+// quedarse pide a iCloud que tenga el fichero siempre en el disco, o que libere su sitio. El fichero de iCloud no se toca
+func quedarse(ruta string, si bool) error {
+	p, err := windows.UTF16PtrFromString(ruta)
+	if err != nil {
+		return err
+	}
+	a, err := windows.GetFileAttributes(p)
+	if err != nil {
+		return err
+	}
+	// Solo los atributos que se pueden poner
+	a &= windows.FILE_ATTRIBUTE_READONLY | windows.FILE_ATTRIBUTE_HIDDEN | windows.FILE_ATTRIBUTE_SYSTEM | windows.FILE_ATTRIBUTE_ARCHIVE | windows.FILE_ATTRIBUTE_NOT_CONTENT_INDEXED
+	if si {
+		a |= atrFijado
+	} else {
+		a |= atrSuelto
+	}
+	return windows.SetFileAttributes(p, a)
+}
+
+func espacioLibre(carpeta string) int64 {
+	for !esCarpeta(carpeta) && filepath.Dir(carpeta) != carpeta {
+		carpeta = filepath.Dir(carpeta)
+	}
+	p, err := windows.UTF16PtrFromString(carpeta)
+	if err != nil {
+		return 0
+	}
+	var libre uint64
+	if windows.GetDiskFreeSpaceEx(p, &libre, nil, nil) != nil {
+		return 0
+	}
+	return int64(libre)
+}
+
+// abrirVentanaApp: la app a pantalla completa. Con su propia carpeta de Edge, donde quedan sus datos
+func abrirVentanaApp(url string) error {
+	for _, b := range []string{env("ProgramFiles(x86)"), env("ProgramFiles"), env("LOCALAPPDATA")} {
+		if e := filepath.Join(b, "Microsoft", "Edge", "Application", "msedge.exe"); b != "" && hay(e) {
+			return exec.Command(e, "--app="+url, "--start-fullscreen", "--disable-popup-blocking", "--force-device-scale-factor="+escalaDe(altoPantalla()), "--user-data-dir="+filepath.Join(carpetaPropia(), "app"), "--no-first-run", "--no-default-browser-check", "--autoplay-policy=no-user-gesture-required").Start()
+		}
+	}
+	return abrirConWindows(url)
+}
+
+// altoPantalla: los puntos de verdad de la pantalla principal, sin el tamaño de texto de Windows. 0 si no se sabe
+func altoPantalla() int {
+	u, g := windows.NewLazySystemDLL("user32.dll"), windows.NewLazySystemDLL("gdi32.dll")
+	dc, _, _ := u.NewProc("GetDC").Call(0)
+	if dc == 0 {
+		return 0
+	}
+	defer u.NewProc("ReleaseDC").Call(0, dc)
+	const desktopVertRes = 117
+	n, _, _ := g.NewProc("GetDeviceCaps").Call(dc, desktopVertRes)
+	return int(n)
+}
+
+// quitarPuchiSincro: este programa hace lo mismo y más. Sus datos se conservan, que son los de este
+func quitarPuchiSincro() {
+	if k, err := registry.OpenKey(registry.CURRENT_USER, claveInicio, registry.SET_VALUE); err == nil {
+		k.DeleteValue("PuchiSincro")
+		k.Close()
+	}
+	for _, a := range accesos("PuchiSincro") {
+		os.Remove(a)
+	}
+	registry.DeleteKey(registry.CURRENT_USER, claveQuitar+"PuchiSincro")
+	d := filepath.Join(env("LOCALAPPDATA"), "Programs", "PuchiSincro")
+	for _, n := range []string{"PuchiSincro.exe", "PuchiSincro.exe.viejo"} {
+		os.Remove(filepath.Join(d, n))
+	}
+	os.Remove(d)
+}
+
+func datosDelEquipo() string {
+	leer := func(ruta, nombre string) string {
+		k, err := registry.OpenKey(registry.LOCAL_MACHINE, ruta, registry.QUERY_VALUE)
+		if err != nil {
+			return ""
+		}
+		defer k.Close()
+		v, _, _ := k.GetStringValue(nombre)
+		return v
+	}
+	return strings.Join([]string{
+		"Equipo: " + leer(`HARDWARE\DESCRIPTION\System\BIOS`, "SystemProductName"),
+		"Procesador: " + leer(`HARDWARE\DESCRIPTION\System\CentralProcessor\0`, "ProcessorNameString"),
+		"Gráfica: " + leer(`SYSTEM\CurrentControlSet\Control\Class\{4d36e968-e325-11ce-bfc1-08002be10318}\0000`, "DriverDesc") + ", " + leer(`SYSTEM\CurrentControlSet\Control\Class\{4d36e968-e325-11ce-bfc1-08002be10318}\0000`, "DriverVersion"),
+		"Windows: " + leer(`SOFTWARE\Microsoft\Windows NT\CurrentVersion`, "CurrentBuild"),
+	}, "\r\n")
 }

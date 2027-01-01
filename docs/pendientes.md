@@ -37,7 +37,9 @@ Lista viva, pedida el 31/12/2026. Lo que se confirma se quita de aquí y queda e
 - Persona 4 Golden con la traducción corregida (`Persona4-espanol-2.puchitrad`, 01/01/2027): que pase la escena de clase del 13 de abril.
 - Copia de toda la app: si termina de guardarse en iCloud.
 - Trucos: poner y quitar uno en PlayStation 2, GameCube, PSP y Dreamcast.
-- PuchiSincro en la ROG Ally, un juego en cada sentido.
+- Google Cloud, Credenciales, cliente web de la app de libros: añadir `https://cullera33-puchi.github.io/PuchiEmulator/conectar.html` en «URI de redireccionamiento autorizados» (v0.222.0). Sin eso, «Conectar con Google Drive» da error.
+- «Sincronizar» por Google Drive, en los dos sentidos.
+- PuchiEmulator en la ROG Ally: instalarlo desde `windows/`, traer la biblioteca, y un juego de PlayStation 2, otro de GameCube y otro de PlayStation.
 - Final Fantasy IX de PlayStation: falta un `.sbi` por disco, con el mismo nombre que el disco.
 - Lista de juegos para la nota, la duración y el impacto, y carátulas de los de fuera.
 - Lista de «Fáciles sin mando» (v0.212.0): pasarla al otro proyecto, pegar la respuesta y ver si los valores cuadran.

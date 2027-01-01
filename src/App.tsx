@@ -15,17 +15,22 @@ import { cambiarAjustes, useAjustes } from './lib/ajustes'
 import { anotarModelo } from './lib/mandoFisico'
 import { useMandoEnLaApp } from './lib/navegarMando'
 import { registrar } from './lib/registro'
+import { AnadirEnOrdenador, EmpezarEnOrdenador, JugarEnOrdenador, useOrdenador, useVersionNueva } from './componentes/Ordenador'
+import { useEnviarAlSalir } from './componentes/PartidasWindows'
+import { Sincronizador } from './componentes/Sincronizar'
+import { TecladoMando } from './componentes/TecladoMando'
 import { useCopiaPorPartes } from './componentes/copiaPorPartes'
 import { cargarNovedades, novedadesPosteriores, type Novedad } from './lib/version'
 import { plural } from './lib/formato'
+import { EN_ORDENADOR } from './lib/ordenador'
 import { ponerActualizacion, ponerRegistroSW } from './lib/actualizacion'
 import { Ajustes } from './pantallas/Ajustes'
 import { Biblioteca, type QueBiblioteca } from './pantallas/Biblioteca'
 import { Estadisticas } from './pantallas/Estadisticas'
 import { Inicio } from './pantallas/Inicio'
 import { Juego } from './pantallas/Juego'
-import type { Juego as TipoJuego, Ranura } from './lib/almacen'
-import { consolaDe } from './lib/sistemas'
+import { leerJuego, type Juego as TipoJuego, type Ranura } from './lib/almacen'
+import { consolaDe, soloOrdenador } from './lib/sistemas'
 
 type Pantalla = { tipo: 'inicio' } | { tipo: 'estadisticas' } | { tipo: 'biblioteca'; consola: QueBiblioteca } | { tipo: 'ajustes' } | { tipo: 'juego'; id: string; reanudar: boolean; consola: QueBiblioteca; cargar?: Ranura }
 
@@ -240,8 +245,17 @@ function Pantallas() {
   // Abierto desde «Todos los juegos», se vuelve a ella (v0.191.0)
   const deTodas = useRef(false)
   deTodas.current = vista.actual.tipo === 'biblioteca' && vista.actual.consola === 'todas'
-  const copiaDiaria = useCopiaDiaria(useCallback(() => !enJuego.current, []))
+  const sinJuego = useCallback(() => !enJuego.current, [])
+  const copiaDiaria = useCopiaDiaria(sinJuego)
+  const enviarAlSalir = useEnviarAlSalir(sinJuego)
+  const [aqui, setAqui] = useState<{ juego: TipoJuego; soloBajar?: boolean } | null>(null)
+  const ponerAlDia = useOrdenador()
+  useVersionNueva()
+  const cerrarAqui = useCallback(() => setAqui(null), [])
   const jugar = (j: TipoJuego, reanudar: boolean, cargar?: Ranura) => {
+    // En el ordenador, en su emulador (v0.222.0)
+    if (EN_ORDENADOR) return setAqui({ juego: j })
+    if (soloOrdenador(j.sistema)) return avisar(`«${j.nombre}» se juega en el ordenador. Aquí tienes su ficha, sus horas y sus notas manteniéndolo pulsado`)
     if (!j.enNube) return abrirJuego(j, reanudar, cargar)
     void siguePrestado(j.id).then((si) => (si ? abrirJuego(j, reanudar, cargar) : setDescargar({ juego: j, reanudar, cargar })))
   }
@@ -269,7 +283,8 @@ function Pantallas() {
       case 'juego':
         return <Juego id={p.id} reanudar={p.reanudar} cargar={p.cargar} alSalir={() => {
               ir({ tipo: 'biblioteca', consola: p.consola }, 'cerrar-juego')
-              void copiaDiaria()
+              // Una sola pregunta cada vez
+              void leerJuego(p.id).then(async (j) => (j && (await enviarAlSalir(j))) || copiaDiaria())
             }}
           />
     }
@@ -319,7 +334,17 @@ function Pantallas() {
       />
       <AyudaMando />
       <AvisoVersion visible={actual.tipo !== 'juego'} />
-      {actual.tipo === 'inicio' && <Bienvenida />}
+      <Sincronizador sinJuego={sinJuego} />
+      {EN_ORDENADOR ? (
+        <>
+          <JugarEnOrdenador juego={aqui?.juego ?? null} soloBajar={aqui?.soloBajar} alCerrar={cerrarAqui} alAcabar={() => void ponerAlDia()} />
+          <TecladoMando />
+          <AnadirEnOrdenador />
+          <EmpezarEnOrdenador alTraer={() => void ponerAlDia()} />
+        </>
+      ) : (
+        actual.tipo === 'inicio' && <Bienvenida />
+      )}
     </>
   )
 }

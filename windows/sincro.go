@@ -68,12 +68,13 @@ func seguroCerrado(e *Emulador, procesos Procesos) (bool, error) {
 func (p *Programa) guardar() error { return guardarJSON("estado.json", p.e) }
 
 // ultimoDelIPhone: el fichero más nuevo que ha dejado el iPhone. Llevan la fecha en el nombre
-func (p *Programa) ultimoDelIPhone() string {
-	d := carpetaPartidas(p.c)
+func (p *Programa) ultimoDelIPhone() string { return elUltimo(carpetaPartidas(p.c), delIPhone) }
+
+func elUltimo(d, empieza string) string {
 	es, _ := os.ReadDir(d)
 	r := ""
 	for _, e := range es {
-		if n := e.Name(); strings.HasPrefix(n, delIPhone) && strings.EqualFold(filepath.Ext(n), ".zip") && n > r {
+		if n := e.Name(); strings.HasPrefix(n, empieza) && strings.EqualFold(filepath.Ext(n), ".zip") && n > r {
 			r = n
 		}
 	}
@@ -408,11 +409,15 @@ func (p *Programa) llevar(procesos Procesos) (int, bool, error) {
 		ps = append(ps, Partida{Juego: j, Contenido: f.aqui})
 		firma += c + "=" + f.huella + "/" + fmt.Sprintf("%d.%08x", len(k.Previas), crc32.ChecksumIEEE([]byte(strings.Join(k.Previas, " ")))) + ";"
 	}
-	if len(ps) == 0 || firma == p.e.Enviado {
+	biblioteca, suya := bibliotecaDeAqui()
+	if suya != "" {
+		firma += "biblioteca=" + suya + ";"
+	}
+	if (len(ps) == 0 && suya == "") || firma == p.e.Enviado {
 		return len(ps), false, p.guardar()
 	}
 	ahora := time.Now()
-	b, err := hacerPaquete(ps, ahora)
+	b, err := hacerPaqueteCon(ps, biblioteca, ahora)
 	if err != nil {
 		return 0, false, err
 	}

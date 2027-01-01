@@ -1,0 +1,191 @@
+/**
+ * La app dentro del programa de Windows (v0.222.0, `windows/`): la misma biblioteca, pero los juegos se abren en los emuladores del
+ * ordenador. Aquí solo se habla con el programa, que es quien toca los ficheros.
+ */
+import { leerAjustes } from './ajustes'
+import { guardarJuego, guardarSesionJuego, leerJuego, listarSesiones } from './almacen'
+import { importarCopia, prepararBiblioteca } from './copias'
+import type { Juego } from './almacen'
+import type { SesionJuego } from './estadisticas'
+import { repartoEntero } from './mandoFisico'
+import { registrar } from './registro'
+import { nombreDesdeFichero, type Sistema } from './sistemas'
+import { APP_VERSION } from './version'
+
+/** Se decide al compilar: en el iPhone nada de esto existe */
+export const EN_ORDENADOR = import.meta.env.MODE === 'ordenador'
+
+/** Las consolas que ya se juegan en el ordenador */
+export const DEL_ORDENADOR: readonly Sistema[] = ['ps2', 'gc', 'psx']
+
+export type Fase = 'buscando' | 'trayendo' | 'sacando' | 'partidas' | 'elegir' | 'jugando' | 'listo' | 'cerrado' | 'fallo'
+export interface Marcha {
+  id: string
+  fase: Fase
+  hecho: number
+  error?: string
+  emulador?: string
+  ms: number
+  fechaAlli?: number
+  fechaAqui?: number
+  avisos?: string[]
+}
+export interface EstadoPrograma {
+  marcha: Marcha | null
+  jugadas: SesionJuego[]
+  que: string
+}
+export interface ConsolaOrdenador {
+  sistema: Sistema
+  emulador: string
+  listo: boolean
+  falta?: 'emulador' | 'nucleo' | 'tarjeta' | 'bios'
+  clave?: string
+}
+export interface Equipo {
+  consolas: ConsolaOrdenador[]
+  icloud: boolean
+  juegos: string
+  instalado: boolean
+  version: string
+}
+export type SitioOrdenador = 'aqui' | 'icloud'
+
+/** Lo elegido para un juego en el ordenador. Lo que no esté, como tenga el emulador */
+export interface ImagenOrdenador {
+  escala?: 1 | 2 | 3 | 4
+  mejora?: 'no' | 'bordes' | 'nitida'
+  panoramico?: 'no' | 'juego' | 'forzado'
+}
+
+const CLAVE = 'puchi-clave'
+function clave(): string {
+  const c = new URLSearchParams(location.search).get('c')
+  if (c) {
+    sessionStorage.setItem(CLAVE, c)
+    history.replaceState(null, '', location.pathname)
+  }
+  return sessionStorage.getItem(CLAVE) ?? ''
+}
+
+async function pedirCrudo(que: string, cuerpo?: BodyInit): Promise<Response> {
+  let r: Response
+  try {
+    r = await fetch(que, { method: 'POST', headers: { 'X-Clave': clave() }, body: cuerpo ?? '{}' })
+  } catch {
+    throw new Error('El programa se ha cerrado. Vuelve a abrirlo.')
+  }
+  if (r.status === 403) throw new Error('El programa se ha vuelto a abrir en otra ventana: usa esa.')
+  if (!r.ok) throw new Error(((await r.json().catch(() => null)) as { error?: string } | null)?.error ?? 'El programa no ha podido hacerlo.')
+  return r
+}
+
+const pedir = async <T>(que: string, cuerpo: unknown = {}): Promise<T> => (await pedirCrudo(`app-api/${que}`, JSON.stringify(cuerpo))).json() as Promise<T>
+/** Lo que ya hacía PuchiSincro */
+export const pedirSincro = async <T>(que: string, cuerpo: unknown = {}): Promise<T> => (await pedirCrudo(`api/${que}`, JSON.stringify(cuerpo))).json() as Promise<T>
+
+const paraElPrograma = (j: Juego) => ({ id: j.id, nombre: j.nombre, sistema: j.sistema, fichero: j.nombreFichero, tam: j.tam, ...(j.copiaNube?.fichero ? { copia: j.copiaNube.fichero } : {}), ...(j.serie ? { serie: j.serie } : {}) })
+
+export const estadoPrograma = () => pedir<EstadoPrograma>('marcha')
+export const equipo = () => pedir<Equipo>('consolas')
+export const jugarAqui = (j: Juego, elegida: '' | 'iphone' | 'windows' = '', soloBajar = false) => pedir('jugar', { juego: paraElPrograma(j), elegida, soloBajar, imagen: leerAjustes().imagenOrdenador?.[j.id] ?? {}, botones: repartoEntero(leerAjustes(), j.id, j.sistema) })
+export const versionNueva = () => pedir<{ version: string; hay: boolean }>('version-nueva')
+/** Baja la versión nueva, la instala y abre la app otra vez */
+export const actualizarPrograma = () => pedir('actualizar')
+export const pararJuego = () => pedir('parar')
+export const liberarJuego = (j: Juego) => pedir('liberar', { juego: paraElPrograma(j) })
+/** «+» en el ordenador: los juegos que ya están en su carpeta, sin elegir ficheros */
+export const ANADIR_EN_ORDENADOR = 'anadir-en-ordenador'
+export interface JuegoNuevo {
+  ruta: string
+  nombre: string
+  sistema: Sistema
+  tam: number
+  serie?: string
+}
+export const juegosNuevos = (js: Juego[]) => pedir<JuegoNuevo[]>('nuevos', { juegos: js.map(paraElPrograma) })
+
+/** Su ficha, con el mismo identificador que tendría en el iPhone. El fichero se queda donde está */
+export async function anadirNuevo(n: JuegoNuevo): Promise<void> {
+  const { id } = await pedir<{ id: string }>('identificar', { ruta: n.ruta })
+  if (await leerJuego(id)) return
+  await guardarJuego({ id, nombre: nombreDesdeFichero(n.nombre), sistema: n.sistema, titulo: '', nombreFichero: n.nombre, tam: n.tam, anadido: Date.now(), enNube: { fecha: Date.now() }, ...(n.serie ? { serie: n.serie } : {}) })
+}
+
+export const ponerEmulador = (sistema: Sistema) => pedir('poner', { clave: sistema })
+/** Las BIOS que ha encontrado el programa en las carpetas de juegos y en iCloud */
+export const biosHalladas = (sistema: Sistema) => pedir<string[]>('bios-halladas', { clave: sistema })
+export const ponerBios = (sistema: Sistema, ruta: string) => pedir('bios', { clave: sistema, ruta })
+/** Lo que hay en una carpeta, para elegir una sin la ventana de Windows. Sin ruta, las unidades y los sitios habituales */
+export const verCarpeta = (ruta: string) => pedir<{ ruta: string; arriba: string; carpetas: { nombre: string; ruta: string }[] }>('ver-carpeta', { ruta })
+export const usarCarpeta = (clave: 'icloud' | 'juegos', ruta: string) => pedir('usar-carpeta', { clave, ruta })
+export const sitiosDe = (js: Juego[]) => pedir<Record<string, SitioOrdenador>>('sitios', { juegos: js.filter((j) => DEL_ORDENADOR.includes(j.sistema)).map(paraElPrograma) })
+export const prepararEnvio = (texto: string, j?: Juego, todo = false) => pedir<{ carpeta: string; ficheros: string[]; grandes: string[] }>('enviar', { texto, todo, ...(j ? { juego: paraElPrograma(j) } : {}) })
+
+/* ---- Lo jugado ---- */
+
+/** Pasa a las estadísticas lo que se ha jugado en los emuladores, y dice al programa que ya está */
+export async function apuntarJugadas(l: SesionJuego[]): Promise<number> {
+  if (!l.length) return 0
+  const tengo = new Set((await listarSesiones()).map((s) => `${s.juegoId}:${s.inicio}`))
+  const nuevas = l.filter((s) => !tengo.has(`${s.juegoId}:${s.inicio}`))
+  for (const s of nuevas) await guardarSesionJuego({ juegoId: s.juegoId, nombre: s.nombre, sistema: s.sistema, inicio: s.inicio, fin: s.fin, ms: s.ms })
+  await pedir('apuntadas', { inicios: l.map((s) => s.inicio) })
+  return nuevas.length
+}
+
+/* ---- La biblioteca, igual que la del iPhone ---- */
+
+const TRAIDA = 'puchiemulator-biblioteca-traida'
+const LLEVADA = 'puchiemulator-biblioteca-llevada'
+
+/** Trae lo último que ha dejado el iPhone en iCloud. Solo suma, y de cada cosa manda lo más nuevo. Dice si ha traído algo */
+export async function traerBiblioteca(): Promise<{ sesiones: number; juegos: number } | null> {
+  const r = await pedirCrudo(`app-api/biblioteca-iphone?tiene=${encodeURIComponent(localStorage.getItem(TRAIDA) ?? '')}`)
+  const nombre = decodeURIComponent(r.headers.get('X-Nombre') ?? '')
+  if (!nombre) return null
+  const b = await r.blob()
+  // Un fichero de una versión de la app sin la biblioteca dentro: no hay nada que traer
+  const x = b.size ? await importarCopia(b, undefined, true) : null
+  localStorage.setItem(TRAIDA, nombre)
+  if (!x) return null
+  registrar('info', 'Biblioteca del iPhone traída', { sesiones: x.sesiones, juegos: x.juegos, notas: x.notas })
+  return { sesiones: x.sesiones, juegos: x.juegos }
+}
+
+/** Deja la biblioteca de este ordenador para el iPhone, si ha cambiado desde la última vez */
+export async function llevarBiblioteca(): Promise<boolean> {
+  const b = await prepararBiblioteca(APP_VERSION)
+  if (!b || b.firma === localStorage.getItem(LLEVADA)) return false
+  await pedirCrudo(`app-api/biblioteca?firma=${b.firma}`, b.fichero)
+  localStorage.setItem(LLEVADA, b.firma)
+  return true
+}
+
+/** Lo que ha llegado del iPhone por Google Drive: el programa lo deja con lo que llega por iCloud */
+export const recibirPaquete = async (b: Uint8Array<ArrayBuffer>) => void (await pedirCrudo('app-api/paquete', b))
+/** Lo último que tiene preparado para el iPhone */
+export async function sacarPaquete(): Promise<{ nombre: string; datos: Uint8Array<ArrayBuffer> } | null> {
+  const r = await pedirCrudo('app-api/paquete-mio')
+  const nombre = decodeURIComponent(r.headers.get('X-Nombre') ?? '')
+  return nombre ? { nombre, datos: new Uint8Array(await r.arrayBuffer()) } : null
+}
+
+export interface CopiaEnNube {
+  nombre: string
+  tam: number
+  fecha: number
+}
+export const copiasEnNube = () => pedir<CopiaEnNube[]>('copias')
+
+/** La fecha y la hora que lleva el nombre de una copia, y su parte */
+const delNombre = (n: string) => n.match(/(\d{4}-\d{2}-\d{2})-(\d{2}\.\d{2}\.\d{2})/)
+
+/**
+ * Las copias que hacen falta para empezar: la última que lleva la biblioteca entera. Las «parte 2» y siguientes solo llevan
+ * guardados rápidos del iPhone, que en el ordenador no sirven
+ */
+export const copiaParaEmpezar = (l: CopiaEnNube[]): CopiaEnNube | undefined =>
+  l.filter((c) => delNombre(c.nombre) && !/, parte ([2-9]|\d\d)/.test(c.nombre)).sort((a, b) => (delNombre(b.nombre)![0] < delNombre(a.nombre)![0] ? -1 : 1))[0]
+
+export const bajarCopia = async (nombre: string): Promise<Blob> => (await pedirCrudo(`app-api/leer-copia?nombre=${encodeURIComponent(nombre)}`)).blob()

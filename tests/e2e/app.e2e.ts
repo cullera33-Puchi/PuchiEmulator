@@ -11381,11 +11381,11 @@ test('partidas con Windows: se llevan en un .zip, vuelven y el juego las lee; si
   const ajustes = async () => {
     await page.goto('/')
     await page.getByRole('button', { name: 'Ajustes', exact: true }).click()
-    await page.getByRole('button', { name: /^Partidas con Windows/ }).click()
+    await page.getByRole('button', { name: /^Sincronizar con el ordenador/ }).click()
   }
   const llevar = async (nombre: string) => {
     const descarga = page.waitForEvent('download')
-    await page.getByRole('button', { name: 'Llevar mis partidas a Windows' }).click()
+    await page.getByRole('button', { name: 'Enviar al ordenador' }).click()
     const d = await descarga
     expect(d.suggestedFilename()).toMatch(/^Partidas del iPhone \d{4}-\d\d-\d\d \d\d\.\d\d\.\d\d\.zip$/)
     const ruta = info.outputPath(nombre)
@@ -11442,7 +11442,7 @@ test('partidas con Windows: se llevan en un .zip, vuelven y el juego las lee; si
         }
       }),
   )
-  await page.getByRole('button', { name: 'Llevar mis partidas a Windows' }).click()
+  await page.getByRole('button', { name: 'Enviar al ordenador' }).click()
   const atras = page.getByTestId('partidas-atrasadas')
   await expect(atras.getByText('Llegarán a un punto anterior')).toBeVisible()
   await expect(atras.getByText(/^GameCube, guardado hoy a las .* y 20 min jugados después$/)).toBeVisible()

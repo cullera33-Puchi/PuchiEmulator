@@ -270,6 +270,18 @@ export interface CopiaPreparada {
   claves?: string[]
   /** Solo los estados que no cabían en la primera parte */
   siguiente?: boolean
+  /** Solo la biblioteca (v0.222.0): un resumen de lo que lleva */
+  firma?: string
+}
+
+/**
+ * Solo lo que tiene que ser igual en el iPhone y en el ordenador (v0.222.0): la lista de juegos, las horas, las notas, el diario, el
+ * plan, los de fuera y las carátulas. Ni partidas, que van por su lado con su propio formato, ni ajustes, que son de cada aparato.
+ * La firma cambia solo si cambia algo de dentro
+ */
+export async function prepararBiblioteca(version: string): Promise<{ fichero: File; firma: string } | null> {
+  const r = await prepararCopia(false, version, undefined, undefined, undefined, true)
+  return r && { fichero: r.fichero, firma: r.firma! }
 }
 
 /** La copia de todas las partidas para cada día (v0.137.0): con los estados que quepan, y se deja si `sigue` dice que no */
@@ -296,7 +308,7 @@ export interface SoloJuego {
  * Prepara la copia (formato 5) leyendo los estados de uno en uno. Devuelve null si no hay nada que
  * copiar.
  */
-export async function prepararCopia(conEstados: boolean, version: string, alAvanzar?: Avance, solo?: string | SoloJuego, tope?: TopeCopia): Promise<CopiaPreparada | null> {
+export async function prepararCopia(conEstados: boolean, version: string, alAvanzar?: Avance, solo?: string | SoloJuego, tope?: TopeCopia, soloBiblioteca = false): Promise<CopiaPreparada | null> {
   const soloJuego = typeof solo === 'string' ? { id: solo } : solo
   const t0 = performance.now()
   let [juegos, partidas, claves, sesiones, notas, diario, critica] = await Promise.all([
@@ -319,6 +331,7 @@ export async function prepararCopia(conEstados: boolean, version: string, alAvan
     diario = diario.filter((e) => e.id === id)
     critica = critica.filter((c) => c.id === id)
   }
+  if (soloBiblioteca) partidas = []
   const copiados = tope ? estadosCopiados() : new Set<string>()
   const yaCopiado = (c: { id: string; ranura: Ranura }) => copiados.has(claveEstado(c.id, c.ranura))
   if (tope?.parte && tope.parte > 1) {
@@ -362,7 +375,7 @@ export async function prepararCopia(conEstados: boolean, version: string, alAvan
     fichas: juegos.filter((j) => j.favorito || j.estado).map((j) => ({ id: j.id, favorito: j.favorito, estado: j.estado, terminado: j.terminado, fichaCambiada: j.fichaCambiada })),
     diario,
     critica,
-    ...(todo ? { fuera: fuera_, plan, trucos, caratulas: [], biblioteca: juegos.map(paraCopia), ajustes: ajustesParaCopia() } : {}),
+    ...(todo ? { fuera: fuera_, plan, trucos, caratulas: [], biblioteca: juegos.map(paraCopia), ...(soloBiblioteca ? {} : { ajustes: ajustesParaCopia() }) } : {}),
   }
   // Ya van comprimidas (JPEG)
   for (const c of caratulas) indice.caratulas!.push({ id: c.id, origen: c.origen, fecha: c.fecha, de: c.de, datos: await anadir(c.datos, false) })
@@ -416,13 +429,17 @@ export async function prepararCopia(conEstados: boolean, version: string, alAvan
   }
   if (soloJuego?.suelto) await anadirEstado(soloJuego.suelto)
   const json = new TextEncoder().encode(JSON.stringify(indice))
+  // Sin la fecha ni la versión, que cambian siempre, ni el sitio de cada carátula
+  const firma = soloBiblioteca ? await sha1Hex(new TextEncoder().encode(JSON.stringify({ ...indice, fecha: 0, app: '', caratulas: indice.caratulas?.map((c) => [c.id, c.fecha]).sort() }))) : undefined
   const cola = new Uint8Array(COLA)
   new DataView(cola.buffer).setUint32(0, json.length, true)
   cola.set(new TextEncoder().encode(MAGIA_FIN), 8)
   partes.push(json, cola)
   const fichero = new File(partes, nombreArchivo(new Date(), !conEstados ? ', sin estados' : tope?.parte && tope.parte > 1 ? `, parte ${tope.parte}` : ''), { type: 'application/octet-stream' })
-  return { fichero, partidas: indice.partidas.length, estados: indice.estados.length, ...(fuera_.length ? { deFuera: fuera_.length } : {}), ms: Math.round(performance.now() - t0), ...(tope ? { fuera, sinCopiar, siguiente: (tope.parte ?? 1) > 1 } : {}), ...(soloJuego || !conEstados ? {} : { claves: puestas }) }
+  return { fichero, partidas: indice.partidas.length, estados: indice.estados.length, ...(fuera_.length ? { deFuera: fuera_.length } : {}), ms: Math.round(performance.now() - t0), ...(tope ? { fuera, sinCopiar, siguiente: (tope.parte ?? 1) > 1 } : {}), ...(soloJuego || !conEstados ? {} : { claves: puestas }), ...(firma ? { firma } : {}) }
 }
+
+const sha1Hex = async (b: Uint8Array<ArrayBuffer>) => [...new Uint8Array(await crypto.subtle.digest('SHA-1', b))].map((x) => x.toString(16).padStart(2, '0')).join('')
 
 export class ErrorArchivo extends Error {}
 
