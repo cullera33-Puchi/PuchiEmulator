@@ -9,6 +9,7 @@
  * El identificador de un juego es el SHA-1 de su ROM: si se quita de la biblioteca y se vuelve a
  * añadir, encuentra su partida.
  */
+import { apuntarBorrado } from './borrados'
 import type { Disco, FormaDisco } from './discos'
 import type { SesionJuego } from './estadisticas'
 import { borrarRomFichero, ficheroDeRom, guardarRomFichero, leerRomFichero, listarRomsFichero } from './romsFichero'
@@ -752,6 +753,7 @@ export async function quitarJuego(id: string, dejarRom = false): Promise<void> {
   if (!dejarRom) tx.objectStore('roms').delete(id)
   tx.objectStore('roms').delete(claveSombreadores(id))
   await terminar(tx)
+  apuntarBorrado('juego', [id])
   if (!dejarRom) await borrarRomFichero(id).catch(() => undefined)
 }
 
@@ -1137,7 +1139,8 @@ export async function guardarNota(id: string, texto: string): Promise<void> {
     const bd = await abrir()
     const tx = bd.transaction('notas', 'readwrite')
     tx.objectStore('notas').delete(id)
-    return terminar(tx)
+    await terminar(tx)
+    return apuntarBorrado('nota', [id])
   }
   return poner('notas', { id, texto, fecha: Date.now() } satisfies Nota)
 }
@@ -1203,6 +1206,7 @@ export async function ponerFuera(juegos: JuegoFuera[], quitar: string[] = []): P
   for (const id of quitar) tx.objectStore('fuera').delete(id)
   for (const j of juegos) tx.objectStore('fuera').put(j)
   await terminar(tx)
+  apuntarBorrado('fuera', quitar)
 }
 
 /* ---- Plan de juegos de cada año (v0.207.0) ---- */
@@ -1218,6 +1222,7 @@ export async function ponerPlan(juegos: JuegoPlan[], quitar: string[] = []): Pro
   for (const clave of quitar) tx.objectStore('plan').delete(clave)
   for (const j of juegos) tx.objectStore('plan').put(j)
   await terminar(tx)
+  apuntarBorrado('plan', quitar)
 }
 
 /* ---- Diario de juegos terminados y abandonados (v0.153.0) ---- */

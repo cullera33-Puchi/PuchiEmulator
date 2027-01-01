@@ -58,8 +58,9 @@ func marcha() *Marcha {
 	return &m
 }
 
-func jugando() bool {
-	m := marcha()
+func jugando() bool { return marcha().sigue() }
+
+func (m *Marcha) sigue() bool {
 	return m != nil && m.Fase != "cerrado" && m.Fase != "fallo" && m.Fase != "listo" && m.Fase != "elegir"
 }
 
@@ -88,10 +89,11 @@ func (s *servidor) jugar(q pedido) error {
 	if _, ok := lleva[q.Juego.Sistema]; !ok {
 		return errors.New("Esa consola todavía no está en el ordenador.")
 	}
-	if jugando() {
+	enMarchaJuego.Lock()
+	if enMarchaJuego.m.sigue() {
+		enMarchaJuego.Unlock()
 		return errors.New("Ya hay un juego abierto.")
 	}
-	enMarchaJuego.Lock()
 	enMarchaJuego.m = &Marcha{ID: q.Juego.ID, Fase: "buscando"}
 	enMarchaJuego.parar = make(chan struct{})
 	parar := enMarchaJuego.parar
@@ -194,6 +196,7 @@ func (s *servidor) hacerJuego(q pedido, parar chan struct{}) error {
 			anotar("Sin poner las actualizaciones: %v", err)
 		}
 	}
+	var sinAbrir error
 	for {
 		if j.Sistema == "switch" {
 			q.Imagen.extras = carpetaExtras(c)
@@ -205,7 +208,13 @@ func (s *servidor) hacerJuego(q pedido, parar chan struct{}) error {
 		}
 		otra, momento, err := abrirUnaVez(e, j, ruta, desde, q)
 		if err != nil {
-			return err
+			if desde == "" {
+				dejarSdl()
+				return err
+			}
+			// Ya se había jugado: lo jugado se apunta y se guarda igual
+			sinAbrir = err
+			break
 		}
 		if otra == nil {
 			break
@@ -239,6 +248,9 @@ func (s *servidor) hacerJuego(q pedido, parar chan struct{}) error {
 			anotar("Sin llevar: %v", err)
 		}
 	})
+	if sinAbrir != nil {
+		return sinAbrir
+	}
 	cambiar(func(m *Marcha) { m.Fase, m.Ms, m.Avisos = "cerrado", ms, avisos })
 	delJuego.Lock()
 	queriendo := delJuego.queriendo

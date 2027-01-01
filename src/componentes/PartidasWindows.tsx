@@ -60,7 +60,8 @@ export function useEnviarAlSalir(sinJuego: () => boolean): (j: Pick<Juego, 'id' 
       if (!ultima || ultima.ms < 120_000 || Date.now() - ultima.fin > 120_000 || !sinJuego()) return false
       if (conectado()) {
         // Con el permiso de Google vigente, solo; si no, con un toque
-        if (!sincronizarSolo()) avisar('¿Sincronizar lo que has jugado?', { texto: 'Sincronizar', fn: () => window.dispatchEvent(new CustomEvent('sincronizar-drive', { detail: 'boton' })) })
+        if (sincronizarSolo()) return false
+        avisar('¿Sincronizar lo que has jugado?', { texto: 'Sincronizar', fn: () => window.dispatchEvent(new CustomEvent('sincronizar-drive', { detail: 'boton' })) })
         return true
       }
       const p = await prepararLlevar().catch(() => null)

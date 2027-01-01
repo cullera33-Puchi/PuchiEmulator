@@ -3,7 +3,10 @@
 package main
 
 import (
+	"encoding/json"
 	"errors"
+	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"slices"
@@ -140,23 +143,50 @@ func cambiosSwan(e *Emulador, m Imagen) []cambioIni {
 }
 
 // volverImagen deja los ajustes como estaban antes del último juego, también si el ordenador se apagó con él abierto
-func volverImagen() {
-	var antes map[string][]byte
-	leerJSON(sinVolver, &antes)
+// El fallo es que algo sigue sin devolver: queda apuntado, y hasta entonces no se cambia nada más
+func volverImagen() error {
+	f := filepath.Join(carpetaPropia(), sinVolver)
+	b, err := leerSiHay(f)
+	if err != nil {
+		return fmt.Errorf("No se pueden leer los ajustes de antes del último juego: %w", err)
+	}
+	if b == nil {
+		return nil
+	}
+	antes := map[string][]byte{}
+	if err := json.Unmarshal(b, &antes); err != nil {
+		// No tiene arreglo, pero no se tira
+		anotar("No se entiende %s: %v", sinVolver, err)
+		return os.Rename(f, f+".roto")
+	}
+	quedan := map[string][]byte{}
+	var fallo error
 	for f, b := range antes {
+		var err error
 		if len(b) == 0 {
-			os.Remove(f)
-		} else if err := escribir(f, b); err != nil {
+			if err = os.Remove(f); errors.Is(err, fs.ErrNotExist) {
+				err = nil
+			}
+		} else {
+			err = escribir(f, b)
+		}
+		if err != nil {
 			anotar("No se pudieron devolver los ajustes de %s: %v", filepath.Base(f), err)
-			return
+			quedan[f] = b
+			fallo = fmt.Errorf("No se han podido devolver los ajustes de %s, de antes del último juego. Cierra el emulador y vuelve a probar.", filepath.Base(f))
 		}
 	}
-	os.Remove(filepath.Join(carpetaPropia(), sinVolver))
+	if fallo != nil {
+		return errors.Join(fallo, guardarJSON(sinVolver, quedan))
+	}
+	return os.Remove(f)
 }
 
 // ponerJuego deja listas las opciones de imagen y los botones de un juego y da lo que hay que añadir a la orden
 func ponerJuego(e *Emulador, m Imagen, b Botones) ([]string, error) {
-	volverImagen()
+	if err := volverImagen(); err != nil {
+		return nil, err
+	}
 	if err := b.valido(); err != nil {
 		return nil, err
 	}
@@ -164,7 +194,7 @@ func ponerJuego(e *Emulador, m Imagen, b Botones) ([]string, error) {
 	var args []string
 	switch e.Clave {
 	case "dolphin":
-		args = append([]string{"-C", "Dolphin.Interface.PauseOnFocusLost=True"}, argsDolphin(m)...)
+		args = append([]string{"-C", "Dolphin.Interface.PauseOnFocusLost=True", "-C", "Dolphin.Interface.ConfirmStop=False"}, argsDolphin(m)...)
 	case "rpcs3":
 		f := filepath.Join(carpetaPropia(), "rpcs3.yml")
 		if err := escribir(f, []byte(ajustesPs3(m))); err != nil {
@@ -181,7 +211,7 @@ func ponerJuego(e *Emulador, m Imagen, b Botones) ([]string, error) {
 	case "eden":
 		cambios = cambiosEden(e, b, m)
 	case "pcsx2":
-		cambios = append(cambiosPcsx2(e, m), cambioIni{filepath.Join(e.Datos, "inis", "PCSX2.ini"), "UI", "PauseOnFocusLoss", "true"})
+		cambios = append(cambiosPcsx2(e, m), cambioIni{filepath.Join(e.Datos, "inis", "PCSX2.ini"), "UI", "PauseOnFocusLoss", "true"}, cambioIni{filepath.Join(e.Datos, "inis", "PCSX2.ini"), "UI", "ConfirmShutdown", "false"})
 	case "retroarch":
 		// Se para al perder el foco y escucha las órdenes del menú en su puerto
 		f := filepath.Join(e.Datos, "retroarch.cfg")
@@ -247,6 +277,7 @@ func ponerJuego(e *Emulador, m Imagen, b Botones) ([]string, error) {
 	for _, c := range cambios {
 		if !hay(c.Fichero) {
 			if err := escribir(c.Fichero, nil); err != nil {
+				volverImagen()
 				return nil, err
 			}
 		}

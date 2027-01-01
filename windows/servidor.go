@@ -84,6 +84,9 @@ func (s *servidor) quitarFicha() {
 	}
 }
 
+// conJuego: el programa no se va con un juego abierto, que se quedaría sin menú y sin guardar lo jugado
+const conJuego = "Cierra antes el juego que tienes abierto."
+
 func servir(conVentana bool) error {
 	donde := "127.0.0.1:0"
 	if laApp != nil && env("PUCHI_PUERTO") == "" {
@@ -114,6 +117,13 @@ func servir(conVentana bool) error {
 		os.Remove(rutaInstalado() + ".viejo")
 		os.Remove(filepath.Join(carpetaPropia(), producto+"-nuevo.exe"))
 	}
+	// Si el ordenador se apagó con un juego abierto, sus ajustes de siempre. Con el emulador abierto, no: los escribe él al cerrarse
+	if procesos, err := listaProcesos(); err == nil && !slices.ContainsFunc(definiciones, func(d definicion) bool {
+		return slices.ContainsFunc(d.exes, func(x string) bool { return procesos[x] })
+	}) {
+		volverImagen()
+	}
+	abrirApp = func() { s.ventana() }
 	vigia := make(chan struct{})
 	go func() {
 		s.vigilar()
@@ -364,6 +374,9 @@ func (s *servidor) accion(que string, cuerpo []byte) (res any, err error) {
 		s.pulso.Store(time.Now().UnixMilli())
 		return map[string]any{"que": s.que.Load(), "cambios": s.cambios.Load()}, nil
 	case "cerrar":
+		if jugando() {
+			return nil, errors.New(conJuego)
+		}
 		s.acabar()
 		return hecho, nil
 	case "abrir":

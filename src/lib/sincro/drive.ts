@@ -5,6 +5,8 @@
 import { bajarDrive, carpetaDrive, cuentaDe, ErrorDrive, ficherosDe, subirDrive, type FicheroDrive } from '../drive'
 import { cuentaGoogle, ponerCuenta } from '../google'
 import { EN_ORDENADOR, llevarBiblioteca, pedirSincro, recibirPaquete, sacarPaquete, traerBiblioteca } from '../ordenador'
+import { cierreDelJuego } from '../../emulador/sesion'
+import { poniendoPartidas } from '../partidasQuietas'
 import { registrar } from '../registro'
 import { abrirPaquete, prepararLlevar, traerPartidas, type Llegada } from './sincro'
 
@@ -62,6 +64,7 @@ async function hacer(token: string, sinJuego: () => boolean): Promise<Sincroniza
   const suyo = de(otro)
   if (suyo && sello(suyo) !== localStorage.getItem(VISTO)) {
     const datos = await bajarDrive(token, suyo)
+    let sinSitio = false
     if (EN_ORDENADOR) await recibirPaquete(datos)
     else {
       // La partida de un juego abierto es la suya: al cerrarlo se vuelve a mirar
@@ -73,16 +76,20 @@ async function hacer(token: string, sinJuego: () => boolean): Promise<Sincroniza
       const iguales = p.llegadas.filter((l) => l.decision === 'igual')
       r.choques = p.llegadas.filter((l) => l.decision === 'choque')
       if (entran.length || iguales.length) {
-        const t = await traerPartidas(entran, iguales)
+        // Leer lo que ha llegado tarda: entretanto se ha podido abrir un juego, o estar cerrándose
+        await cierreDelJuego()
+        if (!sinJuego()) throw new ErrorDrive('Con un juego abierto no se cambia ninguna partida.')
+        const t = await poniendoPartidas(() => traerPartidas(entran, iguales))
+        sinSitio = t.sinSitio.length > 0
         r.puestas = entran.map((l) => l.juego.nombre).filter((n) => !t.fallos.includes(n) && !t.sinSitio.includes(n))
-        if (t.puestas) r.deshacer = t.deshacer
+        if (t.puestas) r.deshacer = () => t.deshacer(true)
         if (t.fallos.length) r.avisos.push(`No se entiende la partida de ${t.fallos.join(', ')}`)
         if (t.sinSitio.length) r.avisos.push(`${t.sinSitio.join(', ')}: has jugado después de guardar y no queda ninguna ranura libre para conservarlo`)
         if (t.apartados.length) r.avisos.push(`Lo que tenías sin guardar en ${t.apartados.join(', ')} está en sus estados guardados`)
       }
     }
-    // Con algo por elegir, la próxima vez se vuelve a mirar
-    if (!r.choques.length) localStorage.setItem(VISTO, sello(suyo))
+    // Con algo por elegir o que no ha cabido, la próxima vez se vuelve a mirar
+    if (!r.choques.length && !sinSitio) localStorage.setItem(VISTO, sello(suyo))
   }
   if (EN_ORDENADOR) {
     const s = await pedirSincro<{ traido: { puestas?: string[]; choques?: string[] } | null; avisos: string[] }>('sincronizar')

@@ -22,7 +22,7 @@ import { TecladoMando } from './componentes/TecladoMando'
 import { useCopiaPorPartes } from './componentes/copiaPorPartes'
 import { cargarNovedades, novedadesPosteriores, type Novedad } from './lib/version'
 import { plural } from './lib/formato'
-import { EN_ORDENADOR } from './lib/ordenador'
+import { EN_ORDENADOR, estadoPrograma } from './lib/ordenador'
 import { ponerActualizacion, ponerRegistroSW } from './lib/actualizacion'
 import { Ajustes } from './pantallas/Ajustes'
 import { Biblioteca, type QueBiblioteca } from './pantallas/Biblioteca'
@@ -248,7 +248,17 @@ function Pantallas() {
   const sinJuego = useCallback(() => !enJuego.current, [])
   const copiaDiaria = useCopiaDiaria(sinJuego)
   const enviarAlSalir = useEnviarAlSalir(sinJuego)
-  const [aqui, setAqui] = useState<{ juego: TipoJuego; soloBajar?: boolean } | null>(null)
+  const [aqui, setAqui] = useState<{ juego: TipoJuego; soloBajar?: boolean; yaAbierto?: boolean } | null>(null)
+  // La ventana se ha vuelto a abrir con un juego en marcha (v0.225.0): su menú, otra vez a mano
+  useEffect(() => {
+    if (!EN_ORDENADOR) return
+    void estadoPrograma()
+      .then(async ({ marcha: m }) => {
+        const j = m && ['buscando', 'trayendo', 'sacando', 'partidas', 'jugando'].includes(m.fase) ? await leerJuego(m.id) : null
+        if (j) setAqui((a) => a ?? { juego: j, yaAbierto: true })
+      })
+      .catch(() => undefined)
+  }, [])
   const ponerAlDia = useOrdenador()
   useVersionNueva()
   useTamanoDePantalla()
@@ -338,7 +348,7 @@ function Pantallas() {
       <Sincronizador sinJuego={sinJuego} />
       {EN_ORDENADOR ? (
         <>
-          <JugarEnOrdenador juego={aqui?.juego ?? null} soloBajar={aqui?.soloBajar} alCerrar={cerrarAqui} alAcabar={() => void ponerAlDia()} />
+          <JugarEnOrdenador juego={aqui?.juego ?? null} soloBajar={aqui?.soloBajar} yaAbierto={aqui?.yaAbierto} alCerrar={cerrarAqui} alAcabar={() => void ponerAlDia()} />
           <TecladoMando />
           <AnadirEnOrdenador />
           <EmpezarEnOrdenador alTraer={() => void ponerAlDia()} />

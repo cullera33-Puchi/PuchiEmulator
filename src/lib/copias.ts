@@ -9,6 +9,7 @@
  * la copia en un solo JSON con base64 (formato 1 a 4) agotaba la memoria del iPhone y la app se
  * cerraba. Las copias de antes se siguen recuperando.
  */
+import { sinBorrados } from './borrados'
 import {
   anotarCopiados,
   aplicarFichas,
@@ -916,7 +917,7 @@ async function leerIndice(f: Blob): Promise<{ indice: IndiceCopia; finDatos: num
  * Recupera una copia elegida en Archivos: la binaria (formato 5) de trozo en trozo y la de antes, en
  * JSON, entera.
  */
-export async function importarCopia(f: Blob, alAvanzar?: Avance, conTodo = false, vuelta?: Vuelta): Promise<Recuperada> {
+export async function importarCopia(f: Blob, alAvanzar?: Avance, conTodo = false, vuelta?: Vuelta, deOtroAparato = false): Promise<Recuperada> {
   const cabeza = texto8(await f.slice(0, MAGIA.length).arrayBuffer())
   if (cabeza !== MAGIA) {
     // La de antes es un JSON: empieza por «{» (quizá con espacios o la marca de UTF-8). Cualquier otra
@@ -956,6 +957,14 @@ export async function importarCopia(f: Blob, alAvanzar?: Avance, conTodo = false
       ajustes: ajustesDe(indice),
       caratulas: caratulas.map((c) => ({ id: c.id, leer: async () => ({ id: c.id, datos: await trozo(c.datos), origen: c.origen, fecha: Number(c.fecha) || Date.now(), ...(typeof c.de === 'string' ? { de: c.de } : {}) }) })),
     }
+  }
+  if (deOtroAparato) {
+    // Al sincronizar, lo que se ha quitado aquí no vuelve (v0.225.0)
+    const vale = sinBorrados()
+    resto.notas = resto.notas.filter((n) => vale('nota', n.id, n.fecha))
+    resto.fuera = resto.fuera.filter((j) => vale('fuera', j.id, j.cambiado))
+    resto.plan = resto.plan.filter((p) => vale('plan', p.clave, p.cambiado))
+    if (deLaApp) deLaApp.biblioteca = deLaApp.biblioteca?.filter((j) => vale('juego', j.id, Math.max(j.anadido || 0, j.fichaCambiada ?? 0)))
   }
   return aplicar(partidas, estados, resto, alAvanzar, deLaApp, vuelta)
 }

@@ -12,7 +12,7 @@ import { CAMBIABLES, DE_CONDUCIR, DE_NINTENDO, destinosDe, deSiempre, loFijo, mo
 import { cambiarMandoJuego, mandoDe } from '../lib/mandoJuego'
 import { registrar } from '../lib/registro'
 import { DEL_ORDENADOR, EN_ORDENADOR } from '../lib/ordenador'
-import { CONSOLAS, CONSOLAS_APP, consolaDe, SISTEMAS, type Consola, type Sistema } from '../lib/sistemas'
+import { CONSOLAS, CONSOLAS_APP, CONSOLAS_ORDENADOR, consolaDe, SISTEMAS, type Consola, type Sistema } from '../lib/sistemas'
 import { Glifo } from './AyudaMando'
 import { DibujoMando, useEstadoMando } from './DibujoMando'
 import { Hoja, Segmentado } from './Interfaz'
@@ -205,7 +205,7 @@ export function BotonesPorConsola() {
   const a = useAjustes()
   const [abierta, setAbierta] = useState(false)
   // En el ordenador, las que se juegan en él y dejan cambiar los botones
-  const lista = EN_ORDENADOR ? CONSOLAS.filter((c) => c !== 'wii' && c !== 'x360' && CONSOLAS_APP[c].sistemas.some((s) => DEL_ORDENADOR.includes(s))) : CONSOLAS.filter((c) => !SISTEMAS[CONSOLAS_APP[c].sistemas[0]].soloOrdenador)
+  const lista = EN_ORDENADOR ? [...new Set<Consola>([...CONSOLAS, ...CONSOLAS_ORDENADOR])].filter((c) => c !== 'wii' && c !== 'x360' && CONSOLAS_APP[c].sistemas.some((s) => DEL_ORDENADOR.includes(s))) : CONSOLAS.filter((c) => !SISTEMAS[CONSOLAS_APP[c].sistemas[0]].soloOrdenador)
   const [consola, setConsola] = useState<Consola>(EN_ORDENADOR ? 'ps2' : 'gba')
   const cambiadas = lista.filter((c) => hay(a.mandoFisico?.repartos?.[c])).length
   return (

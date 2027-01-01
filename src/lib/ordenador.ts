@@ -180,7 +180,7 @@ export async function traerBiblioteca(): Promise<{ sesiones: number; juegos: num
   if (!nombre) return null
   const b = await r.blob()
   // Un fichero de una versión de la app sin la biblioteca dentro: no hay nada que traer
-  const x = b.size ? await importarCopia(b, undefined, true) : null
+  const x = b.size ? await importarCopia(b, undefined, true, undefined, true) : null
   localStorage.setItem(TRAIDA, nombre)
   if (!x) return null
   registrar('info', 'Biblioteca del iPhone traída', { sesiones: x.sesiones, juegos: x.juegos, notas: x.notas })

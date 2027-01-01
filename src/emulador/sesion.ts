@@ -12,6 +12,7 @@
  *   segundo), al pausar y al salir.
  * - Al salir o al pasar la app a segundo plano se guarda un estado «auto» para seguir donde se dejó.
  */
+import { partidasQuietas } from '../lib/partidasQuietas'
 import { juegoDeCaptura } from '../lib/capturaPsx'
 import { sinSonidoA, vecesDe } from './velocidad'
 import { guardarEstado, guardarPartida, guardarSesionJuego, guardarSombreadores, leerEstado, leerPartida, leerSombreadores, modificarJuego, type Estado, type Juego, type Ranura, type Truco } from '../lib/almacen'
@@ -425,6 +426,8 @@ export class Sesion {
   static async iniciar(o: OpcionesSesion): Promise<Sesion> {
     // Como mucho 8 s: si el cierre anterior se queda colgado, el juego se abre igual
     await Promise.race([cierreEnCurso, new Promise((r) => setTimeout(r, 8000))])
+    // Las partidas que estén llegando del ordenador, enteras
+    await partidasQuietas()
     const s = new Sesion(o)
     try {
       await s.preparar()

@@ -159,16 +159,24 @@ const TEXTO: Partial<Record<Marcha['fase'], string>> = {
 }
 
 /** Desde que se toca un juego hasta que se cierra su emulador */
-export function JugarEnOrdenador({ juego, soloBajar, alCerrar, alAcabar }: { juego: Juego | null; soloBajar?: boolean; alCerrar: () => void; alAcabar: () => void }) {
+export function JugarEnOrdenador({ juego, soloBajar, yaAbierto, alCerrar, alAcabar }: { juego: Juego | null; soloBajar?: boolean; /** Se está jugando ya: la página se ha vuelto a abrir */ yaAbierto?: boolean; alCerrar: () => void; alAcabar: () => void }) {
   const { avisar } = useInterfaz()
   const [marcha, setMarcha] = useState<Marcha | null>(null)
   const [fallo, setFallo] = useState<string | null>(null)
   const fin = useRef({ alCerrar, alAcabar })
   fin.current = { alCerrar, alAcabar }
 
+  /*
+   * Hasta que el programa contesta a lo que se le pide, lo que dice es del juego anterior (v0.225.0): abrir el mismo dos veces seguidas
+   * lo daba por cerrado. Y si se cancela mientras se sincroniza, ya no se pide
+   */
+  const [pedido, setPedido] = useState(false)
+  const vez = useRef(0)
   const empezar = useCallback(
     async (elegida: '' | 'iphone' | 'windows' = '') => {
       if (!juego) return
+      const esta = ++vez.current
+      setPedido(false)
       setFallo(null)
       setMarcha({ id: juego.id, fase: 'buscando', hecho: 0, ms: 0 })
       try {
@@ -176,25 +184,35 @@ export function JugarEnOrdenador({ juego, soloBajar, alCerrar, alAcabar }: { jue
         // Lo último del iPhone, si Google contesta a tiempo
         const token = soloBajar || elegida ? null : permisoVigente()
         if (token) await Promise.race([sincronizar(token).catch(() => undefined), new Promise((r) => setTimeout(r, 8000))])
+        if (esta !== vez.current) return
         await jugarAqui(juego, elegida, soloBajar)
+        if (esta === vez.current) setPedido(true)
       } catch (e) {
-        setFallo((e as Error).message)
+        if (esta === vez.current) setFallo((e as Error).message)
       }
     },
     [juego, soloBajar],
   )
   useEffect(() => {
-    if (juego) void empezar()
-    else setMarcha(null)
-  }, [juego, empezar])
+    if (juego && yaAbierto) setPedido(true)
+    else if (juego) void empezar()
+    else {
+      setMarcha(null)
+      setFallo(null)
+      setPedido(false)
+    }
+    return () => void vez.current++
+  }, [juego, yaAbierto, empezar])
 
   useEffect(() => {
-    if (!juego || fallo) return
+    if (!juego || fallo || !pedido) return
     let vivo = true
-    let abierto = false
+    let abierto = !!yaAbierto
+    let sinContestar = 0
     const mirar = async () => {
       try {
         const { marcha: m } = await estadoPrograma()
+        sinContestar = 0
         if (!vivo || m?.id !== juego.id) return
         setMarcha(m)
         if (m.fase === 'jugando' && !abierto) {
@@ -211,7 +229,8 @@ export function JugarEnOrdenador({ juego, soloBajar, alCerrar, alAcabar }: { jue
           fin.current.alAcabar()
         }
       } catch (e) {
-        if (vivo) setFallo((e as Error).message)
+        // Una sola vez sin contestar no es nada: soltarlo dejaría el juego abierto y sin menú
+        if (vivo && ++sinContestar >= 8) setFallo((e as Error).message)
       }
     }
     void mirar()
@@ -220,7 +239,7 @@ export function JugarEnOrdenador({ juego, soloBajar, alCerrar, alAcabar }: { jue
       vivo = false
       clearInterval(reloj)
     }
-  }, [juego, fallo, avisar])
+  }, [juego, fallo, pedido, yaAbierto, avisar])
 
   const enviar = async () => {
     try {
@@ -255,6 +274,7 @@ export function JugarEnOrdenador({ juego, soloBajar, alCerrar, alAcabar }: { jue
           if (m.menu) void hacer('seguir')
           return
         }
+        vez.current++
         void pararJuego().catch(() => undefined)
         alCerrar()
       }}
@@ -386,7 +406,7 @@ export function OpcionesEnOrdenador({ juego, alBajar }: { juego: Juego; alBajar:
     const l = await partidasAnteriores(juego)
     if (!l.length) return 'Aún no hay ninguna: se guarda una al cerrar el juego, si ha guardado la partida'
     const cuando = (f: number) => new Date(f).toLocaleString('es-ES', { weekday: 'short', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })
-    const i = await elegir({ titulo: 'Partidas anteriores', opciones: l.map((p, n) => `${cuando(p.fecha)}${n ? '' : ', la última'}`) })
+    const i = await elegir({ primera: true, titulo: 'Partidas anteriores', opciones: l.map((p, n) => `${cuando(p.fecha)}${n ? '' : ', la última'}`) })
     if (i === null || i < 0) return ''
     if (!(await confirmar({ titulo: `¿Volver a la del ${cuando(l[i].fecha)}?`, mensaje: 'La partida de ahora se guarda antes en esta misma lista.', aceptar: 'Volver' }))) return ''
     await volverAPartida(juego, l[i].nombre)
@@ -464,7 +484,7 @@ function ExtrasDelJuego({ juego, enElJuego }: { juego: Juego; enElJuego?: boolea
   const pack = async () => {
     const { packs, carpeta } = await packsDeTexturas()
     if (!packs.length) return avisar(`Deja el pack, en .zip, .7z o .rar, en «${carpeta}» o en iCloud Drive, PuchiEmulator, Texturas`)
-    const i = await elegir({ titulo: 'Pack de texturas', opciones: packs.slice(0, 12).map((p) => `${p.nombre}, ${tamano(p.tam)}`) })
+    const i = await elegir({ primera: true, titulo: 'Pack de texturas', opciones: packs.slice(0, 12).map((p) => `${p.nombre}, ${tamano(p.tam)}`) })
     if (i === null || i < 0) return
     if (disco?.texturas && !(await confirmar({ titulo: '¿Cambiar las texturas?', mensaje: 'Se quitan las que tiene este juego ahora.', aceptar: 'Cambiar' }))) return
     setOcupado(true)
@@ -583,7 +603,7 @@ function ImagenEnOrdenador({ juego, enElJuego }: { juego: Juego; enElJuego?: boo
 export function BotonEnergia() {
   const { avisar, elegir, confirmar } = useInterfaz()
   const abrir = async () => {
-    const que = (['suspender', 'apagar', 'reiniciar', 'salir'] as const)[(await elegir({ titulo: 'Este ordenador', opciones: ['Suspender', 'Apagar', 'Reiniciar', 'Salir a Windows'] })) ?? -1]
+    const que = (['suspender', 'apagar', 'reiniciar', 'salir'] as const)[(await elegir({ primera: true, titulo: 'Este ordenador', opciones: ['Suspender', 'Apagar', 'Reiniciar', 'Salir a Windows'] })) ?? -1]
     if (!que) return
     if (que !== 'suspender' && que !== 'salir' && !(await confirmar({ titulo: que === 'apagar' ? '¿Apagar?' : '¿Reiniciar?', mensaje: 'Antes se guarda lo que quede por guardar.', aceptar: que === 'apagar' ? 'Apagar' : 'Reiniciar' }))) return
     if (que === 'salir') return window.close()
@@ -702,7 +722,7 @@ export function EsteOrdenador() {
     if (!l.length && s === 'ps3') return 'Descarga PS3UPDAT.PUP de la web de PlayStation (Soporte, actualización del software de PS3), déjalo en la carpeta de juegos o en iCloud Drive y vuelve a tocar'
     if (!l.length) return `No encuentro la BIOS de ${SISTEMAS[s].nombre}. Déjala en iCloud Drive o en la carpeta de juegos y vuelve a buscar`
     const nombre = (r: string) => r.split(/[\\/]/).pop()!
-    const cual = l.length === 1 ? 0 : await elegir({ titulo: `BIOS de ${SISTEMAS[s].nombre}`, opciones: l.slice(0, 8).map(nombre) })
+    const cual = l.length === 1 ? 0 : await elegir({ primera: true, titulo: `BIOS de ${SISTEMAS[s].nombre}`, opciones: l.slice(0, 8).map(nombre) })
     if (cual === null || cual < 0) return
     await ponerBios(s, l[cual])
     return s === 'ps3' ? 'Firmware de PlayStation 3 instalado' : `BIOS puesta: ${nombre(l[cual])}`

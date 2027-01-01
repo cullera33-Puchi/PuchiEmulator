@@ -4,6 +4,7 @@ package main
 
 import (
 	"archive/zip"
+	"bytes"
 	"encoding/binary"
 	"encoding/json"
 	"errors"
@@ -138,7 +139,7 @@ func deSwitchHallado(c *Config) (claves, firmware []string) {
 			firmware = append(firmware, d)
 		}
 	}
-	sort.Strings(firmware)
+	sort.Slice(firmware, func(i, j int) bool { return filepath.Base(firmware[i]) < filepath.Base(firmware[j]) })
 	return claves, firmware
 }
 
@@ -156,7 +157,16 @@ func ponerSwitch(c *Config, e *Emulador) error {
 			}
 			b, err := os.ReadFile(f)
 			if err == nil {
-				err = escribir(filepath.Join(clavesSwitch(e), n), b)
+				// Las que hubiera, al lado
+				a := filepath.Join(clavesSwitch(e), n)
+				if ya, e := leerSiHay(a); e != nil {
+					err = e
+				} else if len(ya) > 0 && !bytes.Equal(ya, b) {
+					err = escribir(a+".antes", ya)
+				}
+				if err == nil {
+					err = escribir(a, b)
+				}
 			}
 			if err != nil {
 				return err
@@ -377,13 +387,17 @@ func ponerExtras(e *Emulador, l []Extra) error {
 		d := filepath.Join(e.Datos, "games", fmt.Sprintf("%016x", id))
 		var v versiones
 		var cajas []caja
-		leer := func(n string, a any) {
-			if b, err := os.ReadFile(filepath.Join(d, n)); err == nil {
-				json.Unmarshal(b, a)
+		leer := func(n string, a any) error {
+			b, err := leerSiHay(filepath.Join(d, n))
+			if err != nil || b == nil {
+				return err
 			}
+			return json.Unmarshal(b, a)
 		}
-		leer("updates.json", &v)
-		leer("dlc.json", &cajas)
+		// Si no se entienden, no se tocan
+		if err := errors.Join(leer("updates.json", &v), leer("dlc.json", &cajas)); err != nil {
+			return err
+		}
 		cambia := [2]bool{}
 		for _, x := range l {
 			if x.actualiza() {

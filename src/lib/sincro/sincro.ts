@@ -183,7 +183,7 @@ export function juegoDe(p: JuegoSincro, juegos: Juego[]): Juego | undefined {
 export async function abrirPaquete(b: Uint8Array): Promise<PaqueteAbierto> {
   const { indice, partidas, biblioteca } = leerPaquete(b)
   // Antes que las partidas: puede traer juegos nuevos. Solo suma, y de cada cosa manda lo más nuevo, así que no hay nada que preguntar
-  const traido = biblioteca && (await importarCopia(new Blob([biblioteca as BlobPart]), undefined, true))
+  const traido = biblioteca && (await importarCopia(new Blob([biblioteca as BlobPart]), undefined, true, undefined, true))
   const juegos = await listarJuegos()
   const h = historias()
   const llegadas: Llegada[] = []
@@ -222,7 +222,7 @@ export const cuentas = (l: Llegada[]): Record<Decision, number> => {
  * juego, porque eso no está en ningún otro sitio (v0.181.0). `seQuedan`, las que ya eran iguales y los choques en que el
  * usuario se queda con la del iPhone: desde ahora la de aquí va por delante. Devuelve cómo deshacerlo
  */
-export async function traerPartidas(elegidas: Llegada[], seQuedan: Llegada[] = []): Promise<{ puestas: number; fallos: string[]; apartados: string[]; sinSitio: string[]; deshacer: () => Promise<void> }> {
+export async function traerPartidas(elegidas: Llegada[], seQuedan: Llegada[] = []): Promise<{ puestas: number; fallos: string[]; apartados: string[]; sinSitio: string[]; deshacer: (meQuedo?: boolean) => Promise<void> }> {
   const nuevas: Partida[] = []
   const previas: (Partida | undefined)[] = []
   const autos: Estado[] = []
@@ -283,9 +283,17 @@ export async function traerPartidas(elegidas: Llegada[], seQuedan: Llegada[] = [
     fallos,
     apartados: nombres,
     sinSitio,
-    deshacer: async () => {
+    // `meQuedo`: la de antes de aquí es la buena también para el otro aparato, que si no la mandaría otra vez (v0.225.0)
+    deshacer: async (meQuedo) => {
       for (const [i, n] of nuevas.entries()) if (!previas[i]) await borrarSoloPartida(n.id)
       await importarProgreso(previas.filter((p): p is Partida => !!p), autos, apartados.map((a) => ({ id: a.id, ranura: a.ranura })))
+      if (meQuedo) {
+        for (const [i, l] of entran.entries()) {
+          const p = previas[i]
+          const c = p && aFicheros(l.juego.sistema, p, l.juego.serie)
+          if (c) hAntes[l.juego.id] = conHuella(l.llega.previas, ...(hAntes[l.juego.id] ?? []), l.llega.huella, huella(l.juego.sistema, c))
+        }
+      }
       guardarHistorias(hAntes)
       registrar('info', 'Traer partidas de Windows deshecho')
     },

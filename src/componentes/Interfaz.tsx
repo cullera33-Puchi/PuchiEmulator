@@ -27,7 +27,7 @@ interface Pregunta {
 
 interface Confirmacion extends Pregunta {
   opciones: string[]
-  una?: boolean
+  primera?: boolean
   /** El índice de la opción, o null con «Cancelar» o tocando fuera */
   resolver: (cual: number | null) => void
 }
@@ -36,7 +36,7 @@ interface ValorInterfaz {
   avisar: (texto: string, accion?: Accion) => void
   confirmar: (o: Pregunta & { aceptar: string }) => Promise<boolean>
   /** Elegir entre varias (v0.94.1), en la misma hoja: el índice de la elegida o null */
-  elegir: (o: Pregunta & { opciones: string[]; /** Una confirmación: el mando empieza en «Cancelar» */ una?: boolean }) => Promise<number | null>
+  elegir: (o: Pregunta & { opciones: string[]; /** El mando empieza en la primera, para lo que no cambia nada con una A de más. Si no, en «Cancelar» */ primera?: boolean }) => Promise<number | null>
   /** Quita el aviso que haya en pantalla (v0.46.0) */
   quitarAviso: () => void
   /** Si hay un aviso con un botón a la vista (v0.137.0): uno que sale solo no puede quitar el «Deshacer» de otro */
@@ -80,14 +80,14 @@ export function ProveedorInterfaz({ children }: { children: ReactNode }) {
   const hayAvisoConBoton = useCallback(() => conBoton.current, [])
 
   const elegir = useCallback(
-    (o: Pregunta & { opciones: string[]; una?: boolean }) =>
+    (o: Pregunta & { opciones: string[]; primera?: boolean }) =>
       new Promise<number | null>((resolver) => {
         abiertaDesde.current = Date.now()
         setConfirmacion({ ...o, resolver })
       }),
     [],
   )
-  const confirmar = useCallback(async ({ aceptar, ...o }: Pregunta & { aceptar: string }) => (await elegir({ ...o, opciones: [aceptar], una: true })) === 0, [elegir])
+  const confirmar = useCallback(async ({ aceptar, ...o }: Pregunta & { aceptar: string }) => (await elegir({ ...o, opciones: [aceptar] })) === 0, [elegir])
 
   // El mismo objeto siempre (v0.43.2): si no, cada aviso que salía o se iba redibujaba todo el juego
   const valor = useMemo(() => ({ avisar, confirmar, elegir, quitarAviso, hayAvisoConBoton }), [avisar, confirmar, elegir, quitarAviso, hayAvisoConBoton])
@@ -132,7 +132,7 @@ export function ProveedorInterfaz({ children }: { children: ReactNode }) {
             style={{ paddingBottom: 'calc(env(safe-area-inset-bottom) + 8px)' }}
             role="alertdialog"
             aria-label={confirmacion.titulo}
-            data-varias={!(confirmacion.una || confirmacion.destructivo) || undefined}
+            data-varias={confirmacion.primera || undefined}
             onClick={(e) => e.target === e.currentTarget && responder(null)}
           >
             <div className="hoja mx-auto w-full max-w-lg">

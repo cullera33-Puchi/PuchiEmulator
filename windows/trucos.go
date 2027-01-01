@@ -319,8 +319,17 @@ func ponerPack(pack, destino string) error {
 	if err := sacar7z(pack, junto); err != nil {
 		return err
 	}
-	if err := os.RemoveAll(destino); err != nil {
+	viejo := destino + ".viejo"
+	os.RemoveAll(viejo)
+	if hay(destino) {
+		if err := renombrar(destino, viejo); err != nil {
+			return err
+		}
+	}
+	if err := renombrar(junto, destino); err != nil {
+		renombrar(viejo, destino)
 		return err
 	}
-	return renombrar(junto, destino)
+	os.RemoveAll(viejo)
+	return nil
 }

@@ -104,7 +104,7 @@ func delante(h uintptr) {
 
 // traerApp pone la app delante. Con el menú del juego va además por encima de todo: la ventana de un emulador a pantalla completa se
 // queda arriba aunque la app tenga el foco, y solo se vería negro
-func traerApp(encima bool) {
+func traerApp(encima bool) bool {
 	var h uintptr
 	ventanas(func(x uintptr, _ uint32, _ int) {
 		if textoDe(x, "GetClassNameW") == "Chrome_WidgetWin_1" && textoDe(x, "GetWindowTextW") == "PuchiEmulator" {
@@ -113,10 +113,11 @@ func traerApp(encima bool) {
 	})
 	if h == 0 {
 		anotar("No encuentro la ventana de la app")
-		return
+		return false
 	}
 	delante(h)
 	ponerEncima(h, encima)
+	return true
 }
 
 // ponerEncima: o deja de estarlo. Sin moverla, sin cambiar su tamaño y sin quitar el foco a nadie

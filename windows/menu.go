@@ -89,13 +89,34 @@ func asomar(pid int, acaba <-chan struct{}) {
 	}
 }
 
+// abrirApp abre la ventana de la app; la pone el servidor
+var abrirApp func()
+
 func abrirMenu() {
 	e, pid := elAbierto()
 	if e == nil {
 		return
 	}
 	cambiar(func(m *Marcha) { m.Menu = true })
-	traerApp(true)
+	if !traerApp(true) {
+		// Se ha cerrado la ventana de la app: se abre otra vez. Sin ella no se para el juego, que se quedaría parado y sin menú
+		if abrirApp != nil {
+			abrirApp()
+		}
+		esta := false
+		for i := 0; i < 40 && !esta; i++ {
+			time.Sleep(250 * time.Millisecond)
+			esta = traerApp(true)
+		}
+		if !esta {
+			cambiar(func(m *Marcha) { m.Menu = false })
+			traerDelante(pid)
+			return
+		}
+	}
+	if _, p := elAbierto(); p != pid {
+		return
+	}
 	if sinPausa(e) {
 		// Los que no se paran solos
 		congelar(pid, true)
@@ -251,7 +272,8 @@ func argsDesde(e *Emulador, f string) []string {
 // cerrarJuego lo pide por las buenas, que es cuando el emulador acaba de escribir la partida, y solo si no hace caso lo corta
 func cerrarJuego(pid int) {
 	pedirCierre(pid)
-	for i := 0; i < 100; i++ {
+	// RetroArch escribe la partida al cerrarse: se le da tiempo de sobra
+	for i := 0; i < 300; i++ {
 		if _, p := elAbierto(); p != pid {
 			return
 		}

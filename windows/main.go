@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"time"
 )
 
@@ -69,7 +70,10 @@ func turno(enFondo bool) io.Closer {
 			if (otro.Producto == producto || otro.Producto == "" && laApp == nil) && (instalado() || otro.Version == version) && otro.pedir("ventana") == nil {
 				return nil
 			}
-			otro.pedir("cerrar")
+			if err := otro.pedir("cerrar"); err != nil && strings.Contains(err.Error(), conJuego) {
+				avisoGrave(producto, conJuego)
+				return nil
+			}
 		}
 		// El que se va puede estar acabando una copia
 		time.Sleep(200 * time.Millisecond)

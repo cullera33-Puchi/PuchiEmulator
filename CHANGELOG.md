@@ -1,5 +1,18 @@
 # Cambios
 
+## 0.225.0 (01/01/2027)
+
+La noche de la ROG Ally, con los seis puntos del plan acordado con el usuario el 1/1.
+
+- **Menú encima del juego**: en Windows salía en negro porque el emulador a pantalla completa se quedaba delante. Mientras está el menú, la ventana de la app va por encima de todas. Comprobado en el Windows de GitHub con discos propios de GameCube, PlayStation 2 y PlayStation: se abre, se ve, y al cambiar la resolución el juego vuelve al mismo punto.
+- **Cualquier mando Bluetooth**, también el de PlayStation 5: la app lo lee con SDL 3 (biblioteca oficial, licencia zlib) y lo pone en cada emulador. Se juega con el último que se ha tocado.
+- **Nintendo Switch**: la app instala Ryubing (el de siempre) y Eden (la alternativa, por juego) desde sus sitios oficiales, y pone la imagen, los botones, las actualizaciones y los contenidos. Las claves y el firmware, siempre de la consola del usuario.
+- **Wii U, Xbox 360 y PlayStation 3**: qué hace cada botón e imagen desde la app; juegos de Wii U y PlayStation 3 en carpeta y paquetes .pkg. El firmware de PlayStation 3 no se instalaba (la orden era para otra forma de abrir RPCS3): corregido y comprobado con el que da Sony.
+- **Partidas anteriores**: al cerrar cada juego se guarda en iCloud una copia de su partida, las 15 últimas, y se puede volver a cualquiera desde sus opciones. La de ahora se guarda antes.
+- **Modo consola**: entre la app y el juego, toda la pantalla en negro con el nombre y una captura; botón para suspender, apagar o reiniciar; y tamaño mayor en una tele, automático o a mano.
+- Con el mando, las listas de opciones empiezan por la primera y no por «Cancelar», y una lista larga se desplaza. Solo donde elegir de más no cambia nada.
+- **Dos revisiones independientes** de lo hecho desde la v0.222.0, con unos 20 fallos corregidos. En el iPhone: abrir un juego mientras se sincronizaba podía dejar la partida de antes encima de la que llegaba; lo que se quitaba de la biblioteca volvía solo al sincronizar; una partida que no cabía no se volvía a intentar; «Deshacer» duraba hasta la siguiente sincronización; y con Google conectado se dejaba de ofrecer la copia del día. En el ordenador: abrir dos veces seguidas el mismo juego lo daba por cerrado y lo dejaba sin menú, cancelar mientras se sincronizaba no cancelaba, los ajustes de un emulador que no se podían devolver se perdían al abrir el siguiente juego, y sin la ventana de la app el juego se quedaba congelado.
+
 ## 0.224.0 (01/01/2027)
 
 Xbox 360, PlayStation 3 y Nintendo Switch en la app del ordenador: con esto quedan todas las consolas del orden que fijó el usuario el 1/1.

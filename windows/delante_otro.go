@@ -24,7 +24,7 @@ func pulsarTecla(vk uint16) {
 	}
 }
 
-func traerApp(bool)       {}
+func traerApp(bool) bool  { return true }
 func soltarApp()          {}
 func traerDelante(int)    {}
 func congelar(int, bool)  {}

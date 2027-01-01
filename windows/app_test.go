@@ -330,7 +330,7 @@ func TestImagen(t *testing.T) {
 	g := &Emulador{Clave: "dolphin", Datos: d}
 	a, err := ponerJuego(g, Imagen{Escala: 2}, Botones{"A": {0}, "B": {2}, "X": {1}, "Y": {3}, "Z": {4, 5}, "L": {6}, "R": {7}, "START": {9}, "app:guardar": {10}})
 	bien(t, err)
-	if strings.Join(a, " ") != "-C Dolphin.Interface.PauseOnFocusLost=True -C Graphics.Settings.InternalResolution=2" {
+	if strings.Join(a, " ") != "-C Dolphin.Interface.PauseOnFocusLost=True -C Dolphin.Interface.ConfirmStop=False -C Graphics.Settings.InternalResolution=2" {
 		t.Fatal(a)
 	}
 	p, _ := os.ReadFile(filepath.Join(d, "Config", "GCPadNew.ini"))

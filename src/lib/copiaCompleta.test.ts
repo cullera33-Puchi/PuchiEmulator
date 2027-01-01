@@ -19,6 +19,7 @@ import {
   listarJuegos,
   listarPartidas,
   ponerFuera,
+  quitarJuego,
   type Juego,
   type JuegoFuera,
 } from './almacen'
@@ -314,5 +315,35 @@ describe('la base de datos de la v0.191.0', () => {
     expect(await listarJuegos()).toEqual([{ id: id('a'), de: 'juegos' }])
     expect(await listarPartidas()).toEqual([{ id: id('a'), de: 'partidas' }])
     for (const f of [leerCaratula, leerNota, leerTrucos, leerDiario]) expect(await f(id('a'))).toBeTruthy()
+  })
+})
+
+describe('sincronizar con otro aparato (v0.225.0)', () => {
+  beforeEach(() => {
+    const m = new Map<string, string>()
+    vi.stubGlobal('localStorage', { getItem: (k: string) => m.get(k) ?? null, setItem: (k: string, v: string) => void m.set(k, v), removeItem: (k: string) => void m.delete(k) })
+  })
+  afterEach(() => void vi.unstubAllGlobals())
+
+  it('lo que se quitó aquí no vuelve solo; lo cambiado después allí, y una copia elegida por el usuario, sí', async () => {
+    await llenar()
+    const f = (await prepararCopia(true, 'x'))!.fichero
+    await quitarJuego(disco.id)
+    await ponerFuera([], [deFuera.id])
+    await guardarNota(disco.id, '')
+    await importarCopia(f, undefined, true, undefined, true)
+    expect(await leerJuego(disco.id)).toBeUndefined()
+    expect(await listarFuera()).toEqual([])
+    expect(await leerNota(disco.id)).toBeUndefined()
+
+    await ponerFuera([{ ...deFuera, cambiado: Date.now() + 60_000 }])
+    const g = (await prepararCopia(true, 'x'))!.fichero
+    await ponerFuera([], [deFuera.id])
+    await importarCopia(g, undefined, true, undefined, true)
+    expect(await listarFuera()).toHaveLength(1)
+
+    await importarCopia(f, undefined, true)
+    expect((await leerJuego(disco.id))?.nombre).toBe('Disco')
+    expect((await leerNota(disco.id))?.texto).toBe('Apunte')
   })
 })

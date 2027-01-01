@@ -25,6 +25,13 @@ var sdl struct {
 	botones uint32
 }
 
+// aquiSdl: donde SDL escribe. Fuera de las funciones, porque Go puede mover la pila en mitad de una llamada. Solo lo toca su hilo
+var aquiSdl struct {
+	n      int32
+	guid   [16]byte
+	textos []*byte
+}
+
 // abrirSdl deja la biblioteca en la carpeta del programa. Otra versión, otro nombre: la de antes puede estar en uso
 func abrirSdl() (*windows.DLL, error) {
 	b, err := fs.ReadFile(dentro, "app/SDL3.dll")
@@ -45,14 +52,15 @@ func ajeno(p uintptr) unsafe.Pointer { return *(*unsafe.Pointer)(unsafe.Pointer(
 
 // atado: la tabla de SDL de un mando (SDL_GamepadBinding, ocho números de 32 bits)
 func atado(u func(string, ...uintptr) uintptr, g uintptr) map[string]string {
-	var n int32
-	p := u("SDL_GetGamepadBindings", g, uintptr(unsafe.Pointer(&n)))
+	n := &aquiSdl.n
+	*n = 0
+	p := u("SDL_GetGamepadBindings", g, uintptr(unsafe.Pointer(n)))
 	if p == 0 {
 		return nil
 	}
 	defer u("SDL_free", p)
 	r := map[string]string{}
-	for _, b := range unsafe.Slice((**[8]int32)(ajeno(p)), int(n)) {
+	for _, b := range unsafe.Slice((**[8]int32)(ajeno(p)), int(*n)) {
 		// 1, un botón; 2, un eje; 3, la cruceta de los mandos que la tienen aparte
 		que := ""
 		switch b[0] {
@@ -87,7 +95,11 @@ func hiloSdl(d *windows.DLL, piden chan chan []Mando, parar chan struct{}) {
 		r, _, _ := p.Call(a...)
 		return r
 	}
-	texto := func(s string) uintptr { p, _ := windows.BytePtrFromString(s); return uintptr(unsafe.Pointer(p)) }
+	texto := func(s string) uintptr {
+		p, _ := windows.BytePtrFromString(s)
+		aquiSdl.textos = append(aquiSdl.textos, p)
+		return uintptr(unsafe.Pointer(p))
+	}
 	for k, v := range map[string]string{
 		// Con el juego delante, este programa está detrás
 		"SDL_JOYSTICK_ALLOW_BACKGROUND_EVENTS": "1", "SDL_JOYSTICK_THREAD": "1",
@@ -101,17 +113,18 @@ func hiloSdl(d *windows.DLL, piden chan chan []Mando, parar chan struct{}) {
 	defer u("SDL_Quit")
 	abiertos := map[uint32]uintptr{}
 	lista := func() []Mando {
-		var n int32
-		p := u("SDL_GetGamepads", uintptr(unsafe.Pointer(&n)))
+		n := &aquiSdl.n
+		*n = 0
+		p := u("SDL_GetGamepads", uintptr(unsafe.Pointer(n)))
 		if p == 0 {
 			return nil
 		}
 		defer u("SDL_free", p)
 		r := []Mando{}
 		siguen := map[uint32]bool{}
-		for _, id := range unsafe.Slice((*uint32)(ajeno(p)), int(n)) {
-			var g [16]byte
-			u("SDL_GetGamepadGUIDForID", uintptr(unsafe.Pointer(&g)), uintptr(id))
+		for _, id := range unsafe.Slice((*uint32)(ajeno(p)), int(*n)) {
+			u("SDL_GetGamepadGUIDForID", uintptr(unsafe.Pointer(&aquiSdl.guid)), uintptr(id))
+			g := aquiSdl.guid
 			m := Mando{Sdl: true, Guid: fmt.Sprintf("%x", g), Vid: int(uint16(u("SDL_GetGamepadVendorForID", uintptr(id)))), Pid: int(uint16(u("SDL_GetGamepadProductForID", uintptr(id))))}
 			if s := u("SDL_GetGamepadNameForID", uintptr(id)); s != 0 {
 				m.Nombre = windows.BytePtrToString((*byte)(ajeno(s)))

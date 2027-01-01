@@ -342,6 +342,17 @@ func preparar(c *Config, j *JuegoApp, fase func(que string) Avance) (string, err
 			return "", err
 		}
 	}
+	// La hoja de un disco, o la lista de varios, no es el juego: también lo que nombra
+	if l, err := datosDe(h.Ruta, 0); err == nil && !h.Zip && !esCarpeta(h.Ruta) {
+		for _, f := range l {
+			if f != h.Ruta && enNube(f) {
+				if err := bajar(f, fase("trayendo")); err != nil {
+					quedarse(f, false)
+					return "", err
+				}
+			}
+		}
+	}
 	if !h.Zip {
 		if esDeOtra(h.Ruta, j.Sistema) {
 			return "", errors.New("El fichero con ese nombre es de otra consola.")
@@ -408,6 +419,17 @@ func liberar(c *Config, j *JuegoApp) error {
 	z := string(b)
 	if i, err := os.Stat(z); err != nil || !dentroDe(z, nube) || i.Size() < j.Tam {
 		return errors.New("Su .zip ya no está en iCloud Drive: si se quita, se pierde.")
+	}
+	// RetroArch puede guardar la partida junto al juego
+	es, err := os.ReadDir(d)
+	if err != nil {
+		return err
+	}
+	for _, x := range es {
+		e := strings.ToLower(filepath.Ext(x.Name()))
+		if slices.Contains([]string{".srm", ".sav", ".rtc", ".dsv", ".mcr", ".mcd", ".eep", ".fla"}, e) || strings.HasPrefix(e, ".state") {
+			return errors.New("En la carpeta de ese juego está también su partida: no se quita.")
+		}
 	}
 	defer olvidarRoms()
 	return os.RemoveAll(d)

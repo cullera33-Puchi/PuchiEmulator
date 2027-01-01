@@ -311,12 +311,12 @@ func (p *Programa) traer(m *Mirada, elegido map[string]string, procesos Procesos
 			continue
 		}
 		if err := f.e.destino.Escribir(k, f.llega.Contenido, time.UnixMilli(f.llega.Fecha)); err != nil {
-			anotar("No se pudo poner «%s»: %v", f.Nombre, err)
+			anotar("No se pudo poner una partida de %s: %v", k.Sistema, err)
 			r.Fallos = append(r.Fallos, fmt.Sprintf("%s: %v", f.Nombre, err))
 			// Lo que había, otra vez en su sitio
 			if len(f.aqui) > 0 {
 				if e := f.e.destino.Escribir(k, f.aqui, time.UnixMilli(f.FechaAqui)); e != nil {
-					anotar("Tampoco se pudo devolver «%s»: %v", f.Nombre, e)
+					anotar("Tampoco se pudo devolver una partida de %s: %v", k.Sistema, e)
 				}
 			}
 			continue
@@ -324,7 +324,7 @@ func (p *Programa) traer(m *Mirada, elegido map[string]string, procesos Procesos
 		// Lo que ha quedado tiene que ser lo que llegó: si no, la próxima vez parecería jugado aquí
 		k.Elementos = elementos(k.Sistema, f.llega.Contenido)
 		if q, _, err := f.e.destino.Leer(k); err != nil || huella(k.Sistema, q) != f.llega.Huella {
-			anotar("«%s» no ha quedado igual que en el iPhone (%d ficheros, %v)", f.Nombre, len(q), err)
+			anotar("una partida de %s no ha quedado igual que en el iPhone (%d ficheros, %v)", k.Sistema, len(q), err)
 			r.Fallos = append(r.Fallos, f.Nombre+": no ha quedado igual que en el iPhone")
 			if len(f.aqui) > 0 {
 				f.e.destino.Escribir(k, f.aqui, time.UnixMilli(f.FechaAqui))
@@ -398,7 +398,7 @@ func (p *Programa) llevar(procesos Procesos) (int, bool, error) {
 			var no *sinLeer
 			if errors.As(err, &no) && len(k.Previas) > 0 {
 				p.noLeidas = append(p.noLeidas, k.Nombre)
-				anotar("No se puede leer la partida de %s: %v", k.Nombre, err)
+				anotar("No se puede leer una partida de %s: %v", k.Sistema, err)
 			}
 			continue
 		}
