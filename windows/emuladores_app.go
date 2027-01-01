@@ -240,6 +240,7 @@ func (p *Programa) ponerEmulador(clave string) error {
 		if !slices.Contains(p.c.CarpetasEmuladores, filepath.Dir(d)) {
 			p.c.CarpetasEmuladores = append(p.c.CarpetasEmuladores, filepath.Dir(d))
 		}
+		olvidarExes()
 		p.es = buscarEmuladores(p.c)
 		e = p.emulador(clave)
 	}

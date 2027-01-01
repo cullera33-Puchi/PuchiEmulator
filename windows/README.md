@@ -25,6 +25,7 @@ abre los juegos en los emuladores de Windows.
 - `menu.go`: el menú encima del juego. La ventana de la app va por delante de todas solo mientras está abierto.
 - `switch.go`, `ps3.go`, `wiiu.go`, `wiiu_imagen.go`, `xbox.go`, `carpetas.go`: lo propio de cada consola.
 - `partidas_juego.go`: una copia de la partida al cerrar cada juego, y volver a una de antes.
+- `exes.go`: dónde está cada emulador, recordado. Lo que ponga, quite o mueva uno llama a `olvidarExes`.
 - `actualizar.go`: la versión nueva del programa. `al_dia.go`: la de cada emulador, con la de antes guardada al lado. `visual_windows.go`: el Visual C++
   de Microsoft.
 - El resto es la sincronización de partidas.

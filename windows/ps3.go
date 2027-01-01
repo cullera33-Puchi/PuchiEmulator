@@ -107,6 +107,11 @@ func discoDuroPs3(e *Emulador, serie string) string {
 	return filepath.Join(e.Datos, "dev_hdd0", "game", serie)
 }
 
+// aMedias: un paquete que se ha empezado a instalar y no se sabe que haya acabado
+const aMedias = -1
+
+var instalarPkg = func(e *Emulador, ruta string) error { return conRpcs3(e, 40*time.Minute, "--installpkg", ruta) }
+
 // ponerPkg instala en RPCS3 el paquete de un juego, si no lo está, y da qué hay que abrir. Las licencias (.rap) que haya a su lado van con él
 func ponerPkg(e *Emulador, ruta string) (string, error) {
 	s := seriePkg(ruta)
@@ -126,13 +131,24 @@ func ponerPkg(e *Emulador, ruta string) (string, error) {
 		}
 	}
 	x := filepath.Join(discoDuroPs3(e, s), "USRDIR", "EBOOT.BIN")
-	if !hay(x) {
-		if err := conRpcs3(e, 40*time.Minute, "--installpkg", ruta); err != nil {
+	// Se apunta antes de empezar: si se va la luz a mitad, el programa del juego puede estar y faltarle lo demás
+	puestos := map[string]int64{}
+	leerJSON("paquetes-ps3.json", &puestos)
+	n := filepath.Base(ruta)
+	if !hay(x) || puestos[n] == aMedias {
+		puestos[n] = aMedias
+		if err := guardarJSON("paquetes-ps3.json", puestos); err != nil {
+			return "", err
+		}
+		err := instalarPkg(e, ruta)
+		if err != nil {
 			anotar("Instalando un .pkg: %v", err)
 		}
 		if !hay(x) {
 			return "", errors.New("RPCS3 no ha podido instalar el juego.")
 		}
+		delete(puestos, n)
+		guardarJSON("paquetes-ps3.json", puestos)
 	}
 	return x, nil
 }

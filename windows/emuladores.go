@@ -258,7 +258,7 @@ func raices(c *Config) []string {
 // noEntrar: carpetas enormes donde no hay emuladores
 var noEntrar = regexp.MustCompile(`(?i)^(windowsapps|common files|microsoft.*|windows.*|dev_hdd0|dev_flash|content|bis|nand|mlc01|roms|switch|ps[1-3]|xbox360|gamecube|node_modules|\..*|cache|shaders?|textures?|sys|docs|steam|steamapps|.*\.(anterior|vieja|a-medias|bajado))$`)
 
-func buscarExes(c *Config) map[string]string {
+func mirarExes(donde []string) map[string]string {
 	buscado := map[string]string{}
 	for _, d := range definiciones {
 		for _, x := range d.exes {
@@ -292,7 +292,7 @@ func buscarExes(c *Config) map[string]string {
 		}
 	}
 	hechas := map[string]bool{}
-	for _, d := range raices(c) {
+	for _, d := range donde {
 		if d != "" && !hechas[strings.ToLower(d)] && esCarpeta(d) {
 			hechas[strings.ToLower(d)] = true
 			mirar(d, 4)
@@ -303,7 +303,7 @@ func buscarExes(c *Config) map[string]string {
 
 // buscarEmuladores: los que están instalados o ya han guardado algo en este ordenador
 func buscarEmuladores(c *Config) []*Emulador {
-	exes := buscarExes(c)
+	exes := buscarExes(raices(c))
 	var r []*Emulador
 	for _, d := range definiciones {
 		exe := exes[d.clave]

@@ -64,7 +64,7 @@ func TestActualizarYVolver(t *testing.T) {
 	}
 	// Ni la guardada ni las de a medias pasan por el emulador instalado
 	p.c.CarpetasEmuladores = []string{filepath.Dir(d)}
-	if x := buscarExes(p.c)["dolphin"]; x != d {
+	if x := buscarExes(raices(p.c))["dolphin"]; x != d {
 		t.Fatal(x)
 	}
 	bien(t, p.volverEmulador("dolphin"))

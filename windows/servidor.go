@@ -127,6 +127,9 @@ func servir(conVentana bool) error {
 	if err := terminarCambio(); err != nil {
 		anotar("Un emulador a medio cambiar: %v", err)
 	}
+	recordarExes()
+	// Adelantado: lo primero que se pida ya sabe dónde está cada emulador
+	go func() { buscarEmuladores(leerConfig()) }()
 	abrirApp = func() { s.ventana() }
 	vigia := make(chan struct{})
 	go func() {

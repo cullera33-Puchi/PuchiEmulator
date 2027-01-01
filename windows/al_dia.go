@@ -149,6 +149,7 @@ func existe(f string) bool { _, err := os.Lstat(f); return !errors.Is(err, fs.Er
 // terminarCambio hace lo que falte, sea cual sea el punto en que se quedó: la versión nueva pasa a ser la carpeta del emulador, la de
 // antes queda al lado, y lo del usuario pasa de una a otra
 func terminarCambio() error {
+	defer olvidarExes()
 	b, err := leerSiHay(propio(ficheroCambio))
 	if err != nil || b == nil {
 		return err
@@ -208,6 +209,7 @@ func terminarCambio() error {
 
 // cambiarVersion pone `nueva` en lugar de `d`
 func cambiarVersion(clave, nueva, d string) error {
+	defer olvidarExes()
 	if err := terminarCambio(); err != nil {
 		return err
 	}

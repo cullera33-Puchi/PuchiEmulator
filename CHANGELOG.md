@@ -7,6 +7,8 @@ Lo que faltaba para el primer día con la ROG Ally y para tenerla al día, sin s
 - **Visual C++ de Microsoft** (`visual_windows.go`): lo usan casi todos los emuladores, Windows no lo trae y sin él no se abren. «Puesta en marcha» dice si falta o si es antiguo y lo instala desde la web de Microsoft, solo si lleva su firma. Windows pide permiso.
 - **Actualizar los emuladores** (`al_dia.go`): en Ajustes, Este ordenador, «Versiones». Mira la web oficial de los que ha instalado la app, dice cuáles tienen versión nueva y los cambia cuando se pide. La carpeta del programa se cambia entera y lo del usuario pasa a la nueva. Si se corta a mitad, se acaba al arrancar (probado con un corte en cada paso). La versión de antes se guarda, con sus ajustes, y se puede poner otra vez. Una revisión independiente encontró siete casos en la primera forma de hacerlo, y por eso se rehízo.
 - **Xbox 360 en español** (`enEspanol`): Xenia trae la consola en inglés. Desde la segunda vez que se abre un juego, en español, si el usuario no la ha cambiado.
+- Ally: la app recuerda dónde está cada emulador y ya no mira el disco entero con cada cosa que se pide (`windows/exes.go`).
+- PlayStation 3: un juego en `.pkg` cuya instalación se corta se vuelve a instalar.
 
 ## 0.226.0 (02/01/2027)
 
