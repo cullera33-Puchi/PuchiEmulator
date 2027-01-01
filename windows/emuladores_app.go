@@ -90,7 +90,7 @@ func dondeBajar(clave string) (string, error) {
 			return "", err
 		}
 		for _, a := range v.Assets {
-			if n := strings.ToLower(a.Name); strings.Contains(n, "windows-x64") && (strings.HasSuffix(n, "qt.7z") || (clave == "cemu" && strings.HasSuffix(n, ".zip"))) || clave == "xenia" && strings.Contains(n, "windows") && strings.HasSuffix(n, ".zip") || clave == "rpcs3" && strings.Contains(n, "win64") && !strings.Contains(n, "clang") && strings.HasSuffix(n, ".7z") {
+			if n := strings.ToLower(a.Name); strings.Contains(n, "windows-x64") && (strings.HasSuffix(n, "qt.7z") || (clave == "cemu" && strings.HasSuffix(n, ".zip"))) || clave == "xenia" && strings.Contains(n, "windows") && (strings.HasSuffix(n, ".7z") || strings.HasSuffix(n, ".zip")) || clave == "rpcs3" && strings.Contains(n, "win64") && !strings.Contains(n, "clang") && strings.HasSuffix(n, ".7z") {
 				return a.URL, nil
 			}
 		}
