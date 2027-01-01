@@ -248,7 +248,9 @@ func ponerJuego(e *Emulador, m Imagen, b Botones) ([]string, error) {
 		if m.sistema == "n64" {
 			cambios = cambiosMupen(e, m)
 		}
-		cambios = append(cambios, cambioIni{f, "", "pause_nonactive", `"true"`}, cambioIni{f, "", "network_cmd_enable", `"true"`}, cambioIni{f, "", "network_cmd_port", `"` + puertoRetro + `"`}, cambioIni{f, "", "input_menu_toggle_btn", `"nul"`}, cambioIni{f, "", "state_slot", `"0"`}, cambioIni{f, "", "savestate_auto_index", `"false"`})
+		cambios = append(cambios, cambioIni{f, "", "pause_nonactive", `"true"`}, cambioIni{f, "", "network_cmd_enable", `"true"`}, cambioIni{f, "", "network_cmd_port", `"` + puertoRetro + `"`}, cambioIni{f, "", "input_menu_toggle_btn", `"nul"`}, cambioIni{f, "", "state_slot", `"0"`}, cambioIni{f, "", "savestate_auto_index", `"false"`},
+			// Lo guardado dentro del juego, al disco a los diez segundos: si no, solo al cerrar, y sin batería se perdía
+			cambioIni{f, "", "autosave_interval", `"10"`})
 		for _, x := range m.mando.retroarch(m.sistema, b) {
 			cambios = append(cambios, cambioIni{f, "", x[0], `"` + x[1] + `"`})
 		}

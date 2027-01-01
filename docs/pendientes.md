@@ -39,13 +39,16 @@ Lista viva, pedida el 31/12/2026. Lo que se confirma se quita de aquí y queda e
 - Trucos: poner y quitar uno en PlayStation 2, GameCube, PSP y Dreamcast.
 - Google Cloud, Credenciales, cliente web de la app de libros: añadir `https://cullera33-puchi.github.io/PuchiEmulator/conectar.html` en «URI de redireccionamiento autorizados» (v0.222.0). Sin eso, «Conectar con Google Drive» da error.
 - «Sincronizar» por Google Drive, en los dos sentidos.
-- PuchiEmulator en la ROG Ally (v0.226.0 o posterior): instalarlo desde `windows/`, traer la biblioteca, hacer la «Puesta en marcha», y un juego de PlayStation 2, otro de GameCube y otro de PlayStation, con sus BIOS en iCloud Drive o en la carpeta de juegos.
+- PuchiEmulator en la ROG Ally (v0.228.0 o posterior): instalarlo desde `windows/`, traer la biblioteca, hacer la «Puesta en marcha», y un juego de PlayStation 2, otro de GameCube y otro de PlayStation, con sus BIOS en iCloud Drive o en la carpeta de juegos.
 - En la Ally, un rato del mismo juego en la mano con batería, en la mano enchufada y en la tele (v0.226.0): si la imagen que elige la app es buena y si va fluido, con el registro.
 - En la Ally, un juego de Nintendo 64, con los botones C (v0.226.0).
 - En la Ally, un juego de Xbox 360: la segunda vez que se abre tiene que salir en español, si el juego lo trae (v0.227.0).
 - En la Ally, «Actualizar los emuladores» cuando salga una versión nueva de alguno (v0.227.0).
 - Quitar un juego en un aparato y sincronizar el otro: si la pregunta es lo que esperaba (v0.226.0).
 - En la Ally, jugar con el mando de PlayStation 5 por Bluetooth, también en el menú encima del juego (v0.225.0).
+- En la Ally, un juego de PlayStation de varios discos empezado en el iPhone: que siga donde estaba y que lo jugado vuelva (v0.228.0).
+- En la Ally, si al abrir RetroArch por primera vez el cortafuegos de Windows pregunta encima del juego: se contesta con la pantalla táctil, y da igual qué (v0.228.0).
+- En la Ally, pasar de los controles de la consola al mando de PlayStation 5 a media partida, y quitar la tele con un juego abierto (v0.228.0).
 - En la Ally, «Partidas anteriores» en un juego: volver a una de antes y a la de ahora (v0.225.0).
 - En la tele: que la app salga grande sola y que Suspender y Apagar funcionen (v0.225.0).
 - En la Ally, el menú encima del juego (Select con Start), cambiar la resolución desde él, y el modo consola en la pantalla y en la tele (v0.223.0).

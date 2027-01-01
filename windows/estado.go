@@ -41,11 +41,17 @@ type Conocido struct {
 	Con string `json:"con,omitempty"`
 	// Compartida: hay más de un juego del iPhone con partida para este sitio
 	Compartida bool `json:"compartida,omitempty"`
+	// Abierto: el nombre del fichero que se abre aquí, sin extensión, si no es el del iPhone
+	Abierto string `json:"abierto,omitempty"`
+	// SinPoner: la partida del iPhone que no se ha podido poner, y con la que el usuario ya ha dicho que juega con la de aquí
+	SinPoner string `json:"sinPoner,omitempty"`
 }
 
 // Estado es lo que recuerda el programa de una vez a otra
 type Estado struct {
 	Juegos map[string]*Conocido `json:"juegos"`
+	// Abiertos: el nombre del fichero con que se abrió cada juego. Aparte, porque puede abrirse antes de saber de él por el iPhone
+	Abiertos map[string]string `json:"abiertos,omitempty"`
 	// UltimoIPhone: el último fichero del iPhone que se puso, y cuándo lo hizo el iPhone
 	UltimoIPhone string `json:"ultimoIPhone,omitempty"`
 	CreadoIPhone int64  `json:"creadoIPhone,omitempty"`
@@ -166,7 +172,7 @@ func romsDe(base string) []string {
 		c := leerConfig()
 		romsVistas.lista = map[string][]string{}
 		carpetas := append([]string{}, c.CarpetasJuegos...)
-		carpetas = append(carpetas, carpetaJuegos(c))
+		carpetas = append(carpetas, carpetaJuegos(c), carpetaSitio(c))
 		for _, u := range unidades() {
 			carpetas = append(carpetas, filepath.Join(u, "Emulacion"), filepath.Join(u, "Emulation", "roms"), filepath.Join(u, "Roms"))
 		}

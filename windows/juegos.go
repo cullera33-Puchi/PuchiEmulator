@@ -12,6 +12,7 @@ import (
 	"slices"
 	"sort"
 	"strings"
+	"time"
 )
 
 // JuegoApp es un juego de la biblioteca, como lo manda la página
@@ -62,6 +63,17 @@ func carpetaJuegos(c *Config) string {
 		}
 	}
 	return filepath.Join(env("USERPROFILE"), "PuchiEmulator")
+}
+
+// carpetaSitio: donde la app pone emuladores y juegos sacados. Dentro de iCloud o de OneDrive se subiría todo, partidas incluidas
+func carpetaSitio(c *Config) string {
+	d := carpetaJuegos(c)
+	for _, n := range []string{carpetaICloud(c), env("OneDrive"), env("OneDriveConsumer")} {
+		if dentroDe(d, n) {
+			return filepath.Join(env("USERPROFILE"), "PuchiEmulator")
+		}
+	}
+	return d
 }
 
 var (
@@ -191,20 +203,51 @@ func bajar(ruta string, avance Avance) error {
 	if err != nil {
 		return err
 	}
-	defer f.Close()
 	i, err := f.Stat()
 	if err != nil {
+		f.Close()
 		return err
 	}
 	quedarse(ruta, true)
-	b := make([]byte, 4<<20)
+	// Leer en otro hilo: sin conexión, iCloud puede no contestar nunca, y cancelar tiene que poder cancelar
+	type trozo struct {
+		n   int
+		err error
+	}
+	trozos, basta := make(chan trozo), make(chan struct{})
+	defer close(basta)
+	go func() {
+		defer f.Close()
+		b := make([]byte, 4<<20)
+		for {
+			n, err := f.Read(b)
+			select {
+			case trozos <- trozo{n, err}:
+			case <-basta:
+				return
+			}
+			if err != nil {
+				return
+			}
+		}
+	}()
 	var van int64
 	for {
-		n, err := f.Read(b)
-		van += int64(n)
+		var t trozo
+		llega := false
+		select {
+		case t = <-trozos:
+			llega = true
+		case <-time.After(300 * time.Millisecond):
+		}
+		van += int64(t.n)
 		if !avance(float64(van) / float64(max(i.Size(), 1))) {
 			return errParado
 		}
+		if !llega {
+			continue
+		}
+		err := t.err
 		if err == io.EOF {
 			break
 		}
@@ -361,7 +404,7 @@ func preparar(c *Config, j *JuegoApp, fase func(que string) Avance) (string, err
 		return h.Ruta, nil
 	}
 	base := strings.TrimRight(deWindow.ReplaceAllString(sinExtension(filepath.Base(h.Ruta)), "-"), ". ")
-	d := filepath.Join(carpetaJuegos(c), lleva[j.Sistema].carpeta, base)
+	d := filepath.Join(carpetaSitio(c), lleva[j.Sistema].carpeta, base)
 	if err := os.MkdirAll(filepath.Dir(d), 0o755); err != nil {
 		return "", err
 	}

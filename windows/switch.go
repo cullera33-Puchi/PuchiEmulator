@@ -17,6 +17,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"time"
 )
 
 /* ---- Dónde bajan ---- */
@@ -124,6 +125,13 @@ func deSwitchHallado(c *Config) (claves, firmware []string) {
 			case reNca.MatchString(n):
 				por[filepath.Dir(p)]++
 			case strings.HasSuffix(n, ".zip") && strings.Contains(n, "firmware"):
+				if enNube(p) {
+					// Abrirlo lo baja: aquí, y sin esperar para siempre
+					tope := time.Now().Add(3 * time.Minute)
+					if bajar(p, func(float64) bool { return time.Now().Before(tope) }) != nil {
+						return nil
+					}
+				}
 				if f, cerrar, err := firmwareEn(p); err == nil {
 					cerrar()
 					if len(f) > 100 {

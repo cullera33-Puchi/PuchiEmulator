@@ -504,6 +504,8 @@ func biosHalladas(c *Config, sistema string) []string {
 	if que.tam == 0 {
 		return r
 	}
+	// Con iCloud sin contestar no se sigue esperando fichero a fichero
+	sinNube := false
 	for _, raiz := range []string{carpetaJuegos(c), carpetaICloud(c), filepath.Join(env("USERPROFILE"), "Downloads")} {
 		if raiz == "" {
 			continue
@@ -529,9 +531,16 @@ func biosHalladas(c *Config, sistema string) []string {
 			if err != nil || i.Size() != que.tam || slices.Contains(r, p) {
 				return nil
 			}
-			if b, err := os.ReadFile(p); err == nil && strings.Contains(string(b), que.marca) {
+			// Un juego pequeño puede pesar lo mismo, y mirarlo lo bajaría de iCloud
+			nube := enNube(p)
+			if !slices.Contains([]string{".bin", ".rom", ".bios", ""}, strings.ToLower(filepath.Ext(p))) || (nube && sinNube) {
+				return nil
+			}
+			b, err := leerConTope(p, 20*time.Second)
+			if err == nil && strings.Contains(string(b), que.marca) {
 				r = append(r, p)
 			}
+			sinNube = sinNube || (nube && err != nil)
 			return nil
 		})
 	}

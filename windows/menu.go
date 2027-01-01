@@ -62,6 +62,9 @@ func vigilarMenu(acaba <-chan struct{}, suyos []int) {
 		if ya && !antes {
 			if m := marcha(); m != nil && !m.Menu {
 				abrirMenu()
+			} else if m != nil {
+				// Puesto ya, pero con otra cosa delante
+				traerApp(true)
 			}
 		}
 		antes = ya

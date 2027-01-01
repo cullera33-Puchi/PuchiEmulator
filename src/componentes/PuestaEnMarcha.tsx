@@ -135,7 +135,7 @@ export function PuestaEnMarcha() {
   const sinSitio = visto?.juegos.filter((j) => !visto.sitios[j.id]) ?? []
   const modelo = modeloDe(mando)
   return (
-    <Hoja abierta={abierta} alCerrar={() => !haciendo && setAbierta(false)} titulo="Puesta en marcha">
+    <Hoja abierta={abierta} alCerrar={() => setAbierta(false)} titulo="Puesta en marcha">
       {!visto ? (
         <p className="pie-grupo">Mirando el ordenador…</p>
       ) : (

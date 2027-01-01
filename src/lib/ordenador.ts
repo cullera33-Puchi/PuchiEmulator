@@ -127,9 +127,18 @@ export const discoDe = (j: Juego) => pedir<{ serie: string; suma: string; textur
 export const packsDeTexturas = () => pedir<{ packs: { ruta: string; nombre: string; tam: number }[]; carpeta: string }>('packs')
 export const ponerPack = (j: Juego, ruta: string) => pedir('poner-pack', { juego: paraElPrograma(j), ruta })
 export const quitarPack = (j: Juego) => pedir('quitar-pack', { juego: paraElPrograma(j) })
-export const jugarAqui = async (j: Juego, elegida: '' | 'iphone' | 'windows' = '', soloBajar = false) => pedir('jugar', { juego: paraElPrograma(j), elegida, soloBajar, mando: ultimoMando(), ...(await loElegido(j)) })
+export const jugarAqui = async (j: Juego, elegida: '' | 'iphone' | 'windows' | 'aqui' = '', soloBajar = false) => {
+  mandoAbierto = ultimoMando()
+  return pedir('jugar', { juego: paraElPrograma(j), elegida, soloBajar, mando: mandoAbierto, ...(await loElegido(j)) })
+}
 /** Lo que se toca en el menú con el juego abierto. «reabrir»: con la imagen y los botones de ahora, en el mismo punto */
-export const enElJuego = async (j: Juego, que: 'seguir' | 'guardar' | 'cargar' | 'avance' | 'cerrar' | 'reabrir') => pedir('accion', { que, mando: ultimoMando(), ...(await loElegido(j)) })
+export const enElJuego = async (j: Juego, que: 'seguir' | 'guardar' | 'cargar' | 'avance' | 'cerrar' | 'reabrir') => {
+  if (que === 'reabrir') mandoAbierto = ultimoMando()
+  return pedir('accion', { que, mando: ultimoMando(), ...(await loElegido(j)) })
+}
+/** Con qué mando se abrió el juego: el emulador solo escucha a ese */
+let mandoAbierto = ''
+export const otroMando = () => !!mandoAbierto && !!ultimoMando() && ultimoMando() !== mandoAbierto
 export const firmaElegido = async (j: Juego) => JSON.stringify(await loElegido(j))
 export const versionNueva = () => pedir<{ version: string; hay: boolean }>('version-nueva')
 /** Baja la versión nueva, la instala y abre la app otra vez */

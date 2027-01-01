@@ -124,8 +124,9 @@ test('con el mando y nada más: traer la biblioteca, jugar, y las horas y los ju
     await m.pulsar(MANDO.ABAJO)
     await m.irA(/Traer mi biblioteca/)
     await m.pulsar(MANDO.A)
+    // El aviso sale con la guía, y en Windows se va antes de que se cierre
+    await expect(page.getByText(/Tu biblioteca: 2 juegos/)).toBeVisible({ timeout: 20_000 })
     await cerrarGuia(page, m)
-    await expect(page.getByText(/Tu biblioteca: 2 juegos/)).toBeVisible()
     await page.screenshot({ path: test.info().outputPath('inicio.png') })
 
     // A la biblioteca de GameCube y a jugar
@@ -258,8 +259,9 @@ test('escribir, cambiar un botón y elegir una carpeta, también con el mando', 
     await m.pulsar(MANDO.ABAJO)
     await m.irA(/Traer mi biblioteca/)
     await m.pulsar(MANDO.A)
+    // El aviso sale con la guía, y en Windows se va antes de que se cierre
+    await expect(page.getByText(/Tu biblioteca: 2 juegos/)).toBeVisible({ timeout: 20_000 })
     await cerrarGuia(page, m)
-    await expect(page.getByText(/Tu biblioteca: 2 juegos/)).toBeVisible()
     await expect(page.getByText('PlayStation 3').first()).toBeVisible()
 
     // Las opciones del juego, con X, y una nota escrita con el teclado de la pantalla

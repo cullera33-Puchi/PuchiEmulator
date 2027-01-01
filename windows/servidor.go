@@ -223,7 +223,10 @@ func (s *servidor) vigilar() {
 				if aviso := m.Fichero + strings.Join(r.Choques, "|"); len(r.Choques) > 0 && aviso != p.e.Avisado && len(abiertos) == 0 {
 					p.e.Avisado = aviso
 					p.guardar()
-					s.ventana()
+					// En la app se elige al abrir el juego
+					if laApp == nil {
+						s.ventana()
+					}
 				}
 			})
 		}
@@ -374,7 +377,12 @@ func (s *servidor) accion(que string, cuerpo []byte) (res any, err error) {
 	case "pulso":
 		return map[string]any{"que": s.que.Load(), "cambios": s.cambios.Load()}, nil
 	case "ventana":
+		// Con la app abierta, su ventana: con dos, el menú del juego podía salir en la otra
+		viva := time.Since(time.UnixMilli(s.pulso.Load())) < 150*time.Second || jugando()
 		s.pulso.Store(time.Now().UnixMilli())
+		if laApp != nil && viva && traerApp(false) {
+			return hecho, nil
+		}
 		return hecho, s.ventana()
 	case "sigo":
 		// La ventana está abierta

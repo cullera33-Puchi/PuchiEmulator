@@ -3,6 +3,7 @@ package main
 
 import (
 	"bytes"
+	"cmp"
 	"encoding/binary"
 	"errors"
 	"fmt"
@@ -867,7 +868,11 @@ var extensionesRetro = map[string]string{
 }
 
 func (d *destinoRetro) roms(j *Conocido) []string {
-	return slices.DeleteFunc(romsDe(j.Base), func(r string) bool {
+	l := slices.Clone(romsDe(j.Base))
+	if j.Abierto != "" {
+		l = append(slices.Clone(romsDe(j.Abierto)), l...)
+	}
+	return slices.DeleteFunc(l, func(r string) bool {
 		x := strings.ToLower(filepath.Ext(r))
 		return x != ".zip" && x != ".7z" && !slices.Contains(strings.Split(extensionesRetro[j.Sistema], "."), strings.TrimPrefix(x, "."))
 	})
@@ -908,6 +913,10 @@ func (d *destinoRetro) porJuego(j *Conocido) error {
 
 // existente: los ficheros de RetroArch con el nombre del juego, en la carpeta de partidas o junto al juego
 func (d *destinoRetro) existente(j *Conocido, terminaciones []string) string {
+	// Si se sabe cuál va a leer RetroArch, esa: otra más nueva de otro núcleo no es la que se juega
+	if p := d.enSuSitio(j, terminaciones); p != "" {
+		return p
+	}
 	raiz := d.e.ruta("saves")
 	carpetas := []string{}
 	// RetroArch puede ordenarlas por carpeta del juego, por núcleo o por las dos cosas
@@ -925,7 +934,7 @@ func (d *destinoRetro) existente(j *Conocido, terminaciones []string) string {
 	mejor, cuando := "", time.Time{}
 	for _, c := range carpetas {
 		for _, t := range terminaciones {
-			p := filepath.Join(c, j.Base+t)
+			p := filepath.Join(c, cmp.Or(j.Abierto, j.Base)+t)
 			if i, err := os.Stat(p); err == nil && !i.IsDir() && (mejor == "" || i.ModTime().After(cuando)) {
 				mejor, cuando = p, i.ModTime()
 			}
@@ -943,7 +952,7 @@ func (d *destinoRetro) nueva(j *Conocido, terminacion string) (string, error) {
 		if len(roms) == 0 {
 			return "", errSinJuego
 		}
-		return filepath.Join(filepath.Dir(roms[0]), j.Base+terminacion), nil
+		return filepath.Join(filepath.Dir(roms[0]), cmp.Or(j.Abierto, j.Base)+terminacion), nil
 	}
 	if si("sort_savefiles_by_content_enable") {
 		if len(roms) == 0 {
@@ -952,12 +961,103 @@ func (d *destinoRetro) nueva(j *Conocido, terminacion string) (string, error) {
 		raiz = filepath.Join(raiz, filepath.Base(filepath.Dir(roms[0])))
 	}
 	if si("sort_savefiles_enable") {
-		raiz = filepath.Join(raiz, nucleosRetro[j.Sistema][0])
+		raiz = filepath.Join(raiz, carpetaNucleo(d.e, j.Sistema))
 	}
 	if j.Sistema == "neogeo" {
 		raiz = filepath.Join(raiz, "fbneo")
 	}
-	return filepath.Join(raiz, j.Base+terminacion), nil
+	return filepath.Join(raiz, cmp.Or(j.Abierto, j.Base)+terminacion), nil
+}
+
+// carpetasNucleo: cómo llama RetroArch a la carpeta de cada núcleo que abre la app
+var carpetasNucleo = map[string]string{"swanstation": "SwanStation", "mednafen_psx_hw": "Beetle PSX HW", "mednafen_psx": "Beetle PSX", "pcsx_rearmed": "PCSX-ReARMed", "mupen64plus_next": "Mupen64Plus-Next"}
+
+func carpetaNucleo(e *Emulador, sistema string) string {
+	if n := strings.TrimSuffix(filepath.Base(nucleoDe(e, sistema)), "_libretro.dll"); carpetasNucleo[n] != "" {
+		return carpetasNucleo[n]
+	}
+	return nucleosRetro[sistema][0]
+}
+
+// enSuSitio: el fichero que va a leer RetroArch al abrir el juego, si está
+func (d *destinoRetro) enSuSitio(j *Conocido, terminaciones []string) string {
+	if nucleoDe(d.e, j.Sistema) == "" {
+		return ""
+	}
+	for _, t := range terminaciones {
+		if p, err := d.nueva(j, t); err == nil && hay(p) {
+			return p
+		}
+	}
+	return ""
+}
+
+// apuntarAbierto: con qué nombre abre RetroArch un juego, que es el que le da a su partida. Un juego de varios discos se abre con la
+// lista, y los repetidos llevan algo más en su copia de iCloud. La partida que hubiera con otro nombre, o en la carpeta de otro núcleo,
+// pasa a donde la va a leer
+func (p *Programa) apuntarAbierto(e *Emulador, j *JuegoApp, ruta string) error {
+	d, ok := e.destino.(*destinoRetro)
+	if !ok || ruta == "" {
+		return nil
+	}
+	c, n := j.Sistema+":"+j.ID, sinExtension(filepath.Base(ruta))
+	sabido := p.e.Abiertos[c]
+	k := p.e.Juegos[c]
+	if k == nil {
+		// El iPhone aún no ha dicho nada de él
+		k = &Conocido{Juego: Juego{ID: j.ID, Nombre: j.Nombre, Sistema: j.Sistema, Base: cmp.Or(sabido, n)}}
+	}
+	antes := *k
+	antes.Abierto = sabido
+	k.Abierto = n
+	for _, t := range partesRetro(k) {
+		v := d.existente(&antes, t)
+		aqui := d.enSuSitio(k, t)
+		a, err := d.nueva(k, t[0])
+		if v == "" || v == aqui || v == a || err != nil {
+			continue
+		}
+		b, err := os.ReadFile(v)
+		if err != nil {
+			return err
+		}
+		i, err := os.Stat(v)
+		if err != nil {
+			return err
+		}
+		if aqui != "" {
+			if sabido == "" || sabido == n {
+				continue
+			}
+			// Con el nombre de ahora ya se jugó hace tiempo: la buena es la del que se usaba hasta hoy, y la otra se guarda
+			viejos, fecha, err := d.Leer(k)
+			if err != nil {
+				return err
+			}
+			if err := guardarPrevias([]guardada{{Clave: c, Nombre: j.Nombre, Sistema: j.Sistema, Emulador: e.Clave, Fecha: fecha.UnixMilli(), ficheros: viejos}}, time.Now()); err != nil {
+				return err
+			}
+			a = aqui
+		}
+		if err := escribirFechado(a, b, i.ModTime()); err != nil {
+			return err
+		}
+	}
+	if sabido == n {
+		return nil
+	}
+	if sabido == "" && len(k.Previas) > 0 {
+		// La primera vez que se sabe qué fichero lee: si no es una partida conocida, pudo empezarse de cero sin la del iPhone. Que se pregunte
+		f := Fila{}
+		if err := p.leerAqui(k, &f); err != nil || (f.huella != "" && !slices.Contains(k.Previas, f.huella)) {
+			k.Previas = nil
+		}
+	}
+	if p.e.Abiertos == nil {
+		p.e.Abiertos = map[string]string{}
+	}
+	p.e.Abiertos[c] = n
+	return p.guardar()
 }
 
 func (d *destinoRetro) Leer(j *Conocido) ([]Fichero, time.Time, error) {
@@ -999,6 +1099,12 @@ func (d *destinoRetro) Escribir(j *Conocido, f []Fichero, fecha time.Time) error
 	for ruta, t := range partesRetro(j) {
 		b := deRuta(f, ruta)
 		p := d.existente(j, t)
+		if nucleoDe(d.e, j.Sistema) != "" && len(b) > 0 {
+			// Donde la va a leer, aunque haya otra de otro núcleo
+			if q, err := d.nueva(j, t[0]); err == nil && p != q {
+				p = ""
+			}
+		}
 		if len(b) == 0 {
 			// Sin partida, se quita entera; si solo falta una parte, como el reloj, la que hay se queda
 			if len(f) == 0 && p != "" {

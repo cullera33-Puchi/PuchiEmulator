@@ -1,5 +1,15 @@
 [
   {
+    "version": "0.228.0",
+    "fecha": "02/01/2027",
+    "cambios": [
+      "En el ordenador: la partida de PlayStation y Nintendo 64 pasa bien del iPhone a la Ally y de vuelta, también en los juegos de varios discos.",
+      "En el ordenador: lo que guardas dentro de un juego de PlayStation o Nintendo 64 queda a salvo a los diez segundos, aunque te quedes sin batería.",
+      "En el ordenador: si la partida del iPhone no se puede poner, te lo pregunta antes de jugar.",
+      "En el ordenador: puedes cambiar de mando o quitar la tele a media partida."
+    ]
+  },
+  {
     "version": "0.227.0",
     "fecha": "02/01/2027",
     "cambios": [

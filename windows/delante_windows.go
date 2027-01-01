@@ -107,7 +107,8 @@ func delante(h uintptr) {
 func traerApp(encima bool) bool {
 	var h uintptr
 	ventanas(func(x uintptr, _ uint32, _ int) {
-		if textoDe(x, "GetClassNameW") == "Chrome_WidgetWin_1" && textoDe(x, "GetWindowTextW") == "PuchiEmulator" {
+		// La de más arriba, que es la que se estaba usando
+		if h == 0 && textoDe(x, "GetClassNameW") == "Chrome_WidgetWin_1" && textoDe(x, "GetWindowTextW") == "PuchiEmulator" {
 			h = x
 		}
 	})

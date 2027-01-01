@@ -140,9 +140,14 @@ func ponerPkg(e *Emulador, ruta string) (string, error) {
 		if err := guardarJSON("paquetes-ps3.json", puestos); err != nil {
 			return "", err
 		}
-		err := instalarPkg(e, ruta)
-		if err != nil {
+		if i, err := os.Stat(ruta); err == nil {
+			if libre := espacioLibre(e.Exe); libre > 0 && libre < i.Size()+(1<<30) {
+				return "", fmt.Errorf("No cabe: hacen falta %d GB libres.", (i.Size()>>30)+2)
+			}
+		}
+		if err := instalarPkg(e, ruta); err != nil {
 			anotar("Instalando un .pkg: %v", err)
+			return "", errors.New("El juego no se ha instalado entero. Vuelve a abrirlo para probar otra vez.")
 		}
 		if !hay(x) {
 			return "", errors.New("RPCS3 no ha podido instalar el juego.")

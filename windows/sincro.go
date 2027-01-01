@@ -102,6 +102,7 @@ func (p *Programa) conocer(ind *Indice) {
 		if k.Serie == "" {
 			k.Serie = serie
 		}
+		k.Abierto = p.e.Abiertos[clave(&j)]
 	}
 }
 

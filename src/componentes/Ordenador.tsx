@@ -26,7 +26,7 @@ import {
   packsDeTexturas,
   ponerPack,
   quitarPack,
-  firmaElegido,
+  firmaElegido, otroMando,
   biosHalladas,
   equipo,
   EN_ORDENADOR,
@@ -182,7 +182,7 @@ export function JugarEnOrdenador({ juego, soloBajar, yaAbierto, alCerrar, alAcab
   const [pedido, setPedido] = useState(false)
   const vez = useRef(0)
   const empezar = useCallback(
-    async (elegida: '' | 'iphone' | 'windows' = '') => {
+    async (elegida: '' | 'iphone' | 'windows' | 'aqui' = '') => {
       if (!juego) return
       const esta = ++vez.current
       setPedido(false)
@@ -265,7 +265,10 @@ export function JugarEnOrdenador({ juego, soloBajar, yaAbierto, alCerrar, alAcab
   }, [menu, juego])
   const hacer = async (que: Parameters<typeof enElJuego>[1]) => {
     if (!juego) return
-    const otra = que === 'seguir' && !SIN_RAPIDOS.includes(juego.sistema) && (await firmaElegido(juego)) !== antes.current
+    const rapidos = !SIN_RAPIDOS.includes(juego.sistema)
+    // También si se sigue con otro mando: el emulador solo escucha al que tenía al abrirse
+    const otra = que === 'seguir' && rapidos && (otroMando() || (await firmaElegido(juego)) !== antes.current)
+    if (que === 'seguir' && !rapidos && otroMando()) avisar('Este juego sigue con el mando con el que se abrió. Para cambiar, guarda dentro del juego, ciérralo y ábrelo con el otro')
     if (otra) avisar('Abriendo el juego otra vez en el mismo punto…')
     void enElJuego(juego, otra ? 'reabrir' : que).catch((e: Error) => avisar(e.message))
   }
@@ -316,9 +319,26 @@ export function JugarEnOrdenador({ juego, soloBajar, yaAbierto, alCerrar, alAcab
               </button>
             )}
           </>
+        ) : m?.fase === 'elegir' && m.error ? (
+          <>
+            <p className="texto-15 text-zinc-500" role="alert">
+              No se ha podido poner la última partida del iPhone: {m.error}
+            </p>
+            <p className="mt-2 texto-15 text-zinc-500">Si juegas ahora, sigues con la de este ordenador.</p>
+            <div className="mt-4 grid gap-2">
+              <button className="boton-lleno" data-foco-inicial onClick={() => void empezar()}>
+                Volver a probar
+              </button>
+              <button className="h-12 rounded-xl bg-zinc-200 texto-17 font-semibold dark:bg-zinc-800" onClick={() => void empezar('aqui')}>
+                Jugar con la de este ordenador
+              </button>
+            </div>
+          </>
         ) : m?.fase === 'elegir' ? (
           <>
-            <p className="texto-15 text-zinc-500">Has jugado en los dos sitios desde la última vez. ¿Con qué partida sigues? La otra se guarda en este ordenador.</p>
+            <p className="texto-15 text-zinc-500" role="alert">
+              Has jugado en los dos sitios desde la última vez. ¿Con qué partida sigues? La otra se guarda en este ordenador.
+            </p>
             <div className="mt-4 grid gap-2">
               <button className="boton-lleno" data-foco-inicial onClick={() => void empezar('iphone')}>
                 La del iPhone{m.fechaAlli ? `, ${cuando(m.fechaAlli).toLowerCase()}` : ''}
@@ -663,9 +683,10 @@ export function useTamanoDePantalla() {
       t = window.setTimeout(async () => {
         const alto = window.innerHeight
         if (!matchMedia('(display-mode: fullscreen)').matches || (alto > 340 && alto < 520)) return
-        if (Date.now() - Number(sessionStorage.getItem('puchi-ventana') ?? 0) < 60_000) return
+        // Con un juego abierto, o recién cambiada, se deja para después: si no, la app se quedaba enorme al quitar la tele
+        if (Date.now() - Number(sessionStorage.getItem('puchi-ventana') ?? 0) < 60_000) return mirar()
         const { marcha } = await estadoPrograma().catch(() => ({ marcha: null }))
-        if (marcha && !['cerrado', 'listo', 'fallo'].includes(marcha.fase)) return
+        if (marcha && !['cerrado', 'listo', 'fallo'].includes(marcha.fase)) return mirar()
         sessionStorage.setItem('puchi-ventana', String(Date.now()))
         await otraVentana().then(() => window.close(), () => undefined)
       }, 2500)

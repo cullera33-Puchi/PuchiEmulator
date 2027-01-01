@@ -63,7 +63,7 @@ func anteriorDe(d string) string { return d + ".anterior" }
 
 // suya es la carpeta de un emulador que ha puesto la app, o nada
 func (p *Programa) suya(clave string) string {
-	e, d := p.emulador(clave), filepath.Join(carpetaJuegos(p.c), "Emuladores", suCarpeta[clave])
+	e, d := p.emulador(clave), filepath.Join(carpetaSitio(p.c), "Emuladores", suCarpeta[clave])
 	if e == nil || e.Exe == "" || suCarpeta[clave] == "" {
 		return ""
 	}

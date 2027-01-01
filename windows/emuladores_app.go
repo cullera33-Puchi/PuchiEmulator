@@ -213,7 +213,7 @@ func unaDentro(d string) string {
 
 // ponerEmulador instala el de una consola, portátil y en su carpeta, sin tocar los que ya haya
 func (p *Programa) ponerEmulador(clave string) error {
-	d := filepath.Join(carpetaJuegos(p.c), "Emuladores", suCarpeta[clave])
+	d := filepath.Join(carpetaSitio(p.c), "Emuladores", suCarpeta[clave])
 	e := p.emulador(clave)
 	if e == nil || e.Exe == "" {
 		if esCarpeta(d) {
@@ -376,7 +376,7 @@ func dejarListo(clave, d string) error {
 		return poner("portable/controllerProfiles/controller0.xml", mandoCemu(nil))
 	case "retroarch":
 		return poner("retroarch.cfg", "video_fullscreen = \"true\"\r\nvideo_driver = \"vulkan\"\r\nvideo_vsync = \"true\"\r\npause_nonactive = \"false\"\r\nuser_language = \"3\"\r\nquit_press_twice = \"false\"\r\nlog_to_file = \"true\"\r\nlog_to_file_timestamp = \"false\"\r\nlibretro_log_level = \"1\"\r\n"+
-			"input_enable_hotkey_btn = \"7\"\r\ninput_menu_toggle_btn = \"nul\"\r\ninput_save_state_btn = \"4\"\r\ninput_load_state_btn = \"5\"\r\ninput_toggle_fast_forward_axis = \"+5\"\r\nsort_savefiles_enable = \"false\"\r\nsort_savestates_enable = \"false\"\r\n")
+			"input_enable_hotkey_btn = \"7\"\r\ninput_menu_toggle_btn = \"nul\"\r\ninput_save_state_btn = \"4\"\r\ninput_load_state_btn = \"5\"\r\ninput_toggle_fast_forward_axis = \"+5\"\r\nsort_savefiles_enable = \"false\"\r\nautosave_interval = \"10\"\r\nsort_savestates_enable = \"false\"\r\n")
 	}
 	return nil
 }

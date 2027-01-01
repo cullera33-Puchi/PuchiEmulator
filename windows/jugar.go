@@ -72,7 +72,8 @@ func cambiar(f func(m *Marcha)) {
 	}
 }
 
-// pedido de la página. Elegida: con qué partida se queda, si se ha jugado en los dos sitios
+// pedido de la página. Elegida: con qué partida se queda, «iphone» o «windows», si se ha jugado en los dos sitios. «aqui»: no se ha podido
+// poner la del iPhone, y se juega con la que hay sin decidir nada
 type pedido struct {
 	Juego    JuegoApp `json:"juego"`
 	Elegida  string   `json:"elegida"`
@@ -174,6 +175,9 @@ func (s *servidor) hacerJuego(q pedido, parar chan struct{}) error {
 			}
 			ponerPaquetesDe(p.c, e, serie)
 		}
+		if err = p.apuntarAbierto(e, j, ruta); err != nil {
+			return
+		}
 		espera, err = p.partidaAntes(j, q.Elegida)
 	})
 	if err != nil {
@@ -231,7 +235,7 @@ func (s *servidor) hacerJuego(q pedido, parar chan struct{}) error {
 		mide := &medidor{bateria: -1, situado: rec.Situacion}
 		para := make(chan struct{})
 		go mide.hasta(para)
-		otra, momento, err := abrirUnaVez(e, j, ruta, desde, q)
+		otra, momento, err := abrirUnaVez(e, j, ruta, desde, q, parar)
 		close(para)
 		if err == nil {
 			mide.apuntarAprendido(j, q.Imagen.Escala, sola, elegida.Consola == "")
@@ -282,7 +286,7 @@ func (s *servidor) hacerJuego(q pedido, parar chan struct{}) error {
 	if sinAbrir != nil {
 		return sinAbrir
 	}
-	cambiar(func(m *Marcha) { m.Fase, m.Ms, m.Avisos = "cerrado", ms, avisos })
+	cambiar(func(m *Marcha) { m.Fase, m.Ms, m.Avisos = "cerrado", ms, append(m.Avisos, avisos...) })
 	delJuego.Lock()
 	queriendo := delJuego.queriendo
 	delJuego.Unlock()
@@ -293,7 +297,7 @@ func (s *servidor) hacerJuego(q pedido, parar chan struct{}) error {
 }
 
 // abrirUnaVez abre el emulador y espera a que se cierre. Si es para abrirlo otra vez, da con qué y desde dónde
-func abrirUnaVez(e *Emulador, j *JuegoApp, ruta, desde string, q pedido) (*pedido, string, error) {
+func abrirUnaVez(e *Emulador, j *JuegoApp, ruta, desde string, q pedido, parar <-chan struct{}) (*pedido, string, error) {
 	// Antes de elegir se mira cuáles hay, porque se puede haber conectado otro
 	q.Imagen.mando = elegirMando(q.Mando, mandosSdl(), ultimoXinput())
 	deImagen, err := ponerJuego(e, q.Imagen, q.Botones)
@@ -315,13 +319,16 @@ func abrirUnaVez(e *Emulador, j *JuegoApp, ruta, desde string, q pedido) (*pedid
 		}
 		orden.Env = append(orden.Env, x...)
 	}
+	// Cancelado en el último momento: a la vez que se deja de poder cancelar
+	if !entraEnJuego(parar, e.Nombre) {
+		return nil, "", errParado
+	}
 	if err := orden.Start(); err != nil {
 		return nil, "", fmt.Errorf("No se ha podido abrir %s: %v", e.Nombre, err)
 	}
 	delJuego.Lock()
 	delJuego.e, delJuego.o, delJuego.otra, delJuego.desde, delJuego.queriendo = e, orden, nil, "", false
 	delJuego.Unlock()
-	cambiar(func(m *Marcha) { m.Fase, m.Emulador, m.Menu = "jugando", e.Nombre, false })
 	acaba := make(chan struct{})
 	go vigilarMenu(acaba, q.Botones["app:menu"])
 	go asomar(orden.Process.Pid, acaba)
@@ -332,6 +339,21 @@ func abrirUnaVez(e *Emulador, j *JuegoApp, ruta, desde string, q pedido) (*pedid
 	defer delJuego.Unlock()
 	delJuego.o = nil
 	return delJuego.otra, delJuego.desde, nil
+}
+
+// entraEnJuego: o se ha cancelado, o ya no se puede
+func entraEnJuego(parar <-chan struct{}, nombre string) bool {
+	enMarchaJuego.Lock()
+	defer enMarchaJuego.Unlock()
+	select {
+	case <-parar:
+		return false
+	default:
+	}
+	if m := enMarchaJuego.m; m != nil {
+		m.Fase, m.Emulador, m.Menu = "jugando", nombre, false
+	}
+	return true
 }
 
 // contarJugado cuenta a trozos: con la consola suspendida y el juego abierto, el reloj sigue y nadie está jugando. En el menú tampoco
@@ -369,9 +391,16 @@ func (p *Programa) partidaAntes(j *JuegoApp, elegida string) (espera bool, err e
 	if carpetaPartidas(p.c) == "" {
 		return false, nil
 	}
+	// Si no se ha podido poner la del iPhone, se dice antes de jugar: después ya son dos partidas
+	preguntar := func(por string) {
+		cambiar(func(x *Marcha) { x.Fase, x.Error, x.FechaAlli, x.FechaAqui = "elegir", por, 0, 0 })
+	}
 	m, err := p.mirar()
 	if err != nil {
-		// Sin conexión se juega con la de aquí, y se dice
+		if n := p.ultimoDelIPhone(); n != "" && n != p.e.UltimoIPhone && elegida == "" {
+			preguntar(err.Error())
+			return true, nil
+		}
 		cambiar(func(x *Marcha) { x.Avisos = append(x.Avisos, err.Error()) })
 		return false, nil
 	}
@@ -380,13 +409,42 @@ func (p *Programa) partidaAntes(j *JuegoApp, elegida string) (espera bool, err e
 	}
 	k := j.Sistema + ":" + j.ID
 	i := slices.IndexFunc(m.Filas, func(f Fila) bool { return f.Clave == k })
-	if i >= 0 && m.Filas[i].Decision == dChoque && elegida == "" {
+	if i >= 0 && m.Filas[i].Decision == dChoque && elegida != "iphone" && elegida != "windows" {
 		f := m.Filas[i]
 		cambiar(func(x *Marcha) { x.Fase, x.FechaAlli, x.FechaAqui = "elegir", f.FechaAlli, f.FechaAqui })
 		return true, nil
 	}
-	_, err = p.traer(m, map[string]string{k: elegida}, listaProcesos)
-	return false, err
+	if i >= 0 && m.Filas[i].Decision == "no" {
+		f, x := m.Filas[i], p.e.Juegos[k]
+		// La misma que ya se dijo, la que ya se tenía o la que comparte con otro juego no se vuelven a preguntar
+		if h := f.llega.Huella; !x.Aparte && x.SinPoner != h && !slices.Contains(x.Previas, h) {
+			if elegida == "" {
+				preguntar(f.Motivo)
+				return true, nil
+			}
+			x.SinPoner = h
+		}
+	}
+	if elegida == "aqui" {
+		// Juega con la de aquí y no se toca nada: si la del iPhone va por delante, al cerrar serán dos y se preguntará
+		return false, p.guardar()
+	}
+	r, err := p.traer(m, map[string]string{k: elegida}, listaProcesos)
+	if err != nil || i < 0 || slices.Contains(r.Puestas, m.Filas[i].Nombre) {
+		return false, err
+	}
+	// Elegida la del iPhone, no se juega con otra sin decirlo
+	if d := m.Filas[i].Decision; d == dEntra || (d == dChoque && elegida == "iphone") {
+		por := "Hay un emulador abierto: ciérralo para poner la partida del iPhone."
+		for _, t := range r.Fallos {
+			if strings.HasPrefix(t, m.Filas[i].Nombre+":") {
+				por = t
+			}
+		}
+		preguntar(por)
+		return true, nil
+	}
+	return false, nil
 }
 
 var nombreSistema = map[string]string{"ps2": "PlayStation 2", "gc": "GameCube", "wii": "Wii", "wiiu": "Wii U", "x360": "Xbox 360", "ps3": "PlayStation 3", "switch": "Switch", "psx": "PlayStation", "n64": "Nintendo 64"}

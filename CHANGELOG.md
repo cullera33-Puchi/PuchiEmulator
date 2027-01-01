@@ -1,5 +1,21 @@
 # Cambios
 
+## 0.228.0 (02/01/2027)
+
+Revisión independiente del primer día con la ROG Ally: instalar, abrir un juego de cada consola, suspender, cambiar de pantalla y de mando y seguir la partida en el iPhone. Doce fallos, once corregidos, cada uno con su prueba donde se puede.
+
+- **La partida de PlayStation y de Nintendo 64, donde la lee RetroArch** (`apuntarAbierto`, `carpetaNucleo`): con las partidas ordenadas por núcleo iba a la carpeta de otro, y un juego de varios discos o con otro nombre en iCloud guardaba con un nombre distinto. El juego empezaba de cero y lo jugado no volvía al iPhone, o volvía encima de lo bueno.
+- **Lo guardado dentro del juego, al disco a los diez segundos** (`autosave_interval`): RetroArch solo lo escribía al cerrarse, y sin batería se perdía.
+- **Si la partida del iPhone no se puede poner, se pregunta antes de jugar** (`partidaAntes`): volver a probar o jugar con la de aquí. Antes el motivo se perdía y quedaban dos partidas. Una partida empezada aquí de cero nunca sustituye a la del iPhone sin preguntar.
+- **Cancelar en el último momento** (`entraEnJuego`) ya no deja un juego abierto sin menú, y una ventana que no conoce el juego lo recoge al llegar a ella.
+- **Una sola ventana de la app**: tocar dos veces el acceso directo abría otra, y el menú podía salir en la que no era.
+- **Cambiar de mando a media partida**: al seguir con otro, el juego se abre otra vez en el mismo punto con ese. En las consolas sin guardados rápidos, se dice.
+- **Quitar la tele con un juego abierto** dejaba la app enorme en la pantalla de la consola.
+- **Cancelar un juego que iCloud no trae** responde al momento, y buscar la BIOS ya no se baja juegos del mismo tamaño ni espera sin fin.
+- **Emuladores y juegos sacados, nunca dentro de iCloud ni de OneDrive** (`carpetaSitio`).
+- **Juegos de PlayStation 3 en `.pkg`**: una instalación que acaba mal no se da por buena, y antes se mira si cabe.
+- Edge ya no ofrece traducir la app.
+
 ## 0.227.0 (02/01/2027)
 
 Lo que faltaba para el primer día con la ROG Ally y para tenerla al día, sin salir de la app.

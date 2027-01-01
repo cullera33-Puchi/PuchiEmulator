@@ -254,12 +254,18 @@ function Pantallas() {
   // La ventana se ha vuelto a abrir con un juego en marcha (v0.225.0): su menú, otra vez a mano
   useEffect(() => {
     if (!EN_ORDENADOR) return
-    void estadoPrograma()
-      .then(async ({ marcha: m }) => {
-        const j = m && ['buscando', 'trayendo', 'sacando', 'partidas', 'jugando'].includes(m.fase) ? await leerJuego(m.id) : null
-        if (j) setAqui((a) => a ?? { juego: j, yaAbierto: true })
-      })
-      .catch(() => undefined)
+    const mirar = (fases: string[]) =>
+      void estadoPrograma()
+        .then(async ({ marcha: m }) => {
+          const j = m && fases.includes(m.fase) ? await leerJuego(m.id) : null
+          if (j) setAqui((a) => a ?? { juego: j, yaAbierto: true })
+        })
+        .catch(() => undefined)
+    mirar(['buscando', 'trayendo', 'sacando', 'partidas', 'jugando'])
+    // Y al llegar a ella con un juego que esta ventana no conoce: sin su menú no se podía volver a él ni cerrarlo (v0.228.0)
+    const alVolver = () => mirar(['jugando'])
+    window.addEventListener('focus', alVolver)
+    return () => window.removeEventListener('focus', alVolver)
   }, [])
   const ponerAlDia = useOrdenador()
   useVersionNueva()

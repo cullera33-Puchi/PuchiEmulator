@@ -36,6 +36,17 @@ func TestPkgAMedias(t *testing.T) {
 			t.Fatal(a, err)
 		}
 	}
+	// Y uno que acaba mal no se da por bueno aunque el programa del juego esté
+	borrarPropio("paquetes-ps3.json")
+	guardarJSON("paquetes-ps3.json", map[string]int64{filepath.Base(f): aMedias})
+	bueno := instalarPkg
+	instalarPkg = func(*Emulador, string) error { return errParado }
+	for range 2 {
+		if _, err := ponerPkg(e, f); err == nil {
+			t.Fatal("da por buena una a medias")
+		}
+	}
+	instalarPkg = bueno
 	if veces != 2 {
 		t.Fatalf("instalado %d veces", veces)
 	}
