@@ -43,7 +43,7 @@ def cabecera_c(destino: pathlib.Path, nombre: str, datos: bytes, tamano: bool) -
 
 
 def compilar(dirs: pathlib.Path, obj: pathlib.Path) -> list[bytes]:
-    """Los tres programas: prueba.c, ojos.c y ojos.c con dos imágenes en la misma memoria (v0.221.0)"""
+    """Los cuatro programas: prueba.c, ojos.c y ojos.c con dos imágenes en la misma memoria (v0.221.0), también con una de 16 bits (v0.229.0)"""
     ctru, citro = dirs / 'libctru/libctru', dirs / 'citro3d'
     incl = ['-I', AQUI / 'inc', '-I', ctru / 'include', '-I', citro / 'include', '-I', citro / 'source', '-I', obj]
     ejecutar('g++', '-O1', '-std=gnu++11', '-w', '-DPACKAGE_STRING="picasso"', '-DPACKAGE_BUGREPORT=""', '-I', dirs / 'picasso/source',
@@ -65,9 +65,10 @@ def compilar(dirs: pathlib.Path, obj: pathlib.Path) -> list[bytes]:
         objetos = list(hilos.map(uno, enumerate(fuentes)))
     ejecutar('arm-none-eabi-ar', 'rcs', obj / 'lib.a', *objetos[4:])
     elfs = []
-    comparte = obj / 'comparte.o'
-    ejecutar('arm-none-eabi-gcc', *OPCIONES, *incl, '-std=gnu11', '-DVARIANTE=3', '-DOJO=0', '-DPAUSA=0', '-DESCENA=4', '-c', AQUI / 'ojos.c', '-o', comparte)
-    for o, nombre in ((objetos[2], 'prueba'), (objetos[3], 'ojos'), (comparte, 'comparte')):
+    comparte, mitad = obj / 'comparte.o', obj / 'mitad.o'
+    for o, mas in ((comparte, []), (mitad, ['-DMITAD=1'])):
+        ejecutar('arm-none-eabi-gcc', *OPCIONES, *incl, '-std=gnu11', '-DVARIANTE=3', '-DOJO=0', '-DPAUSA=0', '-DESCENA=4', *mas, '-c', AQUI / 'ojos.c', '-o', o)
+    for o, nombre in ((objetos[2], 'prueba'), (objetos[3], 'ojos'), (comparte, 'comparte'), (mitad, 'mitad')):
         ejecutar('arm-none-eabi-gcc', *ARM, '-nostartfiles', '-Wl,--gc-sections', '-T', AQUI / 'enlazar.ld', *objetos[:2], o, obj / 'lib.a', '-lm', '-lc', '-lgcc', '-o', obj / f'{nombre}.elf')
         elfs.append((obj / f'{nombre}.elf').read_bytes())
     return elfs
@@ -174,7 +175,7 @@ def main() -> None:
     with tempfile.TemporaryDirectory() as t:
         obj = a.obj or pathlib.Path(t)
         obj.mkdir(parents=True, exist_ok=True)
-        elf, ojos, comparte = compilar(a.dirs.resolve(), obj.resolve())
+        elf, ojos, comparte, mitad = compilar(a.dirs.resolve(), obj.resolve())
         n = ncch(elf, (0, 0))
         (a.salida / 'prueba-3ds.3ds').write_bytes(cartucho(n))
         (a.salida / 'prueba-3ds.cxi').write_bytes(n)
@@ -182,6 +183,7 @@ def main() -> None:
         (a.salida / 'prueba-3ds-carga.3ds').write_bytes(cartucho(ncch(elf, (240, 900))))
         (a.salida / 'prueba-3ds-ojos.3ds').write_bytes(cartucho(ncch(ojos)))
         (a.salida / 'prueba-3ds-comparte.3ds').write_bytes(cartucho(ncch(comparte)))
+        (a.salida / 'prueba-3ds-mitad.3ds').write_bytes(cartucho(ncch(mitad)))
         for f in sorted(a.salida.glob('prueba-3ds*')):
             print(f.name, f.stat().st_size)
 

@@ -17,6 +17,7 @@ import {
   leerTrucos,
   listarFuera,
   listarJuegos,
+  listarListas,
   listarPartidas,
   ponerFuera,
   quitarJuego,
@@ -27,6 +28,7 @@ import { cambiarAjustes, leerAjustes, POR_DEFECTO, volverAjustes } from './ajust
 import { quitadosAlli, quitadosResueltos } from './borrados'
 import { importarCopia, importarCopias, mirarCopia, prepararBiblioteca, prepararCopia } from './copias'
 import { cambiarEstado } from './diario'
+import { borrarLista, cambiarEnLista, crearLista, juegosDe, vivas } from './listas'
 
 const borrarBase = () =>
   new Promise<void>((resolver) => {
@@ -372,5 +374,40 @@ describe('quitar en un aparato y en el otro (v0.226.0)', () => {
     await importarCopia(f, undefined, true)
     expect(quitadosAlli()).toEqual([])
     vi.unstubAllGlobals()
+  })
+})
+
+describe('las listas del usuario (v0.229.0)', () => {
+  beforeEach(() => void vi.useFakeTimers({ toFake: ['Date'] }))
+  afterEach(() => void vi.useRealTimers())
+
+  it('viajan con la biblioteca y con la copia, se suma lo de los dos lados y una copia se puede deshacer', async () => {
+    vi.setSystemTime(1000)
+    await guardarJuego(disco)
+    const l = (await crearLista('Cortos', [disco.id]))!
+    const copia = (await prepararCopia(false, 'x'))!.fichero
+    const antes = (await prepararBiblioteca('x'))!
+    vi.setSystemTime(2000)
+    await cambiarEnLista(l.id, [id('b')], true)
+    const despues = (await prepararBiblioteca('x'))!
+    expect(despues.firma).not.toBe(antes.firma)
+
+    // En otro aparato que ya tenía la misma lista con otro juego
+    vi.setSystemTime(3000)
+    await cambiarEnLista(l.id, [id('b')], false)
+    await cambiarEnLista(l.id, [id('c')], true)
+    await importarCopia(despues.fichero)
+    expect(juegosDe(vivas(await listarListas())[0]).sort()).toEqual([disco.id, id('c')])
+
+    // Borrada aquí: lo antiguo no la devuelve, y la copia de antes tampoco
+    await borrarLista(l.id)
+    await importarCopia(copia)
+    expect(vivas(await listarListas())).toEqual([])
+
+    await borrarBase()
+    const r = await importarCopia(copia)
+    expect(vivas(await listarListas())).toMatchObject([{ nombre: 'Cortos', juegos: { [disco.id]: 1000 } }])
+    await r.deshacerEstadosYNotas()
+    expect(await listarListas()).toEqual([])
   })
 })

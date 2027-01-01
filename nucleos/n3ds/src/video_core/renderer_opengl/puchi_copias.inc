@@ -31,13 +31,14 @@ void main() {
 )";
 // Lo de una imagen de 32 bits puesto en otra que usa la misma memoria con otro ancho u otro formato (v0.221.0): de cada punto del
 // destino sale su palabra de la memoria, y de ella el punto del origen. Con PROFUNDIDAD, a D24S8: la profundidad y, después, un
-// dibujo por cada bit del estarcido
+// dibujo por cada bit del estarcido. Un destino de 16 bits (v0.229.0) lleva dos puntos en cada palabra
 constexpr std::string_view RECOLOCAR = R"(
 uniform sampler2D origen;
 uniform vec2 medidaD; // de la consola
 uniform vec2 medidaO;
 uniform vec2 escalas; // del destino y del origen
 uniform vec2 tramo;   // de qué palabra a cuál, desde el principio del destino
+uniform vec2 formato; // 0, de 32 bits; 1, RGB565; 2, RGB5A1; 3, RGBA4
 uniform vec2 salto;   // las palabras que van del principio del origen al del destino, y el bit
 #ifndef PROFUNDIDAD
 layout(location = 0) out vec4 salida;
@@ -48,6 +49,8 @@ void main() {
     p.y = d.y - 1 - p.y;
     int w = ((p.y >> 3) * d.x + (p.x & ~7)) * 8 + ((p.x & 1) | (p.y & 1) << 1 | (p.x & 2) << 1 | (p.y & 2) << 2 | (p.x & 4) << 2 | (p.y & 4) << 3);
     if (w < int(tramo.x) || w >= int(tramo.y)) discard;
+    int mitad = w & 1, f = int(formato.x);
+    if (f != 0) w >>= 1;
     w += int(salto.x);
     if (w < 0 || w >= o.x * o.y) discard;
     int cuadro = w >> 6, filas = o.x >> 3;
@@ -62,6 +65,13 @@ void main() {
     float z = (c.a + c.b * 256.0 + c.g * 65536.0) * 5.9604644775390625e-8;
     gl_FragDepth = z + z * 5.9604644775390625e-8;
 #else
+    if (f != 0) {
+        ivec4 b = ivec4(round(c * 255.0));
+        int v = mitad == 0 ? b.a | b.b << 8 : b.g | b.r << 8;
+        c = f == 1 ? vec4(float(v >> 11) / 31.0, float(v >> 5 & 63) / 63.0, float(v & 31) / 31.0, 1.0)
+          : f == 2 ? vec4(vec3(float(v >> 11), float(v >> 6 & 31), float(v >> 1 & 31)) / 31.0, float(v & 1))
+                   : vec4(float(v >> 12), float(v >> 8 & 15), float(v >> 4 & 15), float(v & 15)) / 15.0;
+    }
     salida = c;
 #endif
 }
@@ -178,7 +188,11 @@ void BlitHelper::PuchiRecolocar(Surface& source, Surface& dest, u32 desde, u32 h
     PuchiUniforme(programa, "medidaD", static_cast<float>(dest.width), static_cast<float>(dest.height));
     PuchiUniforme(programa, "medidaO", static_cast<float>(source.width), static_cast<float>(source.height));
     PuchiUniforme(programa, "escalas", dest.res_scale.Veces(), source.res_scale.Veces());
-    PuchiUniforme(programa, "tramo", static_cast<float>((desde - dest.addr) / 4), static_cast<float>((hasta - dest.addr) / 4));
+    using VideoCore::PixelFormat;
+    const u32 bytes = dest.GetFormatBpp() / 8;
+    const float formato = dest.pixel_format == PixelFormat::RGB565 ? 1.f : dest.pixel_format == PixelFormat::RGB5A1 ? 2.f : dest.pixel_format == PixelFormat::RGBA4 ? 3.f : 0.f;
+    PuchiUniforme(programa, "formato", formato, 0.f);
+    PuchiUniforme(programa, "tramo", static_cast<float>((desde - dest.addr) / bytes), static_cast<float>((hasta - dest.addr) / bytes));
     PuchiUniforme(programa, "salto", salto, 0.f);
     glDrawArrays(GL_TRIANGLES, 0, 3);
     if (fondo) {

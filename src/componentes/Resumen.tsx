@@ -2,19 +2,23 @@
  * «Resumen» de Estadísticas (v0.178.0, pedido por el usuario): un mes o un año natural con las horas jugadas, los juegos
  * terminados y los abandonados con su nota, y a qué se ha jugado. Los cálculos, en `src/lib/resumen.ts`.
  */
-import { ChevronLeft, ChevronRight, CircleOff, Gamepad2, Star, Trophy } from 'lucide-react'
+import { ChevronLeft, ChevronRight, CircleOff, Gamepad2, Share, Star, Trophy } from 'lucide-react'
 import { useMemo, useState } from 'react'
 import type { DatosCritica, EntradaDiario, Juego, JuegoFuera } from '../lib/almacen'
 import { NOMBRE_ESTADO } from '../lib/biblioteca'
 import { textoMedia, textoNota } from '../lib/diario'
 import { duracion, duracionCorta, juegosDeColumna, type SesionJuego } from '../lib/estadisticas'
+import { compartirFichero } from '../lib/copias'
 import { plural } from '../lib/formato'
+import { dibujarResumen, repartir } from '../lib/imagenResumen'
+import { EN_ORDENADOR } from '../lib/ordenador'
+import { registrar } from '../lib/registro'
 import { conFuera, esDeFuera, lugarDe } from '../lib/fuera'
 import { entre, limites, mismoTramo, moverTramo, nombreCorto, nombreTramo, primerTramo, resumir, tramoDe, type JuegoAcabado, type ResumenTramo, type Tramo } from '../lib/resumen'
 import { FilaAcabado, HojaNota, nombreConsola, tiempo } from './Diario'
 import { HojaFuera } from './Fuera'
 import { Cifra, FilaBarra, GraficoColumnas, Miniatura, Tarjeta } from './Graficos'
-import { Segmentado } from './Interfaz'
+import { Segmentado, useInterfaz } from './Interfaz'
 
 const TIPOS: [Tramo['tipo'], string][] = [
   ['mes', 'Por mes'],
@@ -64,6 +68,27 @@ export function Resumen({ sesiones, juegos, diario: deLaApp, fuera, critica, car
   const enBiblioteca = useMemo(() => new Set(juegos.map((j) => j.id)), [juegos])
   const primero = primerTramo(sesiones, diario, tramo.tipo)
   const entrada = abierta ? (deLaApp.find((e) => e.id === abierta) ?? null) : null
+
+  // La imagen se prepara con un toque y, si Safari ya no deja abrir la hoja, se comparte con otro
+  const { avisar } = useInterfaz()
+  const [dibujando, setDibujando] = useState(false)
+  const compartir = async () => {
+    setDibujando(true)
+    try {
+      const imagen = await dibujarResumen(repartir(r, tramo), caratulas)
+      const nombre = `Mis juegos, ${nombreTramo(tramo).toLowerCase()}.png`
+      const mandar = (otra: boolean) => compartirFichero(imagen, nombre, 'image/png', { sinPermiso: otra })
+      const que = await mandar(true)
+      if (que === 'sin-permiso') avisar('Imagen preparada', { texto: 'Compartir', fn: () => void mandar(false) })
+      else if (que === 'descargado') avisar('Imagen descargada')
+      registrar('info', 'Resumen como imagen', { tipo: tramo.tipo, que, kb: Math.round(imagen.size / 1024) })
+    } catch (e) {
+      registrar('error', 'Sin imagen del resumen', (e as Error).message)
+      avisar('No se ha podido preparar la imagen')
+    } finally {
+      setDibujando(false)
+    }
+  }
 
   const ir = (t: Tramo) => {
     setTodos(false)
@@ -127,6 +152,16 @@ export function Resumen({ sesiones, juegos, diario: deLaApp, fuera, critica, car
             <p className="mb-5 px-1 texto-15 text-zinc-500" data-testid="mejor-resumen">
               El mejor: <span className="font-semibold text-black dark:text-white">{r.mejor.entrada.nombre}</span>, con un {textoNota(r.mejor.entrada.nota ?? 0)}.
             </p>
+          )}
+
+          {/* En la consola no hay con quién compartirla */}
+          {!EN_ORDENADOR && (
+            <div className="lista mb-5">
+              <button className="fila text-acento disabled:opacity-40 dark:text-acento-oscuro" disabled={dibujando} onClick={() => void compartir()}>
+                <Share size={20} />
+                <span className="flex-1">{dibujando ? 'Preparando la imagen…' : 'Compartir como imagen'}</span>
+              </button>
+            </div>
           )}
 
           {acabados('Terminados', r.terminados, 'terminados-resumen')}

@@ -1,5 +1,15 @@
 # Cambios
 
+## 0.229.0 (02/01/2027)
+
+Cuatro ideas aprobadas por el usuario el 1/1 y lo que enseñó su registro de Super Smash Bros. (3DS).
+
+- **«¿A qué juego ahora?»** (`src/lib/queJuego.ts`, `QueJuego.tsx`), junto a «Seguir jugando» y, en la vista de consola, arriba: según el rato que hay y si se tiene el mando, propone un juego con sus porqués (a medias, el plan del mes, ratos sueltos, lo que le falta, cómo va sin mando). «Otro» pasa al siguiente.
+- **Volver a un juego olvidado** (`Olvidado.tsx`): si hace dos semanas o más que no se abre y tiene notas, antes de jugar salen las notas y lo jugado.
+- **El resumen de un mes o de un año como imagen** (`imagenResumen.ts`): horas, terminados con su carátula y su nota, y lo más jugado. Se dibuja en el iPhone y sale por la hoja de compartir.
+- **Listas propias** (`listas.ts`, `Listas.tsx`, almacén `listas`, IndexedDB versión 10): desde las opciones de un juego; filtran cada biblioteca y «Todos los juegos». Viajan en la copia y al sincronizar, sin subir el formato. De cada juego se guarda cuándo se puso o se quitó, así que al juntar dos aparatos manda lo último de cada uno.
+- **Nintendo 3DS, menos esperas a la tarjeta gráfica**: lo dibujado en 32 bits que el juego vuelve a usar como imagen de 16 (RGB565, RGB5A1 y RGBA4) se pasa también dentro de la tarjeta gráfica (`PuchiRecolocar`), y una prueba de profundidad que pasan todos los puntos ya no pone la imagen de profundidad. Con un programa propio (`prueba-3ds-mitad.3ds`), de 38 lecturas en 40 imágenes a ninguna; la imagen es idéntica a x1 y, a x1,5, cambian unos 120 puntos de los bordes. Sin medir en el iPhone.
+
 ## 0.228.0 (02/01/2027)
 
 Revisión independiente del primer día con la ROG Ally: instalar, abrir un juego de cada consola, suspender, cambiar de pantalla y de mando y seguir la partida en el iPhone. Doce fallos, once corregidos, cada uno con su prueba donde se puede.

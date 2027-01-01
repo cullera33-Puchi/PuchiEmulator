@@ -8248,6 +8248,9 @@ test('mando Bluetooth: moverse por el inicio, la biblioteca y los ajustes, y abr
   await expect.poll(() => marcado(page)).toMatch(/^Game Boy Advance, 1 juego/)
   for (let i = 0; i < 6 && !(await marcado(page)).startsWith('Seguir jugando'); i++) await boton(C_ARRIBA)
   expect(await marcado(page)).toBe('Seguir jugando a prueba')
+  // El enlace a las propuestas queda de camino (v0.229.0)
+  await boton(C_ARRIBA)
+  expect(await marcado(page)).toBe('¿A qué juego ahora?')
   await boton(C_ARRIBA)
   for (let i = 0; i < 5 && (await marcado(page)) !== 'Ajustes'; i++) await boton(C_DER)
   expect(await marcado(page)).toBe('Ajustes')
@@ -12673,41 +12676,42 @@ test('Nintendo 3DS: la segunda pantalla con su resolución, sin perder puntos y 
   expect(await page.evaluate(() => localStorage.getItem('puchiemulator-registro') ?? '')).not.toContain('El emulador ha fallado')
 })
 
-test('Nintendo 3DS: la memoria que comparten dos imágenes no hace esperar a la tarjeta gráfica (v0.221.0)', async ({ page, browserName }) => {
-  test.skip(browserName === 'webkit', SIN_WEBGL_HILO)
-  test.setTimeout(120_000)
-  await page.addInitScript(() => {
-    const a = JSON.parse(localStorage.getItem('puchiemulator-ajustes') ?? '{}')
-    localStorage.setItem('puchiemulator-ajustes', JSON.stringify({ ...a, resolucion3ds: '1' }))
-  })
-  await page.goto('/')
-  await selector(page).setInputFiles(rom('prueba-3ds-comparte.3ds'))
-  await expect(page.getByText('Juego añadido a Nintendo 3DS')).toBeVisible({ timeout: 20_000 })
-  await entrar(page, 'Nintendo 3DS')
-  await page.getByRole('button', { name: /^prueba-3ds-comparte, Nintendo 3DS/ }).first().click()
-  await expect(page.getByText('Cargando…')).toBeHidden({ timeout: 60_000 })
-  const medidas = async () => (await deRegistro(page, 'Rendimiento')).map((r) => r.detalle as Record<string, unknown>)
-  await expect.poll(async () => Math.max(0, ...(await medidas()).map((d) => Number(d?.recolocadas ?? 0))), { timeout: 60_000 }).toBeGreaterThan(20)
-  expect((await medidas()).filter((d) => d?.lecturas)).toEqual([])
-  expect((await deRegistro(page, 'Juego abierto'))[0].new3ds).toBe(false)
-  // Abajo, el fondo de la imagen que comparte la memoria, y encima lo que dejó la profundidad de arriba
-  const colores = () =>
-    page.getByTestId('pantalla').evaluate((c: HTMLCanvasElement) => {
-      const t = document.createElement('canvas')
-      t.width = c.width
-      t.height = c.height
-      const g = t.getContext('2d')!
-      g.drawImage(c, 0, 0)
-      return [0, 1].map((k) => {
-        const d = g.getImageData(c.width * 0.15, (c.height / 2) * k + 4, c.width * 0.7, c.height / 2 - 8).data
-        const vistos = new Set<number>()
-        for (let i = 0; i < d.length; i += 4) vistos.add((d[i] >> 4) * 256 + (d[i + 1] >> 4) * 16 + (d[i + 2] >> 4))
-        return vistos.size > 20
-      })
+for (const [juego, de16] of [['prueba-3ds-comparte', false], ['prueba-3ds-mitad', true]] as const)
+  test(`Nintendo 3DS: la memoria que comparten dos imágenes${de16 ? ', una de 16 bits,' : ''} no hace esperar a la tarjeta gráfica (${de16 ? 'v0.229.0' : 'v0.221.0'})`, async ({ page, browserName }) => {
+    test.skip(browserName === 'webkit', SIN_WEBGL_HILO)
+    test.setTimeout(120_000)
+    await page.addInitScript(() => {
+      const a = JSON.parse(localStorage.getItem('puchiemulator-ajustes') ?? '{}')
+      localStorage.setItem('puchiemulator-ajustes', JSON.stringify({ ...a, resolucion3ds: '1' }))
     })
-  await expect.poll(colores, { timeout: 20_000 }).toEqual([true, true])
-  expect(await page.evaluate(() => localStorage.getItem('puchiemulator-registro') ?? '')).not.toContain('El emulador ha fallado')
-})
+    await page.goto('/')
+    await selector(page).setInputFiles(rom(`${juego}.3ds`))
+    await expect(page.getByText('Juego añadido a Nintendo 3DS')).toBeVisible({ timeout: 20_000 })
+    await entrar(page, 'Nintendo 3DS')
+    await page.getByRole('button', { name: new RegExp(`^${juego}, Nintendo 3DS`) }).first().click()
+    await expect(page.getByText('Cargando…')).toBeHidden({ timeout: 60_000 })
+    const medidas = async () => (await deRegistro(page, 'Rendimiento')).map((r) => r.detalle as Record<string, unknown>)
+    await expect.poll(async () => Math.max(0, ...(await medidas()).map((d) => Number(d?.recolocadas ?? 0))), { timeout: 60_000 }).toBeGreaterThan(20)
+    expect((await medidas()).filter((d) => d?.lecturas)).toEqual([])
+    expect((await deRegistro(page, 'Juego abierto'))[0].new3ds).toBe(false)
+    // Abajo, el fondo de la imagen que comparte la memoria, y encima lo que dejó la profundidad de arriba
+    const colores = () =>
+      page.getByTestId('pantalla').evaluate((c: HTMLCanvasElement) => {
+        const t = document.createElement('canvas')
+        t.width = c.width
+        t.height = c.height
+        const g = t.getContext('2d')!
+        g.drawImage(c, 0, 0)
+        return [0, 1].map((k) => {
+          const d = g.getImageData(c.width * 0.15, (c.height / 2) * k + 4, c.width * 0.7, c.height / 2 - 8).data
+          const vistos = new Set<number>()
+          for (let i = 0; i < d.length; i += 4) vistos.add((d[i] >> 4) * 256 + (d[i + 1] >> 4) * 16 + (d[i + 2] >> 4))
+          return vistos.size > 20
+        })
+      })
+    await expect.poll(colores, { timeout: 20_000 }).toEqual([true, true])
+    expect(await page.evaluate(() => localStorage.getItem('puchiemulator-registro') ?? '')).not.toContain('El emulador ha fallado')
+  })
 
 test('Nintendo 3DS: ni la imagen del ojo derecho ni, con «Ahorrar batería», la mitad de las imágenes se dibujan (v0.198.0)', async ({ page, browserName }) => {
   test.skip(browserName === 'webkit', SIN_WEBGL_HILO)
@@ -13184,4 +13188,144 @@ test('Panorámico: en PlayStation 2 solo está el del juego, y el forzado elegid
   await page.getByRole('button', { name: 'Volver al menú' }).click()
   await page.getByRole('button', { name: 'Seguir jugando' }).click()
   await expect.poll(() => proporcionImagen(page)).toBeCloseTo(16 / 9, 1)
+})
+
+test('a qué juego ahora, las notas de uno olvidado y las listas (v0.229.0)', async ({ page }, info) => {
+  await page.goto('/')
+  const otra = Buffer.from(readFileSync(rom('prueba.gba')))
+  otra[otra.length - 1] ^= 0xff
+  const tipo = 'application/octet-stream'
+  await selector(page).setInputFiles([
+    { name: 'Espada antigua.gba', mimeType: tipo, buffer: readFileSync(rom('prueba.gba')) },
+    { name: 'Carreras.gba', mimeType: tipo, buffer: otra },
+  ])
+  await expect(page.getByText(/añadidos/i)).toBeVisible()
+  // Uno a medias desde hace 40 días, con una nota y tres horas
+  await page.evaluate(async () => {
+    const H = 3_600_000
+    const hace = Date.now() - 40 * 24 * H
+    const bd = await new Promise<IDBDatabase>((r) => { const p = indexedDB.open('puchiemulator'); p.onsuccess = () => r(p.result) })
+    const tx = bd.transaction(['juegos', 'notas', 'sesiones'], 'readwrite')
+    const leer = tx.objectStore('juegos').getAll()
+    leer.onsuccess = () => {
+      const j = leer.result.find((x) => x.nombre === 'Espada antigua')
+      tx.objectStore('juegos').put({ ...j, estado: 'jugando', ultimaVez: hace })
+      tx.objectStore('notas').put({ id: j.id, texto: 'Falta la llave del templo.\nVolver al pueblo del norte', fecha: hace })
+      tx.objectStore('sesiones').add({ juegoId: j.id, nombre: j.nombre, sistema: 'gba', inicio: hace - 2 * H, fin: hace, ms: 2 * H })
+      tx.objectStore('sesiones').add({ juegoId: j.id, nombre: j.nombre, sistema: 'gba', inicio: hace - 30 * H, fin: hace - 29 * H, ms: H })
+    }
+    await new Promise((r) => (tx.oncomplete = r))
+    bd.close()
+  })
+  await page.reload()
+  await page.getByRole('button', { name: '¿A qué juego ahora?' }).click()
+  const hoja = page.getByTestId('que-juego')
+  const propuesta = hoja.getByTestId('propuesta')
+  await expect(propuesta).toContainText('Espada antigua')
+  await expect(propuesta).toContainText('Lo dejaste a medias hace 5 semanas')
+  await expect(propuesta).toContainText('3 h jugado')
+  await page.waitForTimeout(400)
+  await page.screenshot({ path: info.outputPath('que-juego.png') })
+  await hoja.getByRole('button', { name: 'Otro' }).click()
+  await expect(propuesta).toContainText('Carreras')
+  await expect(propuesta).toContainText('Aún no lo has probado')
+  await hoja.getByRole('button', { name: 'Otro' }).click()
+
+  // Al abrirlo, lo que se apuntó; y después, el juego
+  await hoja.getByRole('button', { name: 'Jugar', exact: true }).click()
+  const olvidado = page.getByTestId('olvidado')
+  await expect(olvidado).toContainText('Hace 5 semanas que no juegas. Llevas 3 h')
+  await expect(olvidado).toContainText('Falta la llave del templo')
+  await expect(page.locator('.juego')).toHaveCount(0)
+  await page.waitForTimeout(400)
+  await page.screenshot({ path: info.outputPath('olvidado.png') })
+  await olvidado.getByRole('button', { name: 'Jugar' }).click()
+  await expect(page.locator('.juego')).toBeVisible()
+  await expect(page.getByText('Cargando…')).toBeHidden()
+
+  // Ya no está olvidado: se abre sin más
+  await page.goto('/')
+  await entrar(page, 'Game Boy Advance')
+  const biblioteca = page.getByTestId('biblioteca')
+  await biblioteca.getByRole('button', { name: 'Espada antigua, Game Boy Advance' }).click()
+  await expect(page.locator('.juego')).toBeVisible()
+  await expect(olvidado).toHaveCount(0)
+  await page.goto('/')
+  await entrar(page, 'Game Boy Advance')
+  await expect(page.getByTestId('listas')).toHaveCount(0)
+
+  // Una lista nueva desde las opciones del juego; filtra la biblioteca
+  await page.getByRole('button', { name: 'Opciones de Carreras', exact: true }).click()
+  await page.getByRole('button', { name: 'Añadir a una lista' }).click()
+  await page.getByRole('textbox', { name: 'Nombre de la lista' }).fill('Para el verano')
+  await page.getByRole('button', { name: 'Crear' }).click()
+  await expect(page.getByTestId('listas-del-juego').getByRole('checkbox', { name: /Para el verano/ })).toHaveAttribute('aria-checked', 'true')
+  await page.waitForTimeout(400)
+  await page.screenshot({ path: info.outputPath('listas-juego.png') })
+  await cerrarHoja(page)
+  const chip = page.getByTestId('listas').getByRole('button', { name: /Para el verano/ })
+  await chip.click()
+  await expect(chip).toHaveAttribute('aria-pressed', 'true')
+  await expect(biblioteca.getByRole('button', { name: /Game Boy Advance$/ })).toHaveCount(1)
+  await page.screenshot({ path: info.outputPath('lista-biblioteca.png') })
+
+  // Se le añade el otro, se cambia de nombre y se borra con vuelta atrás
+  await page.getByRole('button', { name: 'Cambiar la lista' }).click()
+  await page.locator('.hoja-capa').getByRole('button', { name: 'Añadir juegos' }).click()
+  await page.getByTestId('elegir-juegos').getByText('Espada antigua').click()
+  await page.getByRole('button', { name: 'Añadir 1 juego' }).click()
+  const cambiar = page.getByTestId('cambiar-lista')
+  await expect(cambiar).toContainText('Espada antigua')
+  await page.waitForTimeout(400)
+  await page.screenshot({ path: info.outputPath('cambiar-lista.png') })
+  await cambiar.getByRole('textbox').fill('Cortos')
+  await cambiar.getByRole('button', { name: 'Cambiar', exact: true }).click()
+  await expect(page.getByTestId('listas').getByRole('button', { name: /Cortos\s*2/ })).toBeVisible()
+  await cambiar.getByRole('button', { name: 'Borrar la lista' }).click()
+  // La hoja no hace caso a un toque justo al salir
+  await page.waitForTimeout(600)
+  await page.getByRole('button', { name: 'Borrar', exact: true }).click()
+  await expect(page.getByTestId('listas')).toHaveCount(0)
+  await expect(biblioteca.getByRole('button', { name: /Game Boy Advance$/ })).toHaveCount(2)
+  await page.getByRole('button', { name: 'Deshacer' }).click()
+  await expect(page.getByTestId('listas').getByRole('button', { name: /Cortos\s*2/ })).toBeVisible()
+})
+
+test('el resumen del año como imagen (v0.229.0)', async ({ page }, info) => {
+  await page.goto('/')
+  await anadir(page, 'prueba.gba')
+  await page.evaluate(async () => {
+    const H = 3_600_000
+    const enero = new Date(new Date().getFullYear(), 0, 1).getTime()
+    const lienzo = document.createElement('canvas')
+    lienzo.width = 300
+    lienzo.height = 400
+    const g = lienzo.getContext('2d')!
+    g.fillStyle = '#0a84ff'
+    g.fillRect(0, 0, 300, 400)
+    const datos = await (await new Promise<Blob>((r) => lienzo.toBlob((b) => r(b!), 'image/png'))).arrayBuffer()
+    const bd = await new Promise<IDBDatabase>((r) => { const p = indexedDB.open('puchiemulator'); p.onsuccess = () => r(p.result) })
+    const tx = bd.transaction(['sesiones', 'diario', 'caratulas'], 'readwrite')
+    for (let i = 1; i <= 8; i++) {
+      const nombre = i === 2 ? 'La leyenda del caballero de la espada perdida' : `Juego ${i}`
+      tx.objectStore('sesiones').add({ juegoId: `j${i}`, nombre, sistema: 'ps2', inicio: enero, fin: enero + H, ms: i * H })
+      tx.objectStore('diario').put({ id: `j${i}`, nombre, sistema: 'ps2', estado: 'terminado', fecha: enero + 1000, ...(i < 5 ? { nota: 9 - i / 4 } : {}) })
+      if (i % 2) tx.objectStore('caratulas').put({ id: `j${i}`, datos, origen: 'propia', fecha: 1 })
+    }
+    await new Promise((r) => (tx.oncomplete = r))
+    bd.close()
+  })
+  await page.goto('/')
+  await page.getByRole('button', { name: /Estadísticas/ }).click()
+  await page.getByRole('radio', { name: 'Resumen' }).click()
+  await page.getByRole('radio', { name: 'Por año' }).click()
+  await expect(page.getByTestId('terminados-resumen')).toBeVisible()
+  // Sin hoja de compartir en el ordenador de pruebas, se descarga
+  const bajada = page.waitForEvent('download')
+  await page.getByRole('button', { name: 'Compartir como imagen' }).click()
+  const fichero = await bajada
+  expect(fichero.suggestedFilename()).toBe(`Mis juegos, ${new Date().getFullYear()}.png`)
+  await fichero.saveAs(info.outputPath('resumen.png'))
+  const png = readFileSync(info.outputPath('resumen.png'))
+  expect([png.readUInt32BE(16), png.readUInt32BE(20)]).toEqual([1080, 1920])
 })

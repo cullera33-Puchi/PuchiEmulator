@@ -3,7 +3,7 @@
  * estados, favorito, notas, estado, carátula, nombre, partida en un fichero y quitarlo. Se abren al mantener
  * pulsada su carátula en el inicio o en la biblioteca, con «…» o con X o Y en el mando.
  */
-import { CalendarPlus, Check, ChevronRight, NotebookPen, Play, Star, Trash2 } from 'lucide-react'
+import { CalendarPlus, Check, ChevronRight, ListPlus, NotebookPen, Play, Star, Trash2 } from 'lucide-react'
 import { useEffect, useRef, useState, type ReactElement } from 'react'
 import { altavoz } from '../emulador/audio'
 import { leerAjustes } from '../lib/ajustes'
@@ -22,6 +22,7 @@ import {
   leerDiario,
   leerNota,
   leerPartida,
+  listarListas,
   listarSesiones,
   pesoDeMas,
   resumenEstados,
@@ -41,6 +42,7 @@ import { anadirAlPlan, sitioEnElPlan } from '../lib/enElPlan'
 import { duracion, porJuego } from '../lib/estadisticas'
 import { cuando, cuandoCorto, plural, tamano } from '../lib/formato'
 import { avisoTamano, extensionPartida, nombreFicheroPartida, partidaEnCarpeta, problemaPartida } from '../lib/partidaFichero'
+import { enLista, vivas } from '../lib/listas'
 import { registrar } from '../lib/registro'
 import { crearCopia } from '../lib/seguridad'
 import { SISTEMAS, soloOrdenador } from '../lib/sistemas'
@@ -54,6 +56,7 @@ import { JugarEnOrdenador, OpcionesEnOrdenador } from './Ordenador'
 import { EN_ORDENADOR } from '../lib/ordenador'
 import { Hoja, Interruptor, useInterfaz } from './Interfaz'
 import { HojaNota } from './Diario'
+import { HojaListasDe } from './Listas'
 import { EditorNotas } from './Notas'
 import { useTexturasHd } from './TexturasHd'
 import { useTraduccion } from './Traduccion'
@@ -74,6 +77,8 @@ interface Detalle {
   imagen?: string
   /** El plan que se ofrece y si ya está en él (v0.207.0) */
   enPlan: { ano: number; esta: boolean; suelto?: boolean }
+  /** Los nombres de las listas en las que está (v0.229.0) */
+  listas: string[]
   /** Los estados guardados por el usuario, sin sus datos (v0.86.0): el rápido y las ranuras */
   estados: ResumenEstado[]
 }
@@ -96,6 +101,7 @@ export function useOpcionesJuego({ alJugar, alCambiar }: Opciones): { abrir: (ju
   const enEstados = verEstados && (borrando || !!detalle?.estados.length)
   const [notasDe, setNotasDe] = useState<Juego | null>(null)
   const [puntuando, setPuntuando] = useState<EntradaDiario | null>(null)
+  const [listasDe, setListasDe] = useState<Juego | null>(null)
   const [eligiendoCaratula, setEligiendoCaratula] = useState<Juego | null>(null)
 
   const jugar = (j: Juego, reanudar: boolean, cargar?: Ranura) => {
@@ -106,7 +112,7 @@ export function useOpcionesJuego({ alJugar, alCambiar }: Opciones): { abrir: (ju
   }
 
   const abrirDetalle = async (juego: Juego) => {
-    const [p, estados, c, n, sesiones, diario, critica, enPlan] = await Promise.all([leerPartida(juego.id), resumenEstados(juego.id), leerCaratula(juego.id), leerNota(juego.id), listarSesiones(), leerDiario(juego.id), leerCritica(juego.id), sitioEnElPlan(juego.id)])
+    const [p, estados, c, n, sesiones, diario, critica, enPlan, listas] = await Promise.all([leerPartida(juego.id), resumenEstados(juego.id), leerCaratula(juego.id), leerNota(juego.id), listarSesiones(), leerDiario(juego.id), leerCritica(juego.id), sitioEnElPlan(juego.id), listarListas()])
     const t = porJuego(sesiones.filter((s) => s.juegoId === juego.id))[0]
     setVerEstados(false)
     setBorrando(false)
@@ -120,6 +126,7 @@ export function useOpcionesJuego({ alJugar, alCambiar }: Opciones): { abrir: (ju
       diario,
       critica,
       enPlan,
+      listas: vivas(listas).filter((l) => enLista(l, juego.id)).map((l) => l.nombre),
       imagen: c && URL.createObjectURL(new Blob([c.datos], { type: 'image/jpeg' })),
       // Los que se pueden abrir desde aquí; el de seguir donde se dejó ya es «Seguir donde lo dejé»
       estados: elegibles(estados),
@@ -361,6 +368,21 @@ export function useOpcionesJuego({ alJugar, alCambiar }: Opciones): { abrir: (ju
               <button className="fila text-acento disabled:text-zinc-500 dark:text-acento-oscuro dark:disabled:text-zinc-500" disabled={detalle.enPlan.esta} onClick={() => void alPlan(detalle.juego, detalle.enPlan.ano)}>
                 <CalendarPlus size={20} />
                 <span className="flex-1">{detalle.enPlan.suelto ? `En ratos sueltos de ${detalle.enPlan.ano}` : detalle.enPlan.esta ? `En el plan de ${detalle.enPlan.ano}` : `Añadir al plan de ${detalle.enPlan.ano}`}</span>
+              </button>
+              <div className="separador" />
+              <button
+                className="fila"
+                onClick={() => {
+                  setListasDe(detalle.juego)
+                  setDetalle(null)
+                }}
+              >
+                <ListPlus size={20} className="text-acento dark:text-acento-oscuro" />
+                <span className="min-w-0 flex-1">
+                  <span className="block text-acento dark:text-acento-oscuro">{detalle.listas.length ? 'Listas' : 'Añadir a una lista'}</span>
+                  {detalle.listas.length > 0 && <span className="block truncate texto-13 text-zinc-500">{detalle.listas.join(', ')}</span>}
+                </span>
+                <ChevronRight size={18} className="text-zinc-400" />
               </button>
             </div>
 
@@ -608,6 +630,7 @@ export function useOpcionesJuego({ alJugar, alCambiar }: Opciones): { abrir: (ju
       </Hoja>
 
       <HojaNota entrada={puntuando} enBiblioteca alCerrar={() => setPuntuando(null)} alCambiar={alCambiar} />
+      <HojaListasDe juego={listasDe} alCerrar={() => setListasDe(null)} alCambiar={alCambiar} />
 
       {/* Solo con la hoja abierta: las opciones están montadas en el inicio y en la biblioteca a la vez */}
       {detalle && <input ref={selectorPartida} type="file" className="hidden" data-testid="selector-partida" onChange={(e) => void importarPartida(e.target.files?.[0])} />}

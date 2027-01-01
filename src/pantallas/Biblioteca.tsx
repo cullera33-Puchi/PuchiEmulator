@@ -12,6 +12,8 @@ import { ArrowUpDown, Check, ChevronLeft, ChevronRight, Ellipsis, Gamepad2, Imag
 import { useCallback, useDeferredValue, useEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { DatosCortos } from '../componentes/Critica'
+import { HojaLista, useListas } from '../componentes/Listas'
+import { enLista as enLaLista, juegosDe } from '../lib/listas'
 import { useAnadirJuegos } from '../componentes/AnadirJuegos'
 import { useFavoritoConMando } from '../componentes/favoritoMando'
 import { usePulsacionLarga, useVolverDeslizando } from '../componentes/gestos'
@@ -39,6 +41,8 @@ const TODAS = { nombre: 'ninguna consola', titulo: 'Todos los juegos', sistemas:
 
 /** Lo elegido en «Todos los juegos» se queda mientras la app está abierta: al salir de un juego se sigue eligiendo */
 let filtroDeTodas: FiltroCritica = {}
+/** La lista que se está viendo (v0.229.0), también al pasar de una consola a otra */
+let listaVista: string | null = null
 
 interface Props {
   consola: QueBiblioteca
@@ -177,6 +181,9 @@ export function Biblioteca({ consola, alJugar, alVolver, alCambiarConsola }: Pro
   const [deCritica, setDeCritica] = useState<FiltroCritica>(consola === 'todas' ? filtroDeTodas : {})
   const { ordenBiblioteca: orden, ordenInverso, vistaBiblioteca } = useAjustes()
   const [ordenando, setOrdenando] = useState(false)
+  const [listas, leerListas] = useListas()
+  const [deLista, setDeLista] = useState<string | null>(listaVista)
+  const [cambiandoLista, setCambiandoLista] = useState(false)
   const enLista = vistaBiblioteca === 'lista'
   const pantalla = useRef<HTMLDivElement>(null)
   const vistaMando = useVistaMando()
@@ -203,8 +210,9 @@ export function Biblioteca({ consola, alJugar, alVolver, alCambiarConsola }: Pro
     setConEstado(new Set(lista.filter((_, i) => estados[i]).map((j) => j.id)))
     setCaratulas(imagenes)
     setJuegos(lista)
+    void leerListas()
     if (!todas && (info.sistemas.includes('psx') || info.sistemas.includes('gc'))) setSueltos(buscarDiscosSueltos(await conNumerosGc(lista), await juegosJugados(lista)))
-  }, [info, todas])
+  }, [info, todas, leerListas])
 
   const juntarSueltos = async () => {
     const resumen = sueltos.map((g) => `${g.nombre}: ${g.sueltos.length === 1 ? 'un disco' : `${g.sueltos.length} discos`}`).join('; ')
@@ -270,7 +278,14 @@ export function Biblioteca({ consola, alJugar, alVolver, alCambiarConsola }: Pro
   const hayMias = !!juegos?.some((j) => notas.has(j.id))
   const filtroPuesto: FiltroCritica = { ...(hayCritica ? { ...deCritica, mia: undefined, tactil: undefined } : {}), ...(hayTactil && deCritica.tactil ? { tactil: deCritica.tactil } : {}), ...(hayMias && deCritica.mia ? { mia: deCritica.mia } : {}) }
   const textoFiltro = [filtroPuesto.tactil ? `sin mando, ${TACTILES.find(([n]) => n === filtroPuesto.tactil)?.[1].toLowerCase()}` : '', filtroPuesto.mia ? `mi nota ${filtroPuesto.mia} o más` : '', filtroPuesto.minima ? `Metacritic ${filtroPuesto.minima} o más` : '', filtroPuesto.impacto ? `impacto ${filtroPuesto.impacto}${filtroPuesto.impacto < 5 ? ' o más' : ''}` : '', TRAMOS.find((t) => t.tramo === filtroPuesto.tramo)?.nombre ?? ''].filter(Boolean).join(', ')
-  const preparada = juegos ? prepararBiblioteca(juegos, { critica, filtro: filtroPuesto, texto: textoDiferido, orden, inverso: ordenInverso, estado: filtro, notas, tiempos: new Map([...tiempos].map(([id, t]) => [id, t.ms])) }) : null
+  // Las que tienen algún juego de esta biblioteca; en «Todos los juegos», también las vacías, para poder llenarlas
+  const suyas = listas.flatMap((l) => {
+    const n = juegos?.filter((j) => enLaLista(l, j.id)).length ?? 0
+    return n || todas ? [{ l, n }] : []
+  })
+  const lista = suyas.find((x) => x.l.id === deLista)?.l
+  const verLista = (id: string | null) => setDeLista((listaVista = id))
+  const preparada = juegos ? prepararBiblioteca(lista ? juegos.filter((j) => enLaLista(lista, j.id)) : juegos, { critica, filtro: filtroPuesto, texto: textoDiferido, orden, inverso: ordenInverso, estado: filtro, notas, tiempos: new Map([...tiempos].map(([id, t]) => [id, t.ms])) }) : null
   // En la vista de consola, los favoritos van los primeros sin apartado propio: en horizontal ocupaba media pantalla (v0.95.0)
   const vista = preparada && vistaMando ? { favoritos: [], resto: [...preparada.favoritos, ...preparada.resto] } : preparada
   const ficha = (j: Juego) => (
@@ -425,6 +440,26 @@ export function Biblioteca({ consola, alJugar, alVolver, alCambiarConsola }: Pro
                   ))}
               </div>
             )}
+            {suyas.length > 0 && (
+              <div className={vistaMando ? 'sin-barra flex min-w-0 gap-2 overflow-x-auto' : '-mx-4 flex gap-2 overflow-x-auto px-4 pb-1 [scrollbar-width:none]'} role="group" aria-label="Tus listas" data-testid="listas">
+                {suyas.map(({ l, n }) => (
+                  <button
+                    key={l.id}
+                    aria-pressed={lista === l}
+                    onClick={() => verLista(lista === l ? null : l.id)}
+                    className={`flex min-h-8 max-w-[70vw] shrink-0 items-center gap-1.5 rounded-full px-3.5 texto-14 font-medium ${lista === l ? 'bg-acento text-white dark:bg-acento-oscuro' : 'bg-white text-zinc-700 dark:bg-zinc-900 dark:text-zinc-300'}`}
+                  >
+                    <List size={15} className="shrink-0" aria-hidden />
+                    <span className="truncate">{l.nombre}</span> {n}
+                  </button>
+                ))}
+                {lista && (
+                  <button className="min-h-8 shrink-0 px-2 texto-14 font-medium text-acento dark:text-acento-oscuro" onClick={() => setCambiandoLista(true)}>
+                    Cambiar la lista
+                  </button>
+                )}
+              </div>
+            )}
           </div>
 
           {textoFiltro && (
@@ -457,7 +492,7 @@ export function Biblioteca({ consola, alJugar, alVolver, alCambiarConsola }: Pro
           </div>
           {!vista.favoritos.length && !vista.resto.length && (
             <p className="mt-10 text-center texto-15 text-zinc-500">
-              {textoFiltro ? 'Ningún juego cumple el filtro' : busqueda ? `Ningún juego coincide con «${busqueda}»` : `No hay juegos en «${filtro === 'todos' ? 'Todos' : NOMBRE_ESTADO[filtro]}»`}
+              {lista && !juegosDe(lista).length ? 'La lista está vacía' : textoFiltro ? 'Ningún juego cumple el filtro' : busqueda ? `Ningún juego coincide con «${busqueda}»` : `No hay juegos en «${filtro === 'todos' ? 'Todos' : NOMBRE_ESTADO[filtro]}»`}
             </p>
           )}
           {!busqueda && !vistaMando && <p className="pie-grupo mt-4 text-center">Toca un juego para seguir donde lo dejaste. Mantén pulsado para ver sus opciones.</p>}
@@ -539,6 +574,7 @@ export function Biblioteca({ consola, alJugar, alVolver, alCambiarConsola }: Pro
         </p>
       </Hoja>
       {texturasHd.elementos}
+      <HojaLista lista={cambiandoLista ? (lista ?? null) : null} juegos={juegos ?? []} caratulas={caratulas} alCerrar={() => setCambiandoLista(false)} alCambiar={recargar} alBorrar={() => (setCambiandoLista(false), verLista(null))} />
       {opciones.elementos}
     </div>
     </div>

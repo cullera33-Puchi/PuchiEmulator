@@ -6,13 +6,14 @@
 import { BotonSincronizar } from '../componentes/Sincronizar'
 import { EN_ORDENADOR } from '../lib/ordenador'
 import { direccionesDeCaratulas, direccionesLeidas } from '../lib/urlsCaratulas'
-import { BarChart3, ChevronRight, Ellipsis, Play, Plus, Search, Settings, ShieldCheck, X } from 'lucide-react'
+import { BarChart3, ChevronRight, Dices, Ellipsis, Play, Plus, Search, Settings, ShieldCheck, X } from 'lucide-react'
 import { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from 'react'
 import { useAnadirJuegos } from '../componentes/AnadirJuegos'
 import { DibujoConsola } from '../componentes/Consolas'
 import { BotonLargo } from '../componentes/BotonLargo'
 import { useJuegosCambiados } from '../componentes/JuegosEnNube'
 import { NubeJuego } from '../componentes/NubeJuego'
+import { HojaQueJuego } from '../componentes/QueJuego'
 import { useFavoritoConMando } from '../componentes/favoritoMando'
 import { Hoja, useInterfaz } from '../componentes/Interfaz'
 import { useOpcionesJuego } from '../componentes/OpcionesJuego'
@@ -79,6 +80,8 @@ export function Inicio({ activa = true, alEstadisticas, alAbrirConsola, alAbrirT
   const ultimo = recientes[0] ?? null
   const [fotos, setFotos] = useState<Map<string, string>>(direccionesLeidas)
   const [opciones, setOpciones] = useState<Consola | null>(null)
+  // «¿A qué juego ahora?» (v0.229.0)
+  const [proponiendo, setProponiendo] = useState(false)
   const [sesiones, setSesiones] = useState<SesionJuego[]>([])
   const [partidas, setPartidas] = useState(0)
   const ajustes = useAjustes()
@@ -231,6 +234,12 @@ export function Inicio({ activa = true, alEstadisticas, alAbrirConsola, alAbrirT
         <div className="-mr-2 flex items-center">
           {vistaMando && <Reloj />}
           <BotonSincronizar />
+          {/* En vertical va junto a «Seguir jugando», con su nombre */}
+          {vistaMando && !!juegos?.length && (
+            <button className="boton-icono" aria-label="¿A qué juego ahora?" onClick={() => setProponiendo(true)}>
+              <Dices size={22} />
+            </button>
+          )}
           <button className="boton-icono" aria-label="Estadísticas" onClick={alEstadisticas}>
             <BarChart3 size={22} />
           </button>
@@ -366,7 +375,12 @@ export function Inicio({ activa = true, alEstadisticas, alAbrirConsola, alAbrirT
 
       {!vistaMando && ultimo && (
         <>
-          <p className="cabecera-grupo">Seguir jugando</p>
+          <div className="flex items-baseline justify-between gap-3">
+            <p className="cabecera-grupo shrink-0">Seguir jugando</p>
+            <button className="boton-texto min-w-0 truncate py-1 texto-15" onClick={() => setProponiendo(true)}>
+              ¿A qué juego ahora?
+            </button>
+          </div>
           {/* Fila deslizable (v0.26.0): el último juego más grande, con su botón de jugar */}
           <div className="sin-barra -mx-4 -mt-1.5 mb-5 flex items-start snap-x snap-mandatory scroll-px-4 gap-3 overflow-x-auto px-4 pt-1.5 pb-1.5" data-testid="seguir-jugando" data-foco-inicial>
             <BotonLargo
@@ -494,6 +508,7 @@ export function Inicio({ activa = true, alEstadisticas, alAbrirConsola, alAbrirT
         </>
       )}
 
+      <HojaQueJuego abierta={proponiendo} alCerrar={() => setProponiendo(false)} alJugar={alJugar} />
       {opcionesJuego.elementos}
       <Hoja abierta={!!opciones} alCerrar={() => setOpciones(null)} titulo={opciones ? CONSOLAS_APP[opciones].nombre : undefined}>
         {opciones && (

@@ -15,6 +15,7 @@ import { cambiarAjustes, useAjustes } from './lib/ajustes'
 import { anotarModelo } from './lib/mandoFisico'
 import { useMandoEnLaApp } from './lib/navegarMando'
 import { registrar } from './lib/registro'
+import { HojaOlvidado, mirarOlvidado, pudoOlvidarse, type Olvidado } from './componentes/Olvidado'
 import { AnadirEnOrdenador, EmpezarEnOrdenador, JugarEnOrdenador, useOrdenador, useTamanoDePantalla, useVersionNueva } from './componentes/Ordenador'
 import { PuestaEnMarcha } from './componentes/PuestaEnMarcha'
 import { QuitadosAlli } from './componentes/QuitadosAlli'
@@ -271,7 +272,14 @@ function Pantallas() {
   useVersionNueva()
   useTamanoDePantalla()
   const cerrarAqui = useCallback(() => setAqui(null), [])
+  // Uno que lleva semanas sin tocarse, primero con lo que el usuario apuntó de él (v0.229.0)
+  const [olvidado, setOlvidado] = useState<Olvidado | null>(null)
   const jugar = (j: TipoJuego, reanudar: boolean, cargar?: Ranura) => {
+    const abrir = () => jugarYa(j, reanudar, cargar)
+    if (!pudoOlvidarse(j) || (!EN_ORDENADOR && soloOrdenador(j.sistema))) return abrir()
+    void mirarOlvidado(j, abrir).then((o) => (o ? setOlvidado(o) : abrir()), abrir)
+  }
+  const jugarYa = (j: TipoJuego, reanudar: boolean, cargar?: Ranura) => {
     // En el ordenador, en su emulador (v0.222.0)
     if (EN_ORDENADOR) return setAqui({ juego: j })
     if (soloOrdenador(j.sistema)) return avisar(`«${j.nombre}» se juega en el ordenador. Aquí tienes su ficha, sus horas y sus notas manteniéndolo pulsado`)
@@ -351,6 +359,7 @@ function Pantallas() {
           abrirJuego(j, reanudar, cargar)
         }}
       />
+      <HojaOlvidado de={olvidado} alCerrar={() => setOlvidado(null)} />
       <AyudaMando />
       <AvisoVersion visible={actual.tipo !== 'juego'} />
       <Sincronizador sinJuego={sinJuego} />

@@ -203,6 +203,17 @@ export interface JuegoPlan {
   cambiado: number
 }
 
+/** Una lista del usuario (v0.229.0). De cada juego, cuándo se puso o, en negativo, cuándo se quitó (`listas.ts`) */
+export interface ListaJuegos {
+  id: string
+  nombre: string
+  juegos: Record<string, number>
+  creada: number
+  /** El último cambio de nombre, o cuándo se borró */
+  cambiada: number
+  borrada?: true
+}
+
 export const entradaDiario = (j: Pick<Juego, 'id' | 'nombre' | 'sistema'>, estado: EntradaDiario['estado'], fecha: number, nota?: number): EntradaDiario => ({
   id: j.id,
   nombre: j.nombre,
@@ -304,9 +315,10 @@ interface Marca {
 /**
  * 1: juegos, roms, partidas y estados. 2: carátulas. 3: sesiones de juego (tiempo jugado). 4: notas. 5: trucos (v0.48.0).
  * 6: diario de terminados y abandonados, y «jugando» solo si lo marca el usuario (v0.153.0). 7: nota de la crítica y horas (v0.191.0).
- * 8: juegos de fuera de la app (v0.192.0). 9: plan de juegos de cada año (v0.207.0); lo demás no se toca.
+ * 8: juegos de fuera de la app (v0.192.0). 9: plan de juegos de cada año (v0.207.0).
+ * 10: listas del usuario (v0.229.0); lo demás no se toca.
  */
-const VERSION = 9
+const VERSION = 10
 
 /**
  * Al pasar a la versión 6, en la misma transacción que crea el diario: los juegos que estaban en «jugando» (lo estaban con
@@ -352,6 +364,7 @@ function abrirBase(nombre: NombreBase, copia = false): Promise<IDBDatabase> {
       if (!bd.objectStoreNames.contains('critica')) bd.createObjectStore('critica', { keyPath: 'id' })
       if (!bd.objectStoreNames.contains('fuera')) bd.createObjectStore('fuera', { keyPath: 'id' })
       if (!bd.objectStoreNames.contains('plan')) bd.createObjectStore('plan', { keyPath: 'clave' })
+      if (!bd.objectStoreNames.contains('listas')) bd.createObjectStore('listas', { keyPath: 'id' })
       if (e.oldVersion > 0 && e.oldVersion < 6) pasarAlDiario(peticion.transaction!)
       if (copia) peticion.transaction!.objectStore('roms').put({ completa: false, n: 0 } satisfies Marca, CLAVE_MARCA)
     }
@@ -1225,6 +1238,20 @@ export async function ponerPlan(juegos: JuegoPlan[], quitar: string[] = []): Pro
   apuntarBorrado('plan', quitar)
 }
 
+/* ---- Listas del usuario (v0.229.0) ---- */
+
+export function listarListas(): Promise<ListaJuegos[]> {
+  return todos<ListaJuegos>('listas')
+}
+
+export async function ponerListas(listas: ListaJuegos[], quitar: string[] = []): Promise<void> {
+  const bd = await abrir()
+  const tx = bd.transaction('listas', 'readwrite')
+  for (const id of quitar) tx.objectStore('listas').delete(id)
+  for (const l of listas) tx.objectStore('listas').put(l)
+  await terminar(tx)
+}
+
 /* ---- Diario de juegos terminados y abandonados (v0.153.0) ---- */
 
 export function listarDiario(): Promise<EntradaDiario[]> {
@@ -1343,7 +1370,7 @@ export function pesoDe(v: unknown): number {
 export async function pesoDelResto(): Promise<number> {
   const bd = await abrir()
   let total = 0
-  for (const almacen of ['juegos', 'roms', 'caratulas', 'sesiones', 'notas', 'trucos', 'diario', 'critica', 'fuera', 'plan']) {
+  for (const almacen of ['juegos', 'roms', 'caratulas', 'sesiones', 'notas', 'trucos', 'diario', 'critica', 'fuera', 'plan', 'listas']) {
     await new Promise<void>((resolver, rechazar) => {
       const p = bd.transaction(almacen).objectStore(almacen).openCursor()
       p.onerror = () => rechazar(p.error)

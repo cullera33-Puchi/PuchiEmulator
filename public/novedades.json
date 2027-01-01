@@ -1,5 +1,16 @@
 [
   {
+    "version": "0.229.0",
+    "fecha": "02/01/2027",
+    "cambios": [
+      "¿A qué juego ahora?: dile cuánto rato tienes y si llevas mando, y la app te propone un juego y te dice por qué.",
+      "Al volver a un juego que llevas semanas sin tocar, primero ves tus notas.",
+      "Listas propias, como «Para el verano»: mantén pulsado un juego y «Añadir a una lista». También en el ordenador.",
+      "El resumen de un mes o de un año se puede compartir como imagen, desde Estadísticas.",
+      "Super Smash Bros. de 3DS: menos esperas al dibujar."
+    ]
+  },
+  {
     "version": "0.228.0",
     "fecha": "02/01/2027",
     "cambios": [

@@ -127,9 +127,23 @@ static void escena(C3D_RenderTarget *t, float aspecto, bool pequena) {
 }
 #if VARIANTE == 3
 static C3D_RenderTarget *otra; static u8 *bloque;
+// MITAD: la otra, de 16 bits (1, RGB565; 2, RGB5A1; 3, RGBA4; v0.229.0)
+#if MITAD == 1
+#define COLOR_OTRA GPU_RB_RGB565
+#define SALE_OTRA GX_TRANSFER_FMT_RGB565
+#elif MITAD == 2
+#define COLOR_OTRA GPU_RB_RGBA5551
+#define SALE_OTRA GX_TRANSFER_FMT_RGB5A1
+#elif MITAD == 3
+#define COLOR_OTRA GPU_RB_RGBA4
+#define SALE_OTRA GX_TRANSFER_FMT_RGBA4
+#else
+#define COLOR_OTRA GPU_RB_RGBA8
+#define SALE_OTRA GX_TRANSFER_FMT_RGBA8
+#endif
 static void comparte(void) {
   // otra: 256 x 320 desde el principio; la profundidad de arriba, 240 x 400 desde 64 KB más allá
-  bloque = vramAlloc(0x80000); otra = C3D_RenderTargetCreate(256, 320, GPU_RB_RGBA8, GPU_RB_DEPTH24_STENCIL8);
+  bloque = vramAlloc(0x80000); otra = C3D_RenderTargetCreate(256, 320, COLOR_OTRA, GPU_RB_DEPTH24_STENCIL8);
   vramFree(otra->frameBuf.colorBuf); vramFree(arriba->frameBuf.depthBuf);
   otra->frameBuf.colorBuf = bloque; arriba->frameBuf.depthBuf = bloque + 0x10000;
   C3D_SyncMemoryFill((u32 *)bloque, 0x40C08020, (u32 *)(bloque + 0x80000), GX_FILL_TRIGGER | GX_FILL_32BIT_DEPTH, NULL, 0, NULL, 0);
@@ -137,8 +151,13 @@ static void comparte(void) {
 static void con_lo_de_la_otra(void) {
   // Un tramo borrado en medio, para que haya de todo: dibujado, borrado y lo de la memoria
   C3D_FrameSplit(0); GX_MemoryFill((u32 *)(bloque + 0x58000), 0x7F301010u + foto * 0x01000000u, (u32 *)(bloque + 0x60000), GX_FILL_TRIGGER | GX_FILL_32BIT_DEPTH, NULL, 0, NULL, 0);
+#ifdef MITAD
+  C3D_RenderTargetClear(arriba, C3D_CLEAR_ALL, 0x203040FF, 0); // de 16 bits, la otra solo mira lo que dejó la profundidad
+#else
   C3D_RenderTargetClear(otra, C3D_CLEAR_ALL, 0x305070FF, 0); escena(otra, 0.8f, true); // deja su color donde va la profundidad
-  C3D_RenderTargetClear(arriba, C3D_CLEAR_COLOR, 0x203040FF, 0); escena(arriba, C3D_AspectRatioTop, false);
+  C3D_RenderTargetClear(arriba, C3D_CLEAR_COLOR, 0x203040FF, 0);
+#endif
+  escena(arriba, C3D_AspectRatioTop, false);
   C3D_Mtx m; C3D_LightEnvBind(NULL); combinador(false); C3D_TexBind(0, &tex[1]); // y el estarcido
   C3D_DepthTest(false, GPU_ALWAYS, GPU_WRITE_COLOR); C3D_StencilTest(true, GPU_GREATER, 0x60, 0xFF, 0x00); C3D_StencilOp(GPU_STENCIL_KEEP, GPU_STENCIL_KEEP, GPU_STENCIL_KEEP);
   Mtx_Identity(&m); Mtx_Translate(&m, 1.2f, -0.6f, -4.f, true); Mtx_Scale(&m, 1.5f, 1.1f, 0.3f); pinta(&m, 1, 1, 0.4f, 1);
@@ -147,7 +166,7 @@ static void con_lo_de_la_otra(void) {
   C3D_DepthTest(false, GPU_ALWAYS, GPU_WRITE_COLOR); C3D_FrameDrawOn(otra); C3D_TexBind(0, &tex[0]);
   Mtx_Identity(&m); Mtx_Translate(&m, -2.f, 1.f, -6.f, true); Mtx_RotateY(&m, foto * 0.03f, true); Mtx_Scale(&m, 0.4f, 0.4f, 0.4f); pinta(&m, 1, 1, 1, 1);
   C3D_SyncDisplayTransfer((u32 *)bloque, GX_BUFFER_DIM(256, 320), (u32 *)gfxGetFramebuffer(GFX_BOTTOM, GFX_LEFT, NULL, NULL), GX_BUFFER_DIM(240, 320),
-    GX_TRANSFER_IN_FORMAT(GX_TRANSFER_FMT_RGBA8) | GX_TRANSFER_OUT_FORMAT(GX_TRANSFER_FMT_RGB8) | GX_TRANSFER_OUT_TILED(0));
+    GX_TRANSFER_IN_FORMAT(SALE_OTRA) | GX_TRANSFER_OUT_FORMAT(GX_TRANSFER_FMT_RGB8) | GX_TRANSFER_OUT_TILED(0));
 }
 #endif
 int main(void) {

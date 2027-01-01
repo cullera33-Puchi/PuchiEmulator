@@ -4,11 +4,11 @@ Lista viva, pedida el 31/12/2026. Lo que se confirma se quita de aquí y queda e
 
 ## Por decir
 
+- «¿A qué juego ahora?», las notas al volver a un juego olvidado (dos semanas), las listas y el resumen como imagen (v0.229.0): si las propuestas cuadran y qué cambiaría.
 - Capturas en la ficha de los juegos (v0.214.0): cuántas faltan tras buscarlas todas en Ajustes, Carátulas, y si aparecen las carátulas que faltaban.
 - Juegos de la app apuntados fuera (v0.207.0): si era lo que pedía.
 - «Intermedia» y botón de disposiciones en DS y 3DS: si el tamaño y Select con la palanca derecha resultan cómodos.
 - «Ahorrar batería» en Nintendo 3DS: si compensa.
-- Segunda palanca de la New 3DS (v0.220.0): si Super Smash Bros. y Majora's Mask 3D la usan con el Kishi y van igual de fluidos.
 - Pendientes de fuera que salen solos al añadir el juego: si queda alguno o pregunta demasiado.
 
 ## Registros del iPhone
@@ -20,8 +20,7 @@ Lista viva, pedida el 31/12/2026. Lo que se confirma se quita de aquí y queda e
 | The Warriors, unos minutos (v0.219.0 o posterior) | Cuánto baja el trabajo del procesador |
 | Un juego de rol de GBA, Super Nintendo o DS (v0.206.0 o posterior) | Medir el ahorro con la imagen quieta |
 | Cerrar varios juegos de PlayStation 2 seguidos (v0.204.0 o posterior) | Que el hilo se cierre siempre |
-| Super Smash Bros. de 3DS en los menús y en un combate (v0.221.0 o posterior); si aún hay tirones, con un guardado rápido ahí | Las esperas a la tarjeta gráfica (`lecturas`, `recolocadas`, `imagenesTarde`) |
-| Un combate de Super Smash Bros. de 3DS (v0.220.0 o posterior) | El retraso del mando (`msMandoImagen`) y si se mantiene a 60 |
+| Super Smash Bros. de 3DS, un guardado rápido en la pantalla de después del combate (iba a 53 el 1/1) y el registro | Las lecturas que quedan (`lecturas`, `msEsperaHilo`) y por qué se llena el hilo de dibujo con tan pocos dibujos |
 | Super Mario 3D Land | Los sombreadores nuevos |
 | Persona 4 Golden andando por la calle comercial (v0.218.0 o posterior) | Si pasa de las 25 imágenes por segundo de antes |
 | Un juego de PSP, unos 5 minutos (v0.218.0 o posterior) | Cuánto baja el trabajo del procesador |
