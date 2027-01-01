@@ -1,7 +1,7 @@
 /** Poner y quitar juegos del plan de un año (v0.207.0). Las cuentas, en `plan.ts`; aquí, lo que se guarda. */
 import { borrarCaratulaSiEs, guardarCaratulaSiFalta, leerCaratula, leerCritica, listarFuera, listarPlan, ponerCritica, ponerFuera, ponerPlan, type Juego, type JuegoFuera, type JuegoPlan } from './almacen'
 import { cambiarEstado } from './diario'
-import { idNuevo, MAXIMO_NOMBRE } from './fuera'
+import { horasDelMes, idNuevo, MAXIMO_NOMBRE } from './fuera'
 import { esFinal } from './notaJuego'
 import { anoDelPlan, clavePlan, paraElPlan, siguienteOrden, type Previsto } from './plan'
 import { registrar } from './registro'
@@ -63,10 +63,29 @@ export async function guardarDelPlan(p: JuegoPlan, cambio: Partial<JuegoPlan>): 
 }
 
 /** De ratos sueltos al plan, al final de la lista, o al revés (v0.214.0). Devuelve cómo dejarlo como estaba */
-export async function cambiarASuelto(p: JuegoPlan, suelto: boolean): Promise<() => Promise<void>> {
-  await guardarDelPlan(p, suelto ? { suelto: true, mes: undefined } : { suelto: undefined, orden: siguienteOrden(await listarPlan(), p.ano) })
+export async function cambiarASuelto(p: JuegoPlan, suelto: boolean, ahora = Date.now()): Promise<() => Promise<void>> {
+  const [plan, deFuera] = await Promise.all([listarPlan(), listarFuera()])
+  // Los que se pusieron antes de la v0.214.0 no dicen cuántas horas llevaban: las de ahora, sin las de este mes
+  const suyo = p.llevaba === undefined ? deFuera.find((j) => j.id === p.id) : undefined
+  const llevaba = suyo ? { llevaba: (suyo.horas ?? 0) - horasDelMes(suyo, ahora) } : {}
+  // Al volver a jugar uno, las horas de la otra vez no cuentan en el plan
+  await guardarDelPlan(p, suelto ? { suelto: true, mes: undefined, ...llevaba } : { suelto: undefined, orden: siguienteOrden(plan, p.ano), entra: ahora, ...(p.otraVez ? { horasFuera: undefined } : {}) })
   registrar('info', 'Juego del plan cambiado de sitio', { suelto })
-  return () => guardarDelPlan(p, { suelto: p.suelto, mes: p.mes, orden: p.orden })
+  return () => guardarDelPlan(p, { suelto: p.suelto, mes: p.mes, orden: p.orden, llevaba: p.llevaba, entra: p.entra, horasFuera: p.horasFuera })
+}
+
+const mismoDia = (a: number, b: number) => new Date(a).toDateString() === new Date(b).toDateString()
+
+/**
+ * Guarda la ficha de uno de fuera. Las horas que se ponen el día que se añade son las de antes (`conHorasPuestas`): si entró en el
+ * plan ese mismo día, también allí (v0.218.0).
+ */
+export async function guardarDeFuera(j: JuegoFuera, ahora = Date.now()): Promise<void> {
+  await ponerFuera([j])
+  if (!mismoDia(j.anadido, ahora)) return
+  const llevaba = j.horas ?? 0
+  const suyos = (await listarPlan()).filter((p) => p.id === j.id && mismoDia(p.anadido, ahora) && p.llevaba !== llevaba)
+  if (suyos.length) await ponerPlan(suyos.map((p) => ({ ...p, llevaba, cambiado: ahora })))
 }
 
 /** El año que se ofrece fuera del plan, y si el juego ya está en él */

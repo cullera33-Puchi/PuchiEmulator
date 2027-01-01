@@ -41,7 +41,8 @@ if [ "${SIN_PARCHE:-0}" != 1 ]; then
 fi
 IR="$PPSSPP/Core/MIPS/IR"
 cp "$RAIZ/nucleos/psp/PuchiMedida.h" "$PPSSPP/Common/"
-cp "$RAIZ/nucleos/psp/PuchiTexturas.inc" "$PPSSPP/GPU/Common/"
+cp "$RAIZ/nucleos/psp/PuchiTexturas.inc" "$RAIZ/nucleos/psp/PuchiVertices.inc" "$PPSSPP/GPU/Common/"
+cp "$RAIZ/nucleos/psp/PuchiPunto.h" "$PPSSPP/Core/MIPS/"
 cp "$RAIZ/nucleos/psp/IRWasm.cpp" "$RAIZ/nucleos/psp/IRWasm.h" "$RAIZ/nucleos/psp/prueba_ir.inc" "$IR/"
 
 # shellcheck disable=SC1091

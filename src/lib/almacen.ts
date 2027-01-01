@@ -189,13 +189,15 @@ export interface JuegoPlan {
   otraVez?: true
   /** De ratos sueltos (v0.214.0): suma lo que se juega, sin mes y sin contar para el reparto del año */
   suelto?: true
-  /** De fuera: las horas que llevaba al ponerlo en el plan (v0.214.0) */
+  /** Las horas que llevaba fuera al ponerlo en el plan (v0.214.0) */
   llevaba?: number
   /** De la app: las que llevaba fuera cuando se pasó aquí (v0.214.0) */
   horasFuera?: number
   /** Marcado como terminado aquí: el que se vuelve a jugar ya estaba en el diario */
   hecho?: number
   anadido: number
+  /** Cuándo pasó de ratos sueltos al plan, si empezó ahí (v0.218.0) */
+  entra?: number
   /** El último cambio: al recuperar una copia manda lo más nuevo */
   cambiado: number
 }

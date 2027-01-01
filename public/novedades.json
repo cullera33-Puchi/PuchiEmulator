@@ -1,5 +1,16 @@
 [
   {
+    "version": "0.218.0",
+    "fecha": "01/01/2027",
+    "cambios": [
+      "PSP: menos trabajo para el procesador del iPhone, entre un 13 y un 19 % según la escena.",
+      "PS Vita: Persona 4 Golden manda muchas menos órdenes a la tarjeta gráfica en las calles con mucha gente y edificios.",
+      "Nintendo 3DS: un poco menos de trabajo en los juegos cargados.",
+      "Plan y ratos sueltos: corregidas varias cuentas de horas, sobre todo al pasar un juego de un sitio a otro.",
+      "Capturas: se vuelven a buscar al quitar la carátula o al corregir el nombre de un juego."
+    ]
+  },
+  {
     "version": "0.217.0",
     "fecha": "01/01/2027",
     "cambios": [

@@ -511,6 +511,7 @@ function leerPlan(v: unknown): JuegoPlan[] {
       ...(vale(p.horasFuera) ? { horasFuera: Math.min(p.horasFuera, MAXIMO_HORAS) } : {}),
       ...(vale(p.hecho) ? { hecho: p.hecho } : {}),
       anadido: Number(p.anadido) || 0,
+      ...(vale(p.entra) ? { entra: p.entra } : {}),
       cambiado: Number(p.cambiado) || 0,
     }
   })

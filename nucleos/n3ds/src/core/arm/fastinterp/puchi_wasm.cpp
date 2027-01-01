@@ -3009,7 +3009,7 @@ std::shared_ptr<PuchiEspacio> PuchiEspacioDe(const std::shared_ptr<Memory::PageT
     return espacios.back();
 }
 
-PuchiEspacio::PuchiEspacio() : rapida(TAM, Rapida{0xFFFFFFFF, 0}) {}
+PuchiEspacio::PuchiEspacio() : rapida(TAM / 4) {}
 
 std::vector<std::unique_ptr<PuchiEspacio::Region>> PuchiEspacio::guardadas;
 std::unordered_map<u32, std::vector<PuchiEspacio::Region*>> PuchiEspacio::reserva;
@@ -3020,18 +3020,24 @@ PuchiEspacio::~PuchiEspacio() {
     enterrar();
 }
 
-u32 PuchiEspacio::buscarLento(u32 clave, u32 h) {
+u32 PuchiEspacio::buscarLento(u32 clave, Rapida& r) {
     const auto it = todas.find(clave);
-    // También se apunta que no está, para no volver a buscarlo. Lo que había pasa al otro sitio
-    rapida[h ^ 1] = rapida[h];
-    rapida[h] = Rapida{clave, it == todas.end() ? 0 : it->second.casilla << 12 | it->second.numero};
-    return rapida[h].junto;
+    // También se apunta que no está, para no volver a buscarlo. Sale la que más lleva en el grupo
+    for (u32 i = 3; i > 0; i--) {
+        r.claves[i] = r.claves[i - 1];
+        r.juntos[i] = r.juntos[i - 1];
+    }
+    r.claves[0] = clave;
+    return r.juntos[0] = it == todas.end() ? 0 : it->second.casilla << 12 | it->second.numero;
 }
 
 void PuchiEspacio::olvidaRapida(u32 clave) {
-    for (const u32 h : {hueco(clave), hueco(clave) ^ 1})
-        if (rapida[h].clave == clave)
-            rapida[h] = Rapida{0xFFFFFFFF, 0};
+    Rapida& r = rapida[hueco(clave)];
+    for (u32 i = 0; i < 4; i++)
+        if (r.claves[i] == clave) {
+            r.claves[i] = 0xFFFFFFFF;
+            r.juntos[i] = 0;
+        }
 }
 
 void PuchiEspacio::anotarSalto(const BasicBlock& b, u32 clave) {
@@ -3086,7 +3092,7 @@ void PuchiEspacio::vaciar(bool conReserva) {
     veces.clear();
     tiradas.clear();
     destinos.clear();
-    std::fill(rapida.begin(), rapida.end(), Rapida{0xFFFFFFFF, 0});
+    std::fill(rapida.begin(), rapida.end(), Rapida{});
 }
 
 // El código traducido no puede crecer sin fin (v0.94.1): en una partida larga, iOS podía cerrar la app. Hasta la v0.187.0, al
@@ -3151,7 +3157,7 @@ bool PuchiEspacio::aligerar() {
     }
     puchiMedidas.invalidadas = invalidadas;
     puchiMedidas.vaciados++;
-    std::fill(rapida.begin(), rapida.end(), Rapida{0xFFFFFFFF, 0});
+    std::fill(rapida.begin(), rapida.end(), Rapida{});
     return true;
 }
 

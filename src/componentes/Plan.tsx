@@ -4,16 +4,17 @@
  */
 import { CalendarDays, Check, ChevronDown, ChevronLeft, ChevronRight, Minus, Play, Plus } from 'lucide-react'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { listarPlan, ponerFuera, ponerPlan, type DatosCritica, type EntradaDiario, type Juego, type JuegoFuera, type JuegoPlan, type Ranura } from '../lib/almacen'
+import { listarPlan, ponerPlan, type DatosCritica, type EntradaDiario, type Juego, type JuegoFuera, type JuegoPlan, type Ranura } from '../lib/almacen'
 import { cambiarAjustes, useAjustes } from '../lib/ajustes'
 import { horasDe, textoHoras } from '../lib/critica'
-import { anadirAlPlan, cambiarASuelto, crearParaPlan, guardarDelPlan, terminarDelPlan } from '../lib/enElPlan'
+import { anadirAlPlan, cambiarASuelto, crearParaPlan, guardarDeFuera, guardarDelPlan, terminarDelPlan } from '../lib/enElPlan'
 import type { SesionJuego } from '../lib/estadisticas'
 import { juntarJuegos } from '../lib/explorar'
 import { plural } from '../lib/formato'
 import { conHorasPuestas, lugarDe } from '../lib/fuera'
 import {
   anoDelPlan,
+  clavePlan,
   MAXIMO_DIA,
   MAXIMO_HORAS_PLAN,
   MESES,
@@ -423,9 +424,11 @@ export function Plan({ juegos, fuera, critica, diario, sesiones, caratulas, ahor
   const ratos = useMemo(() => ratosSueltos({ plan: plan ?? [], ano, juegos, fuera, sesiones, ahora }), [plan, ano, juegos, fuera, sesiones, ahora])
   // Lo de ratos sueltos no son horas del plan
   const real = useMemo(() => {
-    const aparte = new Set(ratos.map((x) => x.p.id))
-    return ritmoReal(sesiones.filter((s) => !aparte.has(s.juegoId)), ahora)
-  }, [sesiones, ahora, ratos])
+    // Los de este año, se mire el que se mire, y los del año de cada partida
+    const aparte = new Set((plan ?? []).filter((p) => p.suelto).map((p) => p.clave))
+    const esSuelto = (s: SesionJuego) => [ahora, s.inicio].some((t) => aparte.has(clavePlan(new Date(t).getFullYear(), s.juegoId)))
+    return ritmoReal(sesiones.filter((s) => !esSuelto(s)), ahora)
+  }, [sesiones, ahora, plan])
   const jugando = useMemo(() => new Set([...juegos, ...fuera].filter((j) => j.estado === 'jugando').map((j) => j.id)), [juegos, fuera])
   const paraElegir = useMemo(() => juntarJuegos(juegos, fuera, critica, diario).filter((j) => !j.quitado), [juegos, fuera, critica, diario])
   // Para decir al elegir lo que suman de verdad: lo que queda de cada uno
@@ -690,7 +693,7 @@ export function Plan({ juegos, fuera, critica, diario, sesiones, caratulas, ahor
           abrirFicha={abrirFicha}
           ponerJugadas={({ p }) => {
             const suyo = fuera.find((x) => x.id === p.id)
-            return suyo && ((horas) => void hacer(() => ponerFuera([{ ...conHorasPuestas(suyo, horas), cambiado: Date.now() }]), undefined, true))
+            return suyo && ((horas) => void hacer(() => guardarDeFuera({ ...conHorasPuestas(suyo, horas), cambiado: Date.now() }), undefined, true))
           }}
         />
       )}
@@ -788,7 +791,7 @@ export function Plan({ juegos, fuera, critica, diario, sesiones, caratulas, ahor
             alPonerJugadas={(() => {
               // Al volver a jugar uno, las de su ficha son las de la otra vez
               const suyo = juego.p.otraVez ? undefined : fuera.find((x) => x.id === juego.p.id)
-              return suyo && ((horas) => void hacer(() => ponerFuera([{ ...conHorasPuestas(suyo, horas), cambiado: Date.now() }]), undefined, true))
+              return suyo && ((horas) => void hacer(() => guardarDeFuera({ ...conHorasPuestas(suyo, horas), cambiado: Date.now() }), undefined, true))
             })()}
             alTerminar={() => {
               setAbierto(null)

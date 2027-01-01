@@ -178,6 +178,9 @@ function delMes(p: JuegoPlan, fuera: JuegoFuera, ahora: number): number {
   return p.llevaba !== undefined && claveMes(p.anadido) === claveMes(ahora) ? Math.min(del, Math.max(0, (fuera.horas ?? 0) - p.llevaba)) : del
 }
 
+/** Desde cuándo cuenta para el reparto: uno que estaba en ratos sueltos, desde que pasó al plan */
+const entraEl = (p: JuegoPlan): number => inicioDia(p.entra ?? p.anadido)
+
 /** Con `corte`, como estaba todo al empezar ese día: sin lo que se ha jugado ni terminado después */
 function preparar(d: DatosPlan, corte = Infinity): Previsto[] {
   const deApp = new Map(d.juegos.map((j) => [j.id, j]))
@@ -275,7 +278,7 @@ function repartir(porJugar: Previsto[], meses: MesPlan[], { ano, ritmo }: DatosP
     dias.push({ t, horas: horasDelDia(t, ritmo), mes: t < hasta ? f.getMonth() + 1 : 13, espera: 0 })
   }
   for (let k = dias.length - 1; k >= 0; k--) if (new Date(dias[k].t).getDate() <= DIAS_DE_ESPERA) dias[k].espera = dias[k].horas + (dias[k + 1]?.espera ?? 0)
-  const turno = (j: Previsto): Turno => ({ j, falta: j.faltan, ...(j.p.mes ? { mes: j.p.mes } : {}), ...(alJugar ? { desde: inicioDia(j.p.anadido) } : {}) })
+  const turno = (j: Previsto): Turno => ({ j, falta: j.faltan, ...(j.p.mes ? { mes: j.p.mes } : {}), ...(alJugar ? { desde: entraEl(j.p) } : {}) })
   const conMes = porJugar.filter((j) => j.p.mes).sort((a, b) => a.p.mes! - b.p.mes! || enOrden(a.p, b.p)).map(turno)
   const sinMes = porJugar.filter((j) => !j.p.mes).map(turno)
   const van: Turno[] = []
@@ -354,9 +357,9 @@ function repartir(porJugar: Previsto[], meses: MesPlan[], { ano, ritmo }: DatosP
 function marchaDelMes(d: DatosPlan, todos: Previsto[], hoy: number): MarchaMes | undefined {
   const f = new Date(hoy)
   const [primero, fin] = [new Date(d.ano, f.getMonth(), 1).getTime(), new Date(d.ano, f.getMonth() + 1, 1).getTime()]
-  const suyos = d.plan.filter((p) => p.ano === d.ano)
+  const suyos = d.plan.filter((p) => p.ano === d.ano && !p.suelto)
   if (!suyos.length) return undefined
-  const desde = Math.min(hoy, Math.max(primero, inicioDia(Math.min(...suyos.map((p) => p.anadido)))))
+  const desde = Math.min(hoy, Math.max(primero, Math.min(...suyos.map(entraEl))))
   const juegos = new Map<string, Marcha>()
   const de = (clave: string) => juegos.get(clave) ?? (juegos.set(clave, { meta: 0, tocaban: 0, jugadas: 0 }), juegos.get(clave)!)
   const vacios = MESES.map((_, i): MesPlan => ({ mes: i + 1, partes: [], hechos: [], horas: 0, disponibles: 0, estado: 'futuro' }))
@@ -447,9 +450,11 @@ export function ratosSueltos({ plan, ano, juegos, fuera, sesiones, ahora }: Pick
       const [suyo, otro] = [juegos.find((j) => j.id === p.id), fuera.find((j) => j.id === p.id)]
       if (otro) {
         const total = otro.horas ?? 0
-        return { p: { ...p, nombre: otro.nombre, plataforma: otro.plataforma }, ano: Math.max(0, total - (p.llevaba ?? 0)), mes: delMes(p, otro, ahora), total }
+        return { p: { ...p, nombre: otro.nombre, plataforma: otro.plataforma }, ano: Math.max(0, total - (p.llevaba ?? total - horasDelMes(otro, ahora))), mes: delMes(p, otro, ahora), total }
       }
-      const r = { p: suyo ? { ...p, nombre: suyo.nombre } : p, ano: 0, mes: 0, total: p.horasFuera ?? 0 }
+      // Uno que era de fuera y ahora está en la app: lo que se jugó fuera desde que se puso también es de este año
+      const deFuera = p.horasFuera ?? 0
+      const r = { p: suyo ? { ...p, nombre: suyo.nombre } : p, ano: Math.max(0, deFuera - (p.llevaba ?? deFuera)), mes: 0, total: deFuera }
       for (const s of sesiones) {
         if (s.juegoId !== p.id) continue
         r.total += s.ms / HORA

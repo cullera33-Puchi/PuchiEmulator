@@ -33,6 +33,7 @@ import {
   type ResumenEstado,
 } from '../lib/almacen'
 import { ESTADOS, estadoDe, NOMBRE_ESTADO, quitarDeLaBiblioteca } from '../lib/biblioteca'
+import { olvidarSiNoHay } from '../lib/capturas'
 import { compartirFichero } from '../lib/copias'
 import { cambiarEstado as ponerEstado } from '../lib/diario'
 import { anadirAlPlan, sitioEnElPlan } from '../lib/enElPlan'
@@ -155,6 +156,7 @@ export function useOpcionesJuego({ alJugar, alCambiar }: Opciones): { abrir: (ju
     const nombre = window.prompt('Nombre del juego', j.nombre)?.trim()
     if (!nombre || nombre === j.nombre) return
     await modificarJuego(j.id, (x) => ({ ...x, nombre }))
+    await olvidarSiNoHay(j.id).catch(() => undefined)
     setDetalle(null)
     await alCambiar()
     avisar('Nombre cambiado', { fn: () => void modificarJuego(j.id, (x) => ({ ...x, nombre: j.nombre })).then(alCambiar) })

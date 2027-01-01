@@ -1,5 +1,21 @@
 # Cambios
 
+## 0.218.0 (01/01/2027)
+
+Menos trabajo en PSP, PS Vita y Nintendo 3DS, pedido por el usuario el 1/1 («intentemos rascar en la 3ds y psp tmb, incluso la vita si hay tiempo»). La imagen no cambia. Cuentas hechas aquí, con el motor de Chrome.
+
+- PSP: la suma de productos exacta de la consola (`vfpu_dot` y `vfpu_multi_dot`) va con las instrucciones de WebAssembly (`nucleos/psp/PuchiPunto.h`), y una matriz por un vector se hace de una vez y no en cuatro. Se compilaba la versión de los procesadores de ordenador, traducida instrucción a instrucción. De 0,31 y 0,34 ms por imagen a 0,05 y 0,08 en dos momentos de un juego. `nucleos/psp/prueba_punto.cpp`: 48 millones de casos, iguales bit a bit a los de la función de referencia de PPSSPP.
+- PSP: los vértices, por columnas (`nucleos/psp/PuchiVertices.inc`). PPSSPP no tiene traductor de vértices para WebAssembly, así que cada uno pasaba por hasta cinco funciones llamadas por puntero; ahora cada paso recorre todos los vértices, y el esqueleto de un vértice se aprovecha si el siguiente lleva los mismos pesos. De tres a cinco veces más rápido por vértice. `nucleos/psp/prueba_vertices.cpp`: 614.400 casos con todos los formatos, sin diferencias.
+- Entre las dos cosas, el trabajo del procesador en la PSP, sin contar las órdenes de dibujo, baja un 13 y un 19 %.
+- PS Vita: los punteros de cada forma de vértice van en su propio conjunto (`Forma` y `por_forma`, `nucleos/vita/gl/cola.inc`) y entre dos dibujos solo se cambia de conjunto y se suma a los índices. No se podía porque Vita3K dejaba encendido un atributo de un dibujo anterior que el de ahora no lee. En la calle comercial, de unas 2.900 órdenes de punteros por imagen a unos 190 cambios de conjunto: alrededor de un 40 % menos de órdenes a la tarjeta gráfica.
+- Nintendo 3DS: la tabla de los saltos entre trozos de código traducido tiene cuatro sitios por clave, que se miran a la vez (`PuchiEspacio::rapido`). En un combate de Super Smash Bros., las búsquedas lentas pasan de un 2,5 % del trabajo a un 0,5 %.
+- Revisión independiente de lo publicado desde la v0.212.0, pedida por el usuario: dos revisiones de solo lectura, ningún fallo grave ni pérdida de datos, y nueve corregidos:
+  - Ratos sueltos: uno de fuera puesto en el plan antes de la v0.214.0 contaba todas sus horas como de este año al pasarlo; las horas que se ponen el día que se crea también contaban (`guardarDeFuera`), y al añadir el juego a la app se perdían de la cuenta del año.
+  - Plan: uno que pasaba de ratos sueltos al plan iba con retraso desde el primer momento (`entra` en la entrada del plan), un juego suelto adelantaba el día desde el que se cuenta el mes, y el ritmo de los últimos 30 días solo quitaba los sueltos del año que se mira.
+  - Capturas: al quitar la carátula se vuelven a buscar; al cambiar el nombre, si no había (`olvidarSiNoHay`), y si se cambia la carátula mientras se bajan, valen las de la nueva.
+  - Nintendo 3DS con «Ahorrar batería»: una imagen que se dibuja tarde porque el juego la lee podía tardar dos refrescos en verse.
+- Probado y descartado: en GameCube, el dibujo de F-Zero GX no tiene nada que sobre; en la 3DS, no volver a sumar las tablas de luz ni la configuración de cada dibujo no gana nada.
+
 ## 0.217.0 (01/01/2027)
 
 Menos trabajo del procesador en PlayStation 2, dentro de lo prioritario para el usuario (bajar el consumo). La imagen no cambia. Cuentas en instrucciones, hechas aquí con el motor de Chrome.

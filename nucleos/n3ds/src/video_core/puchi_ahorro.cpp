@@ -2,6 +2,7 @@
 #include <algorithm>
 #include <cstring>
 #include "common/puchi_pantallas.h"
+#include "core/perf_stats.h"
 #include "video_core/pica/pica_core.h"
 #include "video_core/puchi_ahorro.h"
 #include "video_core/rasterizer_interface.h"
@@ -272,8 +273,11 @@ void PuchiAhorro::Lee(PAddr desde, u32 bytes) {
     }
     // Se dibuja antes de que la lea (v0.214.0): el fondo de una pausa salía vacío. Usada como textura no se puede, porque las
     // órdenes de esa lista ya van por la mitad
-    if (alguna)
+    if (alguna) {
         Rehaz();
+        // La pantalla puede estar enseñando la que faltaba: hay que volver a pintarla (v0.218.0)
+        Core::PerfStats::game_frames_updated = true;
+    }
 }
 
 void PuchiAhorro::Escribe(PAddr desde, u32 bytes) {

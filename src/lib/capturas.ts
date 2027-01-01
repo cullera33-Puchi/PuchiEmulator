@@ -54,7 +54,8 @@ async function preparar(b: Blob): Promise<Blob> {
 
 /** Baja las capturas de un juego y las guarda. Falla si no hay conexión, sin guardar nada. */
 export async function bajarCapturas(j: Juego): Promise<Capturas> {
-  const de = await caratulasDe(j, (await leerCaratula(j.id))?.de)
+  const puesta = (await leerCaratula(j.id))?.de
+  const de = await caratulasDe(j, puesta)
   const r: Capturas = {}
   for (const t of TIPOS_CAPTURA) {
     for (const u of de) {
@@ -64,9 +65,18 @@ export async function bajarCapturas(j: Juego): Promise<Capturas> {
       break
     }
   }
+  // Mientras se bajaban le han puesto otra carátula: estas ya no son las suyas
+  if ((await leerCaratula(j.id))?.de !== puesta) return bajarCapturas(j)
   const c = await caches.open(CACHE)
   for (const t of TIPOS_CAPTURA) await c.put(clave(j.id, t), new Response(r[t] ?? new Blob([])))
   return r
+}
+
+/** Al cambiar el nombre, el que no tenía puede tenerlas: se vuelve a buscar. Las que hay se quedan (v0.218.0) */
+export async function olvidarSiNoHay(id: string): Promise<void> {
+  if (!('caches' in globalThis)) return
+  const hay = await leerCapturas(id)
+  if (hay && !Object.keys(hay).length) await olvidarCapturas(id)
 }
 
 /** Olvida las de un juego: al cambiarle la carátula pueden ser otras */

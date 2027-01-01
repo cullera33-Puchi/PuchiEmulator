@@ -23,7 +23,9 @@ Lista viva, pedida el 31/12/2026. Lo que se confirma se quita de aquí y queda e
 | Cerrar varios juegos de PlayStation 2 seguidos (v0.204.0 o posterior) | Que el hilo se cierre siempre |
 | Super Smash Bros. de 3DS en los menús, con un guardado rápido donde se note el tirón | Las lecturas de la pantalla |
 | Super Mario 3D Land | Los sombreadores nuevos |
-| Dreamcast, Nintendo 64, DS y Persona 4 Golden, unos 5 minutos cada uno | Completar la tabla de consumo |
+| Persona 4 Golden andando por la calle comercial (v0.218.0 o posterior) | Si pasa de las 25 imágenes por segundo de antes |
+| Un juego de PSP, unos 5 minutos (v0.218.0 o posterior) | Cuánto baja el trabajo del procesador |
+| Dreamcast, Nintendo 64 y DS, unos 5 minutos cada uno | Completar la tabla de consumo |
 | Super Mario Sunshine y Mario Golf, abiertos dos veces | Las paradas de la segunda vez |
 | NBA Street, Burnout 3 en los menús, Manhunt 2 y Kirby Air Ride | Confirmar las últimas mejoras |
 
@@ -41,6 +43,7 @@ Lista viva, pedida el 31/12/2026. Lo que se confirma se quita de aquí y queda e
 ## Después
 
 - Seguir bajando el consumo de PlayStation 2 y GameCube, que es lo prioritario; después Nintendo 3DS, PSP y PS Vita (petición del 1/1).
-- Persona 4 Golden: seguir cuando el usuario juegue más.
+- Con el próximo núcleo de PlayStation 2: `PuchiSoloGuarda` no descarta los registros por encima de 0x7F y mira fuera de `m_nReg` (visto en la revisión del 1/1; sin efecto conocido).
+- Persona 4 Golden: seguir cuando el usuario juegue más. Lo siguiente en el dibujo, dejar en la tarjeta gráfica las mallas que no cambian (unos 4,6 MB por imagen en la calle comercial).
 - SingStar de PlayStation 2 con el micro del iPhone (pedido el 31/12): Play! no imita sus micros USB. Primero, que el usuario abra el juego, diga hasta dónde llega y mande el registro; si pasa de los menús, imitar los micros y pasarles el sonido del iPhone (`getUserMedia`, un solo cantante, auriculares con cable y retraso ajustable). Esfuerzo medio.
 - Leve: elegir la plataforma con el mando en la ficha de un juego de fuera, y la cola del filtro de sonido de PS Vita.

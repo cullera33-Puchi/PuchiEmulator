@@ -10,7 +10,7 @@ import { conAlgo } from '../lib/critica'
 import { ajustarNota, esFinal } from '../lib/notaJuego'
 import { claveDia } from '../lib/estadisticas'
 import { plural } from '../lib/formato'
-import { anadirAlPlan, apuntarFuera, sitioEnElPlan } from '../lib/enElPlan'
+import { anadirAlPlan, apuntarFuera, guardarDeFuera, sitioEnElPlan } from '../lib/enElPlan'
 import { juntarJuegos } from '../lib/explorar'
 import { conHorasPuestas, ESTADOS_FUERA, idNuevo, leerListaFuera, lugarDe, MAXIMO_HORAS, MAXIMO_NOMBRE, MAXIMO_PLATAFORMA, PLATAFORMAS_APP, PLATAFORMAS_FUERA, PLATAFORMAS_HABITUALES, plataformaDe, repartirFuera, textoFecha } from '../lib/fuera'
 import { pasarALaApp, pendientesEnLaApp } from '../lib/pendientes'
@@ -111,7 +111,7 @@ function EditorFuera({ juego, nuevo, imagen, alCambiar, alAnadir, alCerrar, alCa
     if (!p.juego && p.comentario === undefined) return
     pendiente.current = {}
     try {
-      if (p.juego) await ponerFuera([p.juego])
+      if (p.juego) await guardarDeFuera(p.juego)
       if (p.comentario !== undefined) await guardarNota(juego.id, p.comentario)
     } catch (e) {
       // Queda por guardar, con lo que se haya cambiado después encima: se vuelve a intentar con el siguiente cambio o al cerrar

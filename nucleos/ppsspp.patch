@@ -1579,6 +1579,44 @@ index 5793e20..d98c122 100644
  		break;
  
  	case CPUCore::INTERPRETER:
+diff --git a/Core/MIPS/MIPSVFPUUtils.cpp b/Core/MIPS/MIPSVFPUUtils.cpp
+index e3dbf65..a6d99ee 100644
+--- a/Core/MIPS/MIPSVFPUUtils.cpp
++++ b/Core/MIPS/MIPSVFPUUtils.cpp
+@@ -25,6 +25,9 @@
+ #include "Core/Reporting.h"
+ #include "Core/MIPS/MIPS.h"
+ #include "Core/MIPS/MIPSVFPUUtils.h"
++#ifdef __wasm_simd128__
++#include "Core/MIPS/PuchiPunto.h"
++#endif
+ 
+ #ifdef _MSC_VER
+ #pragma warning(disable: 4146)
+@@ -1096,7 +1099,10 @@ static float vfpu_dot_lsx(const float a[4], const float b[4]) {
+ #endif
+ 
+ float vfpu_dot(const float a[4], const float b[4]) {
+-#if PPSSPP_ARCH(ARM64_NEON)
++#if defined(__wasm_simd128__)
++	float r;
++	return PuchiPunto::punto(a, b, r) ? r : vfpu_dot_special(a, b);
++#elif PPSSPP_ARCH(ARM64_NEON)
+ 	return vfpu_dot_neon(a, b);
+ #elif PPSSPP_ARCH(SSE2)
+ 	return vfpu_dot_sse2(a, b);
+@@ -1207,7 +1213,10 @@ void vfpu_cross(float out[4], const float s[4], const float t[4]) {
+ }
+ 
+ void vfpu_multi_dot(float out[4], const float block[16], const float v[4], int terms, bool transposed) {
+-#if PPSSPP_ARCH(ARM64_NEON)
++#if defined(__wasm_simd128__)
++	if (PuchiPunto::varios(out, block, v, terms, transposed))
++		return;
++#elif PPSSPP_ARCH(ARM64_NEON)
+ 	bool done = false;
+ 	switch (terms) {
+ 	case 1: done = vfpu_multi_dot_neon<1>(out, block, v, transposed); break;
 diff --git a/Core/MemMap.cpp b/Core/MemMap.cpp
 index f05d1cb..b0cfbbd 100644
 --- a/Core/MemMap.cpp
@@ -2342,6 +2380,68 @@ index cda03da..3f905d7 100644
  	double totalSizeGB = totalSize / (1024.0 * 1024.0 * 1024.0);
  	if (totalSizeGB >= 1.0) {
  		WARN_LOG(Log::TexReplacement, "Decimated replacements older than %fs, currently using %f GB of RAM", age, totalSizeGB);
+diff --git a/GPU/Common/VertexDecoderCommon.cpp b/GPU/Common/VertexDecoderCommon.cpp
+index c6cbbac..abcb259 100644
+--- a/GPU/Common/VertexDecoderCommon.cpp
++++ b/GPU/Common/VertexDecoderCommon.cpp
+@@ -47,6 +47,9 @@ static const u8 possize[4] = { 3, 3, 6, 12 }, posalign[4] = { 1, 1, 2, 4 };
+ static const u8 wtsize[4] = { 0, 1, 2, 4 }, wtalign[4] = { 0, 1, 2, 4 };
+ 
+ static constexpr bool validateJit = false;
++#ifdef __wasm_simd128__
++extern bool g_puchiLotes;
++#endif
+ 
+ // This array might only be used when non-jitted - when jitted, the matrix is kept in registers whenever possible.
+ alignas(16) static float skinMatrix[12];
+@@ -1397,6 +1400,9 @@ void VertexDecoder::SetVertexType(u32 fmt, const VertexDecoderOptions &options,
+ 
+ 	_assert_msg_(decFmt.uvfmt == DEC_FLOAT_2 || decFmt.uvfmt == DEC_NONE, "Reader only supports float UV");
+ 
++#ifdef __wasm_simd128__
++	PuchiPreparar();
++#endif
+ 	// Only use the handwritten decoders if we have SSE or NEON. Don't want to use these on RISC-V, probably?
+ #if PPSSPP_ARCH(ARM_NEON) || PPSSPP_ARCH(SSE2)
+ 	// See GetVertTypeID. The UV generation modes that don't prescale UV convert it the same way with a
+@@ -1475,6 +1481,13 @@ void VertexDecoder::DecodeVerts(u8 *decodedptr, const u8 *startPtr, const UVScal
+ 		prescaleUV_ = uvScaleOffset;
+ 		// Interpret the decode steps
+ 		const int steps = numSteps_;
++#ifdef __wasm_simd128__
++		if (numLotes_ && g_puchiLotes) {
++			for (int i = 0; i < numLotes_; i++)
++				lotes_[i](this, ptr, decoded, count);
++			return;
++		}
++#endif
+ 		for (; count; count--) {
+ 			for (int i = 0; i < steps; i++) {
+ 				steps_[i](this, ptr, decoded);
+@@ -1805,3 +1818,5 @@ const char *GetStepFunctionName(StepFunction func) {
+ 	}
+ 	return "(unknown)";
+ }
++
++#include "GPU/Common/PuchiVertices.inc"
+diff --git a/GPU/Common/VertexDecoderCommon.h b/GPU/Common/VertexDecoderCommon.h
+index 37bad80..e9064a2 100644
+--- a/GPU/Common/VertexDecoderCommon.h
++++ b/GPU/Common/VertexDecoderCommon.h
+@@ -317,6 +317,13 @@ class VertexDecoder {
+ 	// The decoding steps. Never more than 5 (weight, texcoord, color, normal, pos)
+ 	StepFunction steps_[5]{};
+ 	int numSteps_;
++#ifdef __wasm_simd128__
++	// Cada paso, con el bucle dentro (PuchiVertices.inc); 0, de uno en uno
++	typedef void (*Lote)(const VertexDecoder *dec, const u8 *ptr, u8 *decoded, int count);
++	Lote lotes_[5]{};
++	int numLotes_ = 0;
++	void PuchiPreparar();
++#endif
+ 
+ 	u32 fmt_;
+ 	DecVtxFormat decFmt;
 diff --git a/GPU/GLES/DrawEngineGLES.cpp b/GPU/GLES/DrawEngineGLES.cpp
 index 11514c7..3ae33b4 100644
 --- a/GPU/GLES/DrawEngineGLES.cpp

@@ -6,6 +6,9 @@
 #include <unordered_map>
 #include <unordered_set>
 #include <vector>
+#ifdef __wasm_simd128__
+#include <wasm_simd128.h>
+#endif
 #include "common/common_types.h"
 #include "core/arm/fastinterp/fastinterp_types.h"
 
@@ -78,11 +81,12 @@ struct PuchiEspacio {
         bool deAntes = false;
     };
     // La tabla de los saltos entre regiones (v0.202.0): se mira unas 15.000 veces por fotograma, así que lo que cuenta es que quepa
-    // en la caché. Ocho bytes por entrada, dos sitios seguidos para cada clave y las claves cercanas, juntas
+    // en la caché. Ocho bytes por entrada y las claves cercanas, juntas. Cuatro sitios para cada clave, que se miran a la vez
+    // (v0.218.0): con dos, en un combate de Super Smash Bros. muchas se echaban unas a otras
     static constexpr u32 TAM = 1 << 14;
-    struct Rapida {
-        u32 clave;
-        u32 junto; // la casilla y, en los doce bits de abajo, el número de la entrada; 0, no está traducida
+    struct alignas(32) Rapida {
+        u32 claves[4] = {0xFFFFFFFF, 0xFFFFFFFF, 0xFFFFFFFF, 0xFFFFFFFF};
+        u32 juntos[4] = {}; // la casilla y, en los doce bits de abajo, el número de la entrada; 0, no está traducida
     };
     std::shared_ptr<Memory::PageTable> tablaPaginas;
     std::vector<Rapida> rapida;
@@ -123,16 +127,22 @@ struct PuchiEspacio {
     PuchiEspacio();
     ~PuchiEspacio();
     static u32 hueco(u32 clave) {
-        return ((clave >> 2) ^ (clave >> 15)) & (TAM - 1);
+        return ((clave >> 2) ^ (clave >> 15)) & (TAM / 4 - 1);
     }
     // La casilla y el número de esa clave, juntos; 0, si no está traducida
     u32 rapido(u32 clave) {
-        const u32 h = hueco(clave);
-        if (rapida[h].clave == clave)
-            return rapida[h].junto;
-        return rapida[h ^ 1].clave == clave ? rapida[h ^ 1].junto : buscarLento(clave, h);
+        Rapida& r = rapida[hueco(clave)];
+#ifdef __wasm_simd128__
+        if (const u32 m = wasm_i32x4_bitmask(wasm_i32x4_eq(wasm_v128_load(r.claves), wasm_i32x4_splat(clave))))
+            return r.juntos[__builtin_ctz(m)];
+#else
+        for (u32 i = 0; i < 4; i++)
+            if (r.claves[i] == clave)
+                return r.juntos[i];
+#endif
+        return buscarLento(clave, r);
     }
-    u32 buscarLento(u32 clave, u32 h);
+    u32 buscarLento(u32 clave, Rapida& r);
     void olvidaRapida(u32 clave);
     const Entrada* buscar(u32 clave) {
         const u32 j = rapido(clave);

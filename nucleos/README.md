@@ -232,6 +232,11 @@ Velocidad en el navegador de pruebas (Chromium, dibujo por software), con un pro
 
 La partida es la carpeta de datos guardados (`/sistema/PSP/SAVEDATA`), que la app empaqueta entera (`src/emulador/tarjetaCarpeta.ts`, como las tarjetas de PS2). Los estados ocupan 40 MB, casi todo ceros: la app los guarda sin las páginas vacías (`src/emulador/estadoComprimido.ts`). Hasta la v0.119.0, PPSSPP entregaba una imagen en cada refresco y siempre la volvía a pintar, también si el juego iba a 30; desde la v0.120.0, solo las nuevas. Ninguna llega vacía (comprobado con su disco de prueba, `scripts/psp_disco`).
 
+Menos trabajo del procesador (v0.218.0):
+
+- `PuchiPunto.h`: `vfpu_dot` y `vfpu_multi_dot` (la suma de productos de la consola, exacta bit a bit) con instrucciones de WebAssembly. Lo que se pierde de cada producto sale sin desplazar nada, porque una mantisa va ocho bits arriba y la otra tres: lo que se queda es la palabra alta. El redondeo final lo hace la conversión a decimal. Los infinitos y lo que no es un número siguen en la función de referencia de PPSSPP. Prueba: `prueba_punto.cpp`.
+- `PuchiVertices.inc`: cada paso de `VertexDecoder` recorre todos los vértices (`lotes_`), y los tres del esqueleto van juntos, con la matriz del vértice anterior si los pesos son los mismos. Las mezclas de formas y los pesos en modo directo siguen de uno en uno. Un lote no puede escribir fuera de su campo: el paso de la posición de PPSSPP guarda cuatro números, y el cuarto caía en el vértice siguiente, que de uno en uno se pisaba después. Prueba: `prueba_vertices.cpp`, con todos los formatos.
+
 ## Nintendo 3DS (v0.89.0, en pruebas)
 
 Azahar (https://github.com/azahar-emu/azahar, heredero de Citra, commit `47578f8e8a46557774abd4d3b50d8b60d27ba694`, GPLv2 o posterior) como núcleo de libretro, con nuestro puente (`-DPF_GL`). Lo compila `nucleos/compilar_3ds.sh` con CMake y Ninja: en un hilo, con `-fwasm-exceptions`, SIMD y `--profiling-funcs`, dibujo con su motor de OpenGL sobre WebGL 2 en el lienzo de la app, y el juego leído por su ruta con WORKERFS (.cci o .3ds, .cxi, .3dsx y los comprimidos de Azahar). `nucleos/aligerar.py` acorta los nombres de las funciones y quita las de Boost que quedan a la vista: de 16 a 10,7 MB (3,5 comprimido). No necesita ficheros de la consola: usa la fuente de letra y los datos libres que trae Azahar.
@@ -305,6 +310,8 @@ Código traducido lleno (v0.188.0, `PuchiEspacio::aligerar`): al llegar a 48 MB 
 
 La partida es la tarjeta SD de Azahar (`/sistema/Azahar/sdmc`, con lo guardado y los datos adicionales) más la configuración de la consola, empaquetadas por la app (`src/emulador/tarjetaCarpeta.ts`). Las pantallas las coloca el núcleo con sus opciones (`citra_layout_option` y `citra_swap_screen`), que se pueden cambiar en marcha, igual que la resolución. Juego de prueba propio, en `scripts/n3ds_disco`.
 
+Tabla de los saltos entre regiones (v0.218.0): cuatro sitios por clave (`Rapida`), comparados a la vez con SIMD. Con dos, en un combate de Super Smash Bros. muchas claves se echaban unas a otras y se acababa en `buscarLento`.
+
 ## PS Vita (v0.94.0, en pruebas)
 
 Vita3K (https://github.com/Vita3K/Vita3K, commit `7546104ee237f8e217caf60e743c16a900de5efc`, GPLv2 o posterior). No es un núcleo de libretro y no pasa por el puente: se maneja con las funciones `pv_*` de `nucleos/vita/principal.cpp`, desde `src/emulador/nucleoVita.ts`. Lo compila `nucleos/compilar_vita.sh` con un CMake propio (`nucleos/vita/CMakeLists.txt`) que deja fuera la interfaz de escritorio, SDL, Vulkan, la red y el instalador, con FFmpeg 7.1.1 reducido a los códecs de la consola (H.264, AAC, MP3 y MJPEG).
@@ -329,6 +336,8 @@ Lo propio:
 - El sonido (`audio_wasm.cpp`): lo que mandan las salidas del juego, mezclado a 48 kHz.
 
 El juego se guarda como un solo fichero con todo dentro sin comprimir y un índice al final (`src/lib/paqueteVita.ts`), que el motor monta con WORKERFS sin copiarlo. La partida es la carpeta `savedata` del juego, empaquetada como la de PSP. Programa de prueba propio, en `scripts/vita_disco`.
+
+Punteros de los vértices (v0.218.0, `gl/cola.inc`): un conjunto (VAO) por forma de vértice, con los punteros siempre en el primer vértice del búfer; cada dibujo cambia de conjunto, si su forma es otra, y suma a sus índices por dónde van los suyos. Hace falta que los datos de un dibujo empiecen en un múltiplo de su paso contando desde el principio del lote (`reserva`). Si no se puede (varias corrientes que no cuadran, índices que no caben o un sombreador que usa `gl_VertexID`), se usa el conjunto de Vita3K como antes. Toda llamada directa a WebGL pasa por `al_dia`, que vuelve a ese conjunto. Vita3K dejaba encendidos atributos de dibujos anteriores (`sync_vertex_streams_and_attributes`): en WebGL ahora se apagan, como en su otro camino.
 
 ## Compilar
 

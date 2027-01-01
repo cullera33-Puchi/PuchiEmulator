@@ -3226,7 +3226,7 @@ index 493f58ff..fbc12b1c 100644
          glFramebufferTexture(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, attach_handle, 0);
      }
 diff --git a/vita3k/renderer/src/gl/sync_state.cpp b/vita3k/renderer/src/gl/sync_state.cpp
-index ca176af1..361c7e87 100644
+index ca176af1..93be67e1 100644
 --- a/vita3k/renderer/src/gl/sync_state.cpp
 +++ b/vita3k/renderer/src/gl/sync_state.cpp
 @@ -36,6 +36,14 @@
@@ -3272,6 +3272,24 @@ index ca176af1..361c7e87 100644
              if (!result.first) {
                  LOG_ERROR("Failed to allocate vertex stream data from GPU!");
              } else {
+@@ -990,6 +1010,17 @@ void sync_vertex_streams_and_attributes(const GLState &renderer, GLContext &cont
+     context.bound_vertex_program_id = 0;
+     glBindBuffer(GL_ARRAY_BUFFER, vbo);
+ 
++#ifdef __EMSCRIPTEN__
++    // what an earlier program left enabled and this one doesn't read, as above: pointing at old data, it kept every draw
++    // from sharing its pointers with the others
++    uint32_t read = 0;
++    for (const GLVertexAttribDesc &desc : glvert->cached_attribs)
++        if (desc.location < 32)
++            read |= 1u << desc.location;
++    for (uint32_t stale = context.enabled_attrib_mask & ~read; stale; stale &= stale - 1)
++        glDisableVertexAttribArray(static_cast<GLuint>(std::countr_zero(stale)));
++    context.enabled_attrib_mask &= read;
++#endif
+     for (const GLVertexAttribDesc &desc : glvert->cached_attribs) {
+         if (desc.stride == 0) {
+             // GL reads a stream with a stride of 0 as tightly packed, GXM repeats its first element instead
 diff --git a/vita3k/renderer/src/renderer.cpp b/vita3k/renderer/src/renderer.cpp
 index d0d23f3b..42794fc0 100644
 --- a/vita3k/renderer/src/renderer.cpp

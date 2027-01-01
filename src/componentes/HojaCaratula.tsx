@@ -109,6 +109,8 @@ export function HojaCaratula({ juego, alCerrar, alCambiar }: Props) {
     const anterior = await leerCaratula(juego.id)
     await borrarCaratula(juego.id)
     await marcarElegida()
+    // Podía ser la de otro juego, y las capturas salieron de ella (v0.218.0)
+    if (!deFuera && anterior?.de) await olvidarCapturas(juego.id).catch(() => undefined)
     alCambiar()
     alCerrar()
     if (anterior) avisar('Carátula quitada', { fn: () => void guardarCaratula(anterior).then(alCambiar) })

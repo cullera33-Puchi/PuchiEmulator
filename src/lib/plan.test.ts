@@ -3,7 +3,7 @@ import { beforeEach, describe, expect, it } from 'vitest'
 import { _reiniciarConexion, guardarJuego, leerNota, listarFuera, listarPlan, ponerFuera, ponerPlan, type DatosCritica, type Juego, type JuegoFuera, type JuegoPlan } from './almacen'
 import { importarCopia, prepararCopia } from './copias'
 import { cambiarEstado } from './diario'
-import { anadirAlPlan, apuntarFuera, cambiarASuelto, guardarDelPlan, terminarDelPlan } from './enElPlan'
+import { anadirAlPlan, apuntarFuera, cambiarASuelto, crearParaPlan, guardarDeFuera, guardarDelPlan, terminarDelPlan } from './enElPlan'
 import type { SesionJuego } from './estadisticas'
 import { conHorasPuestas, horasDelMes } from './fuera'
 import { pasarALaApp, pendientesEnLaApp } from './pendientes'
@@ -353,6 +353,45 @@ describe('lo que se guarda', () => {
     await ponerPlan([], (await listarPlan()).map((x) => x.clave))
     await importarCopia(copia)
     expect(await f()).toMatchObject({ suelto: true })
+  })
+
+  it('a ratos sueltos solo van las horas del año, también uno puesto antes de saberlas o creado con las suyas (v0.218.0)', async () => {
+    const ver = async (ahora: number) => ratosSueltos({ plan: await listarPlan(), ano: 2027, juegos: [juego('a')], fuera: await listarFuera(), sesiones: [], ahora }).map((x) => [x.ano, x.total])
+    const ahora = dia(2027, 3, 20)
+    const b: JuegoFuera = { id: id('b'), nombre: 'B', estado: 'pendiente', horas: 123, antesDelMes: { mes: '2027-03', horas: 120 }, anadido: 1, cambiado: 1 }
+    await ponerFuera([b])
+    // Puesto con una versión que no apuntaba las que llevaba
+    await ponerPlan([p('b', { sistema: undefined })])
+    await cambiarASuelto((await listarPlan())[0], true, ahora)
+    expect(await ver(ahora)).toEqual([[3, 123]])
+    // Al pasarlo a la app, las de este año siguen siendo de este año
+    const deshacer = await pasarALaApp([{ fuera: b, juego: juego('a') }])
+    expect(await ver(ahora)).toEqual([[3, 123]])
+    await deshacer()
+    await ponerPlan([], (await listarPlan()).map((x) => x.clave))
+    await ponerFuera([], [b.id])
+    // Creado aquí: las que se ponen ese día son las de antes; las de después, del año
+    const c = await crearParaPlan('Forza', 2027, ahora, true)
+    await guardarDeFuera(conHorasPuestas(c, 150, ahora), ahora)
+    expect(await ver(ahora)).toEqual([[0, 150]])
+    await guardarDeFuera(conHorasPuestas((await listarFuera())[0], 152, dia(2027, 3, 25)), dia(2027, 3, 25))
+    expect(await ver(dia(2027, 3, 25))).toEqual([[2, 152]])
+  })
+
+  it('de ratos sueltos al plan a mitad de mes, no va con retraso ese día (v0.218.0)', async () => {
+    const ahora = dia(2027, 3, 20)
+    await ponerPlan([p('a', { suelto: true, anadido: dia(2027, 1, 1) })])
+    await cambiarASuelto((await listarPlan())[0], false, ahora)
+    const d = (x: Partial<DatosPlan>) => base({ plan: [], critica: horas({ a: 40, b: 40 }), juegos: [juego('a'), juego('b')], ahora, ...x })
+    expect(planificar(d({ plan: await listarPlan() })).meses[2].marcha).toMatchObject({ tocaban: 0, ventaja: 0 })
+    const copia = (await prepararCopia(true, 'x'))!.fichero
+    await ponerPlan([], (await listarPlan()).map((x) => x.clave))
+    await importarCopia(copia)
+    expect(await listarPlan()).toMatchObject([{ entra: ahora }])
+    // Uno suelto de antes no adelanta el día desde el que se cuenta
+    const s: SesionJuego = { juegoId: id('b'), nombre: 'B', sistema: 'psx', inicio: dia(2027, 3, 5), fin: dia(2027, 3, 5) + 36e6, ms: 36e6 }
+    const q = [p('b', { anadido: ahora }), p('f', { suelto: true, anadido: dia(2027, 1, 1) })]
+    expect(planificar(d({ plan: q, sesiones: [s] })).meses[2].marcha).toMatchObject({ jugadas: 0, ventaja: 0 })
   })
 
   it('va en la copia de toda la app, y manda lo más nuevo', async () => {

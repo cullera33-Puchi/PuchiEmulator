@@ -1,6 +1,7 @@
+import 'fake-indexeddb/auto'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import type { Juego } from './almacen'
-import { caratulasDe } from './capturas'
+import { guardarCaratula, type Juego } from './almacen'
+import { bajarCapturas, caratulasDe, leerCapturas, olvidarSiNoHay } from './capturas'
 import { bajarImagen } from './caratulas'
 
 const BASE = 'https://raw.githubusercontent.com/libretro-thumbnails/Sony_-_PlayStation/master/Named_Boxarts/'
@@ -37,5 +38,36 @@ describe('bajar una imagen del archivo', () => {
     expect((await bajarImagen(`${BASE}Enlace.png`))!.size).toBe(900)
     expect(pedidas).toEqual(['Enlace.png', 'Juego & más (Europe).png'])
     expect(await bajarImagen(`${BASE}Falta.png`)).toBeNull()
+  })
+})
+
+describe('las que se guardan (v0.218.0)', () => {
+  const conCache = () => {
+    const m = new Map<string, Response>()
+    vi.stubGlobal('caches', { open: async () => ({ match: async (k: string) => m.get(k)?.clone(), put: async (k: string, r: Response) => void m.set(k, r), delete: async (k: string) => m.delete(k) }) })
+  }
+  it('si le ponen otra carátula mientras se bajan, valen las de la nueva', async () => {
+    conCache()
+    const caratula = (n: string) => guardarCaratula({ id: 'a', datos: new ArrayBuffer(1), origen: 'libretro', fecha: 1, de: `${BASE}${encodeURIComponent(n)}.png` })
+    await caratula('Prueba (Japan)')
+    vi.stubGlobal('fetch', async (u: string) => {
+      if (!u.includes('/Named_')) return Response.json(indice)
+      const n = nombre(u)
+      if (n.includes('Japan')) await caratula('Otra cosa (Europe)')
+      return new Response(new Uint8Array(n.includes('Otra') ? 700 : 900))
+    })
+    await bajarCapturas(juego('Prueba'))
+    expect((await leerCapturas('a'))?.partida?.size).toBe(700)
+    // Las que hay se quedan al cambiar el nombre
+    await olvidarSiNoHay('a')
+    expect(await leerCapturas('a')).not.toBeNull()
+  })
+  it('sin ninguna, al cambiar el nombre se vuelve a buscar', async () => {
+    conCache()
+    vi.stubGlobal('fetch', async () => Response.json(indice))
+    expect(await bajarCapturas({ ...juego('No existe'), id: 'b' })).toEqual({})
+    expect(await leerCapturas('b')).toEqual({})
+    await olvidarSiNoHay('b')
+    expect(await leerCapturas('b')).toBeNull()
   })
 })

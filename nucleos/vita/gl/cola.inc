@@ -9,7 +9,7 @@
 namespace cola {
 enum Orden : uint32_t { ENABLE = 1, DISABLE, PROGRAMA, VIEWPORT, SCISSOR, COLOR, Z, Z_FUNC, CARA, FRENTE, DESPLAZAR, MEZCLA, ECUACION, PATRON_FUNC,
     PATRON_OP, PATRON_ESCRIBE, UNIDAD, TEXTURA, MUESTREADOR, CANALES, RANGO, INDICES, PUNTERO, PUNTERO_ENTERO, ATRIBUTO_SI, ATRIBUTO_NO, DIVISOR,
-    CONSTANTE, CONSTANTE_ENTERA, DIBUJA, DIBUJA_VECES, DIBUJA_SUELTO, CONSTANTE_NATURAL };
+    CONSTANTE, CONSTANTE_ENTERA, DIBUJA, DIBUJA_VECES, DIBUJA_SUELTO, CONSTANTE_NATURAL, CONJUNTO };
 }
 
 EM_JS_DEPS(pv_gl_cola, "$webglGetUniformLocation");
@@ -56,6 +56,7 @@ EM_JS(void, pv_gl_lote, (const uint32_t *subidas, int cuantas, const uint32_t *c
             case 31: gl.drawElementsInstanced(u[p + 1], u[p + 2], u[p + 3], u[p + 4], u[p + 5]); p += 6; break;
             case 32: gl.drawArrays(u[p + 1], u[p + 2], u[p + 3]); p += 4; break;
             case 33: gl.vertexAttribI4ui(u[p + 1], u[p + 2], u[p + 3], u[p + 4], u[p + 5]); p += 6; break;
+            case 34: gl.bindVertexArray(GL.vaos[u[p + 1]]); p += 2; break;
             default: err('pv_gl_lote: orden ' + u[p]); return;
         }
     }
@@ -133,6 +134,16 @@ std::array<GLuint, UNIDADES> q_muestreadores{};
 uint32_t q_toca = 0; // unidades en las que ha cambiado algo
 std::unordered_map<GLuint, std::pair<Atributos, Atributos>> de_vao;
 Atributos q_at, t_at;
+// Los punteros de cada forma de vértice (v0.218.0), en su propio conjunto y siempre al principio del búfer: entre dos dibujos de
+// formas distintas basta con cambiar de conjunto y sumar a los índices. En la calle comercial eran tres punteros por dibujo,
+// más de la mitad de las órdenes. puesto es el que tiene el contexto: el de Vita3K (t_at) o el de una forma
+struct Forma {
+    GLuint conjunto = 0;
+    Atributos t;
+};
+std::unordered_map<uint64_t, Forma> formas;
+Atributos *puesto = &t_at;
+constexpr size_t FORMAS = 256;
 Rango q_rango[RANGOS], t_rango[RANGOS];
 constexpr GLenum CLASES[4] = { GL_TEXTURE_2D, GL_TEXTURE_CUBE_MAP, GL_TEXTURE_2D_ARRAY, GL_TEXTURE_3D };
 
@@ -224,11 +235,18 @@ void estado() {
             apunta(MUESTREADOR, i, muestreadores[i] = q_muestreadores[i]);
     }
 }
+void el_de_siempre() {
+    if (puesto != &t_at) {
+        puesto = &t_at;
+        apunta(CONJUNTO, vao);
+    }
+}
 // Para llamar a WebGL sin pasar por la cola
 void al_dia() {
     if (n > PALABRAS - SITIO)
         vacia();
     estado();
+    el_de_siempre();
     if (unidad != q_unidad)
         apunta(UNIDAD, unidad = q_unidad);
     if (n)
@@ -236,7 +254,8 @@ void al_dia() {
 }
 
 uint8_t *reserva(Zona &z, size_t bytes, size_t alinea, size_t *desde) {
-    size_t a = (z.fin + alinea - 1) / alinea * alinea;
+    // Múltiplo contando desde el principio del lote, que es donde empezará el búfer (v0.218.0)
+    size_t a = z.ini + (z.fin - z.ini + alinea - 1) / alinea * alinea;
     if (a + bytes > z.cabe) { // un dibujo enorme: la memoria crece (no pasa con los datos de los sombreadores)
         const size_t cabe = (a + bytes) * 2;
         z.datos = static_cast<uint8_t *>(realloc(z.datos, cabe));
@@ -279,9 +298,67 @@ void rangos() {
     }
 }
 
-// Los punteros de los vértices. Si solo cambia por dónde empiezan, y en todos el mismo número de vértices, no se tocan: se
+// Deja en el conjunto puesto los punteros que se quieren, cada uno en su sitio
+void punteros(const size_t *de) {
+    for (int i = 0; i < ATRIBUTOS; i++) {
+        const Atributo &q = q_at.a[i];
+        Atributo &t = puesto->a[i];
+        if (q.puesto != t.puesto)
+            apunta(q.puesto ? ATRIBUTO_SI : ATRIBUTO_NO, i);
+        if (q.puesto) {
+            if (!q.misma_forma(t) || t.desde != de[i] || t.lote == 0)
+                apunta(q.entero ? PUNTERO_ENTERO : PUNTERO, i, q.tamano, q.tipo, q.normal, q.paso, de[i], q.bufer);
+            if (q.divisor != t.divisor)
+                apunta(DIVISOR, i, q.divisor);
+            t = q;
+            t.desde = de[i];
+            t.lote = lote;
+        }
+        t.puesto = q.puesto;
+    }
+}
+// Con el conjunto de su forma, si todos los vértices empiezan en el mismo número y cabe en los índices
+bool por_forma(uint32_t tope, uint32_t *suma) {
+    size_t de[ATRIBUTOS];
+    int64_t s = -1;
+    uint64_t clave = 0x9E3779B97F4A7C15ull;
+    for (int i = 0; i < ATRIBUTOS; i++) {
+        const Atributo &q = q_at.a[i];
+        if (!q.puesto)
+            continue;
+        const Zona *z = zona_de(q.bufer);
+        if (!z || q.divisor || !q.paso || q.desde < z->ini)
+            return false;
+        const size_t d = q.desde - z->ini, k = d / q.paso;
+        if (s != -1 && s != static_cast<int64_t>(k))
+            return false;
+        s = static_cast<int64_t>(k);
+        de[i] = d % q.paso;
+        for (const uint64_t x : { uint64_t(i) | uint64_t(q.tamano) << 8 | uint64_t(q.tipo) << 16 | uint64_t(q.entero) << 40 | uint64_t(q.normal) << 41, uint64_t(q.paso) | uint64_t(de[i]) << 20 | uint64_t(q.bufer) << 40 })
+            clave = std::rotl((clave ^ x) * 0xFF51AFD7ED558CCDull, 29);
+    }
+    if (s < 0 || s > tope)
+        return false;
+    auto it = formas.find(clave);
+    if (it == formas.end()) {
+        if (formas.size() >= FORMAS)
+            return false;
+        it = formas.emplace(clave, Forma{}).first;
+        glGenVertexArrays(1, &it->second.conjunto);
+    }
+    if (puesto != &it->second.t) {
+        puesto = &it->second.t;
+        apunta(CONJUNTO, it->second.conjunto);
+    }
+    punteros(de); // nada, salvo la primera vez
+    *suma = static_cast<uint32_t>(s);
+    return true;
+}
+
+// Los punteros de los vértices, en el conjunto de siempre. Si solo cambia por dónde empiezan, y en todos el mismo número de vértices, no se tocan: se
 // devuelve cuántos hay que sumar a los índices
 uint32_t vertices(uint32_t tope) {
+    el_de_siempre();
     size_t de[ATRIBUTOS];
     int64_t suma = -1;
     bool vale = tope > 0;
@@ -315,22 +392,10 @@ uint32_t vertices(uint32_t tope) {
             }
         return static_cast<uint32_t>(suma);
     }
-    for (int i = 0; i < ATRIBUTOS; i++) {
-        const Atributo &q = q_at.a[i];
-        Atributo &t = t_at.a[i];
-        if (q.puesto != t.puesto)
-            apunta(q.puesto ? ATRIBUTO_SI : ATRIBUTO_NO, i);
-        if (q.puesto) {
-            if (!q.misma_forma(t) || t.desde != de[i] || t.lote != lote)
-                apunta(q.entero ? PUNTERO_ENTERO : PUNTERO, i, q.tamano, q.tipo, q.normal, q.paso, de[i], q.bufer);
-            if (q.divisor != t.divisor)
-                apunta(DIVISOR, i, q.divisor);
-            t = q;
-            t.desde = de[i];
-            t.lote = lote;
-        }
-        t.puesto = q.puesto;
-    }
+    for (Atributo &t : t_at.a)
+        if (t.lote != lote)
+            t.lote = 0; // de otro lote: el puntero se vuelve a poner
+    punteros(de);
     return 0;
 }
 
@@ -389,7 +454,10 @@ void dibuja(GLenum modo, GLsizei cuantos, GLenum tipo, size_t desde, GLsizei vec
         else if (const uint32_t m = mayor(reinterpret_cast<const uint16_t *>(z->datos + desde), cuantos); m < 0xFFFE)
             tope = 0xFFFE - m;
     }
-    if (const uint32_t suma = vertices(tope)) {
+    uint32_t suma = 0;
+    if (!por_forma(tope, &suma))
+        suma = vertices(tope);
+    if (suma) {
         if (tipo == GL_UNSIGNED_INT)
             for (GLsizei k = 0; k < cuantos; k++)
                 reinterpret_cast<uint32_t *>(z->datos + desde)[k] += suma;
@@ -397,9 +465,10 @@ void dibuja(GLenum modo, GLsizei cuantos, GLenum tipo, size_t desde, GLsizei vec
             for (GLsizei k = 0; k < cuantos; k++)
                 reinterpret_cast<uint16_t *>(z->datos + desde)[k] += static_cast<uint16_t>(suma);
     }
-    if (t_at.indices != q_at.indices) {
-        apunta(INDICES, t_at.indices = q_at.indices);
-        indices_de_vao[vao] = q_at.indices;
+    if (puesto->indices != q_at.indices) {
+        apunta(INDICES, puesto->indices = q_at.indices);
+        if (puesto == &t_at)
+            indices_de_vao[vao] = q_at.indices;
     }
     const size_t de = z ? desde - z->ini : desde;
     const uint32_t cada = tipo == GL_UNSIGNED_INT ? 4 : tipo == GL_UNSIGNED_SHORT ? 2 : 1;
