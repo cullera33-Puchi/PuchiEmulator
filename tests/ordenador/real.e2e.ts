@@ -3,7 +3,7 @@ import { chromium, expect, test } from '@playwright/test'
 import { execFileSync } from 'node:child_process'
 import { cpSync, existsSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { compilar, equipo, poner } from './equipo'
+import { compilar, copia, equipo, poner } from './equipo'
 
 test.skip(!process.env.REAL, 'Baja los emuladores de verdad')
 test.beforeAll(compilar)
@@ -14,9 +14,15 @@ const pantalla = (a: string) =>
   // También en el registro: los ficheros de GitHub no siempre se pueden bajar
   console.log(`CAPTURA ${a.split(/[\\/]/).pop()} ${readFileSync(`${a}.jpg`).toString('base64')}`)
 
+const espera = (s: number) => new Promise((r) => setTimeout(r, s * 1000))
+
 test('se bajan, se preparan y Dolphin abre un disco', async () => {
   const disco = 'tests/fixtures/prueba-gc.iso'
-  const e = await equipo(({ emulacion }) => poner(join(emulacion, 'GameCube', 'Prueba.iso'), readFileSync(disco)))
+  const tam = statSync(disco).size
+  const e = await equipo(({ nube, emulacion }) => {
+    poner(join(emulacion, 'GameCube', 'Prueba.iso'), readFileSync(disco))
+    poner(join(nube, 'PuchiEmulator', 'PuchiEmulator-partidas-2027-01-01-10.00.00.puchicopia'), copia({ biblioteca: [{ id: 'a'.repeat(40), nombre: 'Prueba', sistema: 'gc', titulo: '', nombreFichero: 'Prueba.iso', tam, anadido: Date.now() }] }))
+  })
   const base = e.url.split('/?')[0]
   const pedir = async (que: string, cuerpo: object = {}) => {
     const r = await fetch(`${base}/app-api/${que}`, { method: 'POST', headers: { 'X-Clave': e.clave }, body: JSON.stringify(cuerpo) })
@@ -41,25 +47,23 @@ test('se bajan, se preparan y Dolphin abre un disco', async () => {
     const ini = readdirSync(e.d, { recursive: true }).map(String).find((f) => /User[\\/]Config[\\/]Dolphin\.ini$/.test(f))
     if (ini) writeFileSync(join(e.d, ini), readFileSync(join(e.d, ini), 'utf8').replace('GFXBackend = Vulkan', 'GFXBackend = D3D'))
     // La app, en su ventana, para ver de verdad el paso de una a otra
-    app = await chromium.launchPersistentContext(join(e.d, 'edge'), { channel: process.env.CANAL, headless: false, args: [`--app=${e.url}`, '--start-fullscreen'] })
-    await new Promise((r) => setTimeout(r, 4000))
-    await pedir('jugar', { juego: { id: 'a'.repeat(40), nombre: 'Prueba', sistema: 'gc', fichero: 'Prueba.iso', tam: statSync(disco).size }, imagen: { escala: 2, mejora: 'bordes' }, botones: { A: [0], B: [2] } })
-    await new Promise((r) => setTimeout(r, 15_000))
+    app = await chromium.launchPersistentContext(join(e.d, 'edge'), { channel: process.env.CANAL, headless: false, args: [`--app=${e.url}`, '--start-fullscreen', '--disable-backgrounding-occluded-windows', '--disable-renderer-backgrounding'] })
+    const page = app.pages()[0]
+    await page.getByRole('button', { name: /Traer mi biblioteca/ }).click()
+    await page.getByRole('button', { name: /^GameCube/ }).first().click()
+    await page.getByRole('button', { name: /^Prueba/ }).first().click()
+    await expect(page.getByText(/Jugando en Dolphin/)).toBeVisible({ timeout: 30_000 })
+    await espera(15)
     pantalla(test.info().outputPath('dolphin.png'))
-    console.log(JSON.stringify(await pedir('marcha')))
     // El menú: el emulador se para, se cambia la resolución y vuelve al mismo punto
     await pedir('accion', { que: 'abrir' })
-    await new Promise((r) => setTimeout(r, 1500))
+    await expect(page.getByTestId('menu-ordenador')).toBeVisible()
+    await espera(1.5)
     pantalla(test.info().outputPath('menu.png'))
-    await pedir('accion', { que: 'guardar' })
-    await new Promise((r) => setTimeout(r, 1500))
-    await pedir('accion', { que: 'abrir' })
-    try {
-      await pedir('accion', { que: 'reabrir', imagen: { escala: 3 }, botones: { A: [0], B: [2] } })
-    } catch (x) {
-      fallos.push((x as Error).message)
-    }
-    await new Promise((r) => setTimeout(r, 12_000))
+    await page.getByRole('radio', { name: 'x3' }).click()
+    await page.getByRole('button', { name: /^Seguir jugando/ }).click()
+    await expect(page.getByTestId('menu-ordenador')).toBeHidden({ timeout: 20_000 })
+    await espera(12)
     pantalla(test.info().outputPath('reabierto.png'))
     await pedir('parar')
     await expect.poll(async () => ((await pedir('marcha')) as { marcha?: { fase: string } }).marcha?.fase, { timeout: 30_000 }).toBe('cerrado')

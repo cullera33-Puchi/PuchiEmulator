@@ -380,7 +380,7 @@ export function OpcionesEnOrdenador({ juego, alBajar }: { juego: Juego; alBajar:
       {juego.sistema === 'x360' || juego.sistema === 'ps3' || juego.sistema === 'switch' ? (
         <p className="pie-grupo">Cada botón en su sitio. Select con Start, el menú. Sin guardados rápidos: guarda dentro del juego.</p>
       ) : juego.sistema === 'wiiu' ? (
-        <p className="pie-grupo">Cada botón en su sitio, como en el mando de la Wii U. Select con Start cierra el juego; con R2, avance rápido. Los botones y la imagen se cambian en Cemu. Lo que pida tocar la pantalla del mando, pendiente.</p>
+        <p className="pie-grupo">Cada botón en su sitio, como en el mando de la Wii U. Select con Start, el menú. Sin guardados rápidos: guarda dentro del juego. Los botones y la imagen se cambian en Cemu. Lo que pida tocar la pantalla del mando, pendiente.</p>
       ) : juego.sistema === 'wii' ? (
         <p className="pie-grupo">Con mando normal: el juego lo ve como el mando clásico de la Wii y como el de GameCube. Los que piden apuntar o mover el mando, pendientes. {ATAJOS}</p>
       ) : (
@@ -603,6 +603,7 @@ export function EsteOrdenador() {
     }
   }
   const buscarBios = async (s: Equipo['consolas'][number]['sistema']) => {
+    if (s === 'switch') return 'Abre el emulador de Switch una vez y pon, desde su menú, las claves y el firmware de tu consola'
     const l = await biosHalladas(s)
     if (!l.length && s === 'ps3') return 'Descarga PS3UPDAT.PUP de la web de PlayStation (Soporte, actualización del software de PS3), déjalo en la carpeta de juegos o en iCloud Drive y vuelve a tocar'
     if (!l.length) return `No encuentro la BIOS de ${SISTEMAS[s].nombre}. Déjala en iCloud Drive o en la carpeta de juegos y vuelve a buscar`
@@ -610,7 +611,7 @@ export function EsteOrdenador() {
     const cual = l.length === 1 ? 0 : await elegir({ titulo: `BIOS de ${SISTEMAS[s].nombre}`, opciones: l.slice(0, 8).map(nombre) })
     if (cual === null || cual < 0) return
     await ponerBios(s, l[cual])
-    return `BIOS puesta: ${nombre(l[cual])}`
+    return s === 'ps3' ? 'Firmware de PlayStation 3 instalado' : `BIOS puesta: ${nombre(l[cual])}`
   }
   const alDiaConICloud = async () => {
     const r = await pedirSincro<{ traido: { puestas?: string[]; choques?: string[] } | null; avisos: string[] }>('sincronizar')
