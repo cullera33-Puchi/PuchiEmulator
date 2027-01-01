@@ -3,6 +3,7 @@
 package main
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -18,11 +19,28 @@ func botonesDelMando() uint32 {
 }
 
 func pulsarTecla(vk uint16) {
+	anotarPrueba(strconv.Itoa(int(vk)))
+}
+
+// La palanca es otro fichero («x y»), y el ratón se apunta con las teclas
+func palancaDerecha() (x, y float64) {
+	b, _ := os.ReadFile(filepath.Join(carpetaPropia(), "palanca-prueba.txt"))
+	fmt.Sscan(string(b), &x, &y)
+	return
+}
+
+func anotarPrueba(s string) {
 	if f, err := os.OpenFile(filepath.Join(carpetaPropia(), "teclas-prueba.txt"), os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o644); err == nil {
-		f.WriteString(strconv.Itoa(int(vk)) + "\n")
+		f.WriteString(s + "\n")
 		f.Close()
 	}
 }
+
+func anchoDe(int) float64 { return 16. / 9 }
+func moverRaton(_ int, x, y float64, toca bool) {
+	anotarPrueba(fmt.Sprintf("raton %.2f %.2f %v", x, y, toca))
+}
+func cambiarPantallaCemu() { anotarPrueba("pantalla del mando") }
 
 func traerApp(bool) bool  { return true }
 func soltarApp()          {}

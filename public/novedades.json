@@ -1,5 +1,16 @@
 [
   {
+    "version": "0.230.0",
+    "fecha": "02/01/2027",
+    "cambios": [
+      "Jak and Daxter y los demás juegos de PlayStation 2 aguantan mejor las partidas largas con muchas cargas de estado.",
+      "Lo que juegas en el ordenador cuenta también como la última vez que jugaste en el iPhone.",
+      "Listas: las que se llaman igual en los dos aparatos se juntan en una, y una copia devuelve la que borraste.",
+      "En la ROG Ally, abrir un juego de PlayStation o de Nintendo 64 ya no hace saltar la pregunta del cortafuegos.",
+      "En la ROG Ally, Wii U: la pantalla del mando con Select y R3, que se toca con la palanca derecha, y el menú ya no cierra el juego."
+    ]
+  },
+  {
     "version": "0.229.0",
     "fecha": "02/01/2027",
     "cambios": [

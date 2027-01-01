@@ -126,9 +126,14 @@ func deSwitchHallado(c *Config) (claves, firmware []string) {
 				por[filepath.Dir(p)]++
 			case strings.HasSuffix(n, ".zip") && strings.Contains(n, "firmware"):
 				if enNube(p) {
-					// Abrirlo lo baja: aquí, y sin esperar para siempre
-					tope := time.Now().Add(3 * time.Minute)
-					if bajar(p, func(float64) bool { return time.Now().Before(tope) }) != nil {
+					// Abrirlo lo baja: aquí, y mientras avance
+					va, desde := 0.0, time.Now()
+					if bajar(p, func(x float64) bool {
+						if x > va {
+							va, desde = x, time.Now()
+						}
+						return time.Since(desde) < 45*time.Second
+					}) != nil {
 						return nil
 					}
 				}

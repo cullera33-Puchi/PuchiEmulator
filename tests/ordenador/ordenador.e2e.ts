@@ -247,6 +247,53 @@ test('el menú encima del juego: cambiar la resolución lo abre otra vez en el m
   }
 })
 
+test('la pantalla del mando de la Wii U: con Select y R3 o desde el menú, la palanca la toca (v0.230.0)', async ({ page }) => {
+  test.skip(process.platform === 'win32', 'En Windows, el ratón es el de verdad')
+  const e = await equipo(({ nube, emulacion }) => {
+    poner(join(nube, 'PuchiEmulator', 'PuchiEmulator-partidas-2027-01-01-10.00.00.puchicopia'), copia({ biblioteca: [ficha(1, 'Prueba de Wii U', 'wiiu', 'Prueba.wua', 4000)] }))
+    poner(join(emulacion, 'WiiU', 'Prueba.wua'), Buffer.alloc(4000, 1))
+    const d = join(emulacion, 'Emuladores', 'Cemu')
+    poner(join(d, 'portable', 'settings.xml'), '<content><Hotkeys><modifiers>0 5</modifiers><ExitApplication>0 4</ExitApplication></Hotkeys></content>')
+    copyFileSync(join(bin, 'emulador' + EXE), join(d, 'Cemu.exe'))
+  })
+  const propia = join(e.d, 'casa', 'AppData', 'Local', 'PuchiSincro')
+  const aMano = async (botones: number, palanca = '0 0', ms = 150) => {
+    poner(join(propia, 'palanca-prueba.txt'), palanca)
+    poner(join(propia, 'mando-prueba.txt'), String(botones))
+    await page.waitForTimeout(ms)
+  }
+  const hecho = () => readFileSync(join(propia, 'teclas-prueba.txt'), 'utf8').trim().split('\n')
+  try {
+    await page.goto(e.url)
+    await page.getByRole('button', { name: /Traer mi biblioteca/ }).click()
+    await expect(page.getByTestId('puesta-en-marcha')).toBeVisible({ timeout: 20_000 })
+    await page.goto(e.url)
+    await page.getByRole('button', { name: /^Wii U/ }).first().click()
+    await page.getByRole('button', { name: /^Prueba de Wii U/ }).first().click()
+    await expect(page.getByText(/Jugando en Cemu/)).toBeVisible({ timeout: 20_000 })
+    // La orden de cerrar de Cemu era la misma que la del menú
+    expect(readFileSync(join(e.emulacion, 'Emuladores', 'Cemu', 'portable', 'settings.xml'), 'utf8')).toContain('<ExitApplication>0 -1<')
+    await aMano(256 + 2048)
+    await aMano(0)
+    await aMano(0, '0.8 0', 400)
+    await aMano(2048)
+    await aMano(0)
+    const h = hecho()
+    expect(h.slice(0, 2)).toEqual(['pantalla del mando', 'raton 0.50 0.50 false'])
+    expect(Number(h.at(-2)!.split(' ')[1])).toBeGreaterThan(0.55)
+    expect(h.at(-2)).toMatch(/0\.50 true$/)
+    expect(h.at(-1)).toMatch(/0\.50 false$/)
+    // Desde el menú, se quita
+    await aMano(768)
+    await aMano(0)
+    await page.waitForTimeout(600)
+    await page.getByRole('button', { name: /^Pantalla del mando/ }).click()
+    await expect.poll(() => hecho().slice(-2)).toEqual(['pantalla del mando', 'raton 1.00 1.00 false'])
+  } finally {
+    e.cerrar()
+  }
+})
+
 test('escribir, cambiar un botón y elegir una carpeta, también con el mando', async ({ page }) => {
   const e = await equipo(({ nube, emulacion }) => {
     poner(join(nube, 'PuchiEmulator', 'PuchiEmulator-partidas-2027-01-01-10.00.00.puchicopia'), copia({ biblioteca: [ficha(1, 'Carrera de prueba', 'gc', 'Carrera.iso', 4000), ficha(3, 'Otra cosa', 'ps3', 'Otra', 10)] }))

@@ -1,5 +1,19 @@
 # Cambios
 
+## 0.230.0 (02/01/2027)
+
+Plan de la noche del 1 al 2 de enero, en una sola versión.
+
+- **Jak and Daxter y el resto de PlayStation 2, sesiones largas con muchas cargas**: en el registro del usuario del 1/1, tras unos 40 minutos y muchas cargas, el espacio de Safari para el código compilado se llenaba y el juego se paraba unos 80 ms cada 1,2 segundos. Cada carga de estado rehacía unos 140 KB de código, porque lo aprendido de un trozo se perdía al quitarlo: ahora, entre 0 y 50. Si aun así falta sitio, los intentos se espacian de 3 a 30 segundos, se hace limpieza al cargar un estado, y un trozo que se rehace y no cabe se queda como estaba en lugar de perderse. Con tres guardados del usuario, diez cargas seguidas con un espacio de 64 MB sin agotarlo. Que la limpieza devuelva el sitio solo se puede ver en el iPhone.
+- **Lo mismo en las demás consolas con traductor** (`src/emulador/sitioCodigo.ts`): si al crear un módulo Safari dice que no le queda sitio, se hace limpieza y se vuelve a intentar.
+- **Mando sin esperas en los menús** (`src/lib/cadaRefresco.ts`): con la pantalla quieta, Safari puede dejar de avisar de los refrescos, y la configuración del mando no leía los botones.
+- **Listas, «¿A qué juego ahora?» y juegos olvidados**: una revisión independiente encontró catorce fallos, corregidos. Los que más se notarían: lo jugado en el otro aparato cuenta como la última vez, dos listas con el mismo nombre hechas en cada aparato quedan en una, una copia que se elige devuelve la lista que se borró, y las notas largas de un juego se leen enteras con el mando.
+- **ROG Ally, RetroArch sin la pregunta del cortafuegos**: la app ya no le manda nada por la red. Guarda y carga con las teclas de RetroArch, y los guardados rápidos del usuario se apartan y se devuelven.
+- **ROG Ally, la pantalla del mando de la Wii U** (`windows/pantallita.go`): Select con R3, o desde el menú, la pone en lugar de la de la tele. La palanca derecha mueve el puntero y, al apretarla, se toca; en un mando de PlayStation, también apretando el panel. En la pantalla de la Ally, con el dedo.
+- **ROG Ally, Wii U: Select con Start cerraba el juego**: era la orden de salir que la app le ponía a Cemu antes de tener su menú, y el juego se cerraba detrás de él. Quitada, también en los Cemu ya preparados. Visto leyendo el código de Cemu, no en la Ally.
+- **ROG Ally, revisión de la v0.228.0 y de esta**: el menú cerrado mientras un juego se volvía a abrir, las copias «Antes de» con el mismo nombre, y el firmware de Switch que tarda en bajar de iCloud.
+- **Pruebas con el motor de Safari**: llevaban desde noviembre en rojo. No era la app: el WebKit de Linux se cae en su propio compositor, que en el iPhone no existe. Van en dos mitades, con más intentos.
+
 ## 0.229.0 (02/01/2027)
 
 Cuatro ideas aprobadas por el usuario el 1/1 y lo que enseñó su registro de Super Smash Bros. (3DS).

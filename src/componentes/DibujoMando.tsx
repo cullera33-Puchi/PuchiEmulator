@@ -5,6 +5,7 @@
 import { useEffect, useState } from 'react'
 import { pulsadosMando } from '../emulador/botones'
 import { leerAjustes } from '../lib/ajustes'
+import { cadaRefresco } from '../lib/cadaRefresco'
 import type { ModeloMando } from '../lib/mandoFisico'
 
 export interface EstadoMando {
@@ -21,9 +22,7 @@ const SUELTO: EstadoMando = { pulsados: 0, ejes: [0, 0, 0, 0], hay: false }
 export function useEstadoMando(): EstadoMando {
   const [estado, setEstado] = useState(SUELTO)
   useEffect(() => {
-    let peticion = 0
-    const mirar = () => {
-      peticion = requestAnimationFrame(mirar)
+    return cadaRefresco(() => {
       const tabla = leerAjustes().mandoFisico?.tabla
       let pulsados = 0
       let hay = false
@@ -39,9 +38,7 @@ export function useEstadoMando(): EstadoMando {
         // sin mandos
       }
       setEstado((v) => (v.pulsados === pulsados && v.hay === hay && v.ejes.every((e, i) => e === ejes[i]) ? v : { pulsados, ejes, hay }))
-    }
-    peticion = requestAnimationFrame(mirar)
-    return () => cancelAnimationFrame(peticion)
+    })
   }, [])
   return estado
 }

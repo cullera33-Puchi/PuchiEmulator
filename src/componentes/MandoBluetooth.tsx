@@ -6,6 +6,7 @@
  */
 import { useEffect, useState } from 'react'
 import { cambiarAjustes, leerAjustes, useAjustes } from '../lib/ajustes'
+import { cadaRefresco } from '../lib/cadaRefresco'
 import { aceptaAbajo, modeloDe, type RespuestaPalanca, type ZonaMuerta } from '../lib/mandoFisico'
 import { registrar } from '../lib/registro'
 import { Glifo } from './AyudaMando'
@@ -73,20 +74,16 @@ function Configurar({ alTerminar }: { alTerminar: () => void }) {
   const [tabla, setTabla] = useState<number[]>(() => Array.from({ length: 17 }, (_, i) => leerAjustes().mandoFisico?.tabla?.[i] ?? i))
   useEffect(() => {
     if (paso >= PASOS.length) return
-    let peticion = 0
     // Hay que soltar lo que estuviera pulsado antes de que cuente uno nuevo
     let antes = new Set(pulsadosCrudos())
-    const mirar = () => {
-      peticion = requestAnimationFrame(mirar)
+    return cadaRefresco(() => {
       const ahora = pulsadosCrudos()
       const nuevo = ahora.find((i) => !antes.has(i))
       antes = new Set(ahora)
       if (nuevo === undefined) return
       setTabla((t) => asignar(t, PASOS[paso][0], nuevo))
       setPaso((p) => p + 1)
-    }
-    peticion = requestAnimationFrame(mirar)
-    return () => cancelAnimationFrame(peticion)
+    })
   }, [paso])
   const terminado = paso >= PASOS.length
   return (

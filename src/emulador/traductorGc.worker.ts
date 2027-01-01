@@ -9,6 +9,9 @@
  */
 import { inicioDeFuncion, pareceCodigo, sumaCodigo, tramosDe, type ImagenPpc, type Traductor, type Tramo } from './traductorGc'
 import { borrarCacheGc, claveCacheGc, guardarAprendidoGc, guardarCacheGc, guardarPuntosGc, leerAprendidoGc, leerCacheGc, leerPuntosGc, limpiarCacheGc, resumenCacheGc, type AprendidoGc, type CabeceraCacheGc, type EntradaCacheGc, type ZonaGc } from './cacheGc'
+import { vigilarSitio } from './sitioCodigo'
+
+vigilarSitio()
 
 /** Un trozo de la memoria de la consola copiado: su dirección y sus bytes */
 export interface TrozoRam {

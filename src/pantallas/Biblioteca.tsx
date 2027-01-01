@@ -183,7 +183,7 @@ export function Biblioteca({ consola, alJugar, alVolver, alCambiarConsola }: Pro
   const [ordenando, setOrdenando] = useState(false)
   const [listas, leerListas] = useListas()
   const [deLista, setDeLista] = useState<string | null>(listaVista)
-  const [cambiandoLista, setCambiandoLista] = useState(false)
+  const [cambiandoLista, setCambiandoLista] = useState<string | null>(null)
   const enLista = vistaBiblioteca === 'lista'
   const pantalla = useRef<HTMLDivElement>(null)
   const vistaMando = useVistaMando()
@@ -454,7 +454,7 @@ export function Biblioteca({ consola, alJugar, alVolver, alCambiarConsola }: Pro
                   </button>
                 ))}
                 {lista && (
-                  <button className="min-h-8 shrink-0 px-2 texto-14 font-medium text-acento dark:text-acento-oscuro" onClick={() => setCambiandoLista(true)}>
+                  <button className="min-h-8 shrink-0 px-2 texto-14 font-medium text-acento dark:text-acento-oscuro" onClick={() => setCambiandoLista(lista.id)}>
                     Cambiar la lista
                   </button>
                 )}
@@ -574,7 +574,7 @@ export function Biblioteca({ consola, alJugar, alVolver, alCambiarConsola }: Pro
         </p>
       </Hoja>
       {texturasHd.elementos}
-      <HojaLista lista={cambiandoLista ? (lista ?? null) : null} juegos={juegos ?? []} caratulas={caratulas} alCerrar={() => setCambiandoLista(false)} alCambiar={recargar} alBorrar={() => (setCambiandoLista(false), verLista(null))} />
+      <HojaLista lista={listas.find((l) => l.id === cambiandoLista) ?? null} juegos={juegos ?? []} otros={!todas} caratulas={caratulas} alCerrar={() => setCambiandoLista(null)} alCambiar={recargar} alBorrar={() => (setCambiandoLista(null), verLista(null))} />
       {opciones.elementos}
     </div>
     </div>

@@ -242,13 +242,16 @@ func ponerJuego(e *Emulador, m Imagen, b Botones) ([]string, error) {
 	case "pcsx2":
 		cambios = append(cambiosPcsx2(e, m), cambioIni{filepath.Join(e.Datos, "inis", "PCSX2.ini"), "UI", "PauseOnFocusLoss", "true"}, cambioIni{filepath.Join(e.Datos, "inis", "PCSX2.ini"), "UI", "ConfirmShutdown", "false"})
 	case "retroarch":
-		// Se para al perder el foco y escucha las órdenes del menú en su puerto
+		// Se para al perder el foco, y las órdenes del menú le llegan por sus teclas (menu.go). Sin puerto abierto, el cortafuegos no pregunta
 		f := filepath.Join(e.Datos, "retroarch.cfg")
 		cambios = cambiosSwan(e, m)
 		if m.sistema == "n64" {
 			cambios = cambiosMupen(e, m)
 		}
-		cambios = append(cambios, cambioIni{f, "", "pause_nonactive", `"true"`}, cambioIni{f, "", "network_cmd_enable", `"true"`}, cambioIni{f, "", "network_cmd_port", `"` + puertoRetro + `"`}, cambioIni{f, "", "input_menu_toggle_btn", `"nul"`}, cambioIni{f, "", "state_slot", `"0"`}, cambioIni{f, "", "savestate_auto_index", `"false"`},
+		cambios = append(cambios, cambioIni{f, "", "pause_nonactive", `"true"`}, cambioIni{f, "", "network_cmd_enable", `"false"`}, cambioIni{f, "", "input_menu_toggle_btn", `"nul"`}, cambioIni{f, "", "state_slot", `"0"`}, cambioIni{f, "", "savestate_auto_index", `"false"`},
+			cambioIni{f, "", "input_save_state", `"f2"`}, cambioIni{f, "", "input_load_state", `"f4"`}, cambioIni{f, "", "input_toggle_fast_forward", `"space"`}, cambioIni{f, "", "input_enable_hotkey", `"nul"`}, cambioIni{f, "", "input_hotkey_device_merge", `"false"`},
+			// Siempre en la ranura del guardado rápido
+			cambioIni{f, "", "input_state_slot_increase", `"nul"`}, cambioIni{f, "", "input_state_slot_decrease", `"nul"`}, cambioIni{f, "", "input_state_slot_increase_btn", `"nul"`}, cambioIni{f, "", "input_state_slot_decrease_btn", `"nul"`},
 			// Lo guardado dentro del juego, al disco a los diez segundos: si no, solo al cerrar, y sin batería se perdía
 			cambioIni{f, "", "autosave_interval", `"10"`})
 		for _, x := range m.mando.retroarch(m.sistema, b) {

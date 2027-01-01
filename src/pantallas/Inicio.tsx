@@ -373,6 +373,13 @@ export function Inicio({ activa = true, alEstadisticas, alAbrirConsola, alAbrirT
         />
       )}
 
+      {!vistaMando && !ultimo && !!juegos?.length && (
+        <div className="lista mb-5">
+          <button className="fila text-acento dark:text-acento-oscuro" onClick={() => setProponiendo(true)}>
+            ¿A qué juego ahora?
+          </button>
+        </div>
+      )}
       {!vistaMando && ultimo && (
         <>
           <div className="flex items-baseline justify-between gap-3">

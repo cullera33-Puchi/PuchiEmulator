@@ -2,7 +2,7 @@ import 'fake-indexeddb/auto'
 import { IDBFactory } from 'fake-indexeddb'
 import { beforeEach, describe, expect, it } from 'vitest'
 import { _reiniciarConexion, listarListas, type ListaJuegos } from './almacen'
-import { borrarLista, cambiarEnLista, crearLista, juegosDe, juntar, leerListas, queLlegan, renombrarLista, vivas } from './listas'
+import { borrarLista, cambiarEnLista, crearLista, juegosDe, juntar, leerListas, queLlegan, renombrarLista, unirIguales, vivas } from './listas'
 
 beforeEach(() => {
   globalThis.indexedDB = new IDBFactory()
@@ -37,6 +37,48 @@ describe('listas del usuario', () => {
     // Borrada allí después: aquí también. Y una cambiada aquí después de borrarse allí, sigue
     expect(juntar(aqui, l({ borrada: true, cambiada: 9 }))).toMatchObject({ borrada: true, juegos: {} })
     expect(juntar(l({ cambiada: 12, juegos: { x: 5 } }), l({ borrada: true, cambiada: 9 }))).toMatchObject({ juegos: { x: 5 } })
+  })
+
+  it('borrada en un aparato y con un juego puesto después en el otro, sigue en los dos', () => {
+    const viva = l({ juegos: { x: 5, y: 20 } })
+    const borrada = l({ borrada: true, cambiada: 10 })
+    const r = juntar(viva, borrada)
+    expect(r).toMatchObject({ cambiada: 11, juegos: { x: 5, y: 20 } })
+    expect(r.borrada).toBeUndefined()
+    expect(juntar(borrada, viva)).toEqual(r)
+    // Y al que la borró le llega viva
+    expect(queLlegan([borrada], [r])).toEqual([r])
+  })
+
+  it('dos con el mismo nombre, hechas en cada aparato, quedan en una, igual en los dos', async () => {
+    const [a, b] = [l({ id: 'a', juegos: { x: 5 } }), l({ id: 'b', nombre: 'CORTOS', juegos: { y: 6 } })]
+    for (const r of [queLlegan([a], [b]), queLlegan([b], [a])]) {
+      const todas = new Map([a, b, ...r].map((x) => [x.id, x]))
+      expect(vivas([...todas.values()])).toMatchObject([{ id: 'a', juegos: { x: 5, y: 6 } }])
+      expect(todas.get('b')).toMatchObject({ borrada: true, juegos: {} })
+    }
+    expect(unirIguales([a, { ...b, nombre: 'Otra' }])).toEqual([a, { ...b, nombre: 'Otra' }])
+    // También al ponerle a una el nombre de otra
+    const [c, d] = [(await crearLista('Uno', ['x'], 1))!, (await crearLista('Dos', ['y'], 2))!]
+    await renombrarLista(d.id, 'uno', 3)
+    const quedan = vivas(await listarListas())
+    expect(quedan).toHaveLength(1)
+    expect([c.id, d.id]).toContain(quedan[0].id)
+    expect(juegosDe(quedan[0]).sort()).toEqual(['x', 'y'])
+  })
+
+  it('con el reloj de un aparato adelantado, lo último que se hace aquí es lo que vale', async () => {
+    const a = (await crearLista('Cortos', [], 1))!
+    await cambiarEnLista(a.id, ['x'], true, 50)
+    const r = (await cambiarEnLista(a.id, ['x'], false, 40))!
+    expect(juegosDe(juntar(r, { ...r, juegos: { x: 50 } }))).toEqual([])
+  })
+
+  it('una copia elegida por el usuario devuelve la lista que se borró aquí; lo que llega del otro aparato, no', () => {
+    const borrada = l({ borrada: true, cambiada: 30 })
+    const copia = l({ juegos: { x: 5 } })
+    expect(queLlegan([borrada], [copia])).toEqual([])
+    expect(queLlegan([borrada], [copia], false, 40)).toEqual([{ ...copia, cambiada: 40 }])
   })
 
   it('lo que ya se tiene no cuenta como cambio', () => {

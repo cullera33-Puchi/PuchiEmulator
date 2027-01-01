@@ -4,6 +4,7 @@
 #include "IopInterprete.h"
 #include "COP_SCU.h"
 #include "EeEmisor.h"
+#include "EeTraductor.h"
 #include <algorithm>
 #include <atomic>
 #include <cstddef>
@@ -61,7 +62,7 @@ namespace PuchiIop
 		catch(err)
 		{
 			console.error('traductor del IOP: ' + err);
-			return 0;
+			return /memory/i.test(String(err)) ? -1 : 0;
 		}
 	});
 
@@ -1094,7 +1095,10 @@ namespace PuchiIop
 #ifdef PUCHI_EE_COMPARA
 		if(g_rompe && g_medidas.modulos % g_rompe == 0) return false;
 #endif
-		return puchi_iop_modulo(m.b.data(), static_cast<int>(m.b.size()), casillas.data(), static_cast<int>(n)) != 0;
+		auto pide = [&]() { return puchi_iop_modulo(m.b.data(), static_cast<int>(m.b.size()), casillas.data(), static_cast<int>(n)); };
+		int bien = pide();
+		if(bien < 0 && PuchiEe::HazSitio() && (bien = pide()) < 0) PuchiEe::SigueSinSitio();
+		return bien > 0;
 	}
 
 	//Los bloques a los que se llega desde el primero sin salir de lo que ya se ha ejecutado alguna vez y no está en otra

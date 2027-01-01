@@ -198,6 +198,13 @@ func ponerMando(e *Emulador, b Botones, m Imagen) error {
 		}
 		return escribir(f[1], []byte(m.mando.dolphin(teclas)))
 	case "cemu":
+		if t, err := leerSiHay(f[1]); err == nil {
+			if n := atajosCemu(string(t), m.mando); n != string(t) {
+				if err := escribir(f[1], []byte(n)); err != nil {
+					return err
+				}
+			}
+		}
 		if m.Escala > 1 {
 			t, err := leerSiHay(f[1])
 			if err == nil && len(t) == 0 {

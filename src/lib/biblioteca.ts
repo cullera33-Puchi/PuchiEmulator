@@ -3,7 +3,8 @@
  * La ROM se copia en el iPhone (IndexedDB) para no tener que elegirla cada vez; el fichero original
  * se queda donde estaba.
  */
-import { blobDeRom, borrarCaratula, borrarRom, contarEstados, ficherosDeMas, guardarBiosNeoGeo, guardarCaratula, guardarJuego, guardarNota, hayPartida, leerCaratula, leerCritica, leerJuego, leerNota, listarPlan, ponerCritica, ponerPlan, limpiarRomsHuerfanas, listarJuegos, modificarJuego, moverRomsAFicheros, pesoDeMas, quitarJuego, type DatosCritica, type EnNube, type EstadoJuego, type Juego } from './almacen'
+import { blobDeRom, borrarCaratula, borrarRom, contarEstados, ficherosDeMas, guardarBiosNeoGeo, guardarCaratula, guardarJuego, guardarNota, hayPartida, leerCaratula, leerCritica, leerJuego, leerNota, listarListas, listarPlan, ponerCritica, ponerPlan, limpiarRomsHuerfanas, listarJuegos, modificarJuego, moverRomsAFicheros, pesoDeMas, quitarJuego, type DatosCritica, type EnNube, type EstadoJuego, type Juego } from './almacen'
+import { cambiarEnLista, enLista, vivas } from './listas'
 import { agruparDiscos, baseGc, borrarCarpetaDisco, conForma, copiarDisco, copiarJuegoVita, copiarPlanJuntar, discoEnZip, discosQueFaltan, ficheroDelDisco, ficherosDelDisco, formaDelDisco, formaDelGrupo, limpiarDiscosHuerfanos, limpiarSobrasDeDiscos, listaDeDiscos, numeroDeDisco, numeroGc, numerosDeDisco, planJuntar, seLeeEntero, sumaDeDisco, type Disco, type GrupoDisco } from './discos'
 import { reconocerDiscoGc } from './discoGc'
 import { abrirJuegoVita, motivoNoListo } from './juegoVita'
@@ -446,6 +447,11 @@ async function pasarLoApuntado(de: string, a: Juego): Promise<void> {
   const suyos = plan.filter((p) => p.id === de)
   const puestos = suyos.filter((p) => !plan.some((x) => x.id === a.id && x.ano === p.ano)).map((p) => ({ ...p, clave: clavePlan(p.ano, a.id), id: a.id, nombre: a.nombre, cambiado: Date.now() }))
   if (suyos.length) await ponerPlan(puestos, suyos.map((p) => p.clave))
+  for (const l of vivas(await listarListas())) {
+    if (!enLista(l, de)) continue
+    await cambiarEnLista(l.id, [a.id], true)
+    await cambiarEnLista(l.id, [de], false)
+  }
 }
 
 /**

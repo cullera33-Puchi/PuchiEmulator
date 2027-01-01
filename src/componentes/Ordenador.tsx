@@ -399,7 +399,14 @@ function MenuDelJuego({ juego, alHacer }: { juego: Juego; alHacer: (que: Paramet
             {fila('Avance rápido', 'avance', 'Select y R2')}
           </>
         )}
+        {juego.sistema === 'wiiu' && (
+          <>
+            <div className="separador" />
+            {fila('Pantalla del mando', 'pantalla', 'Select y R3')}
+          </>
+        )}
       </div>
+      {juego.sistema === 'wiiu' && <p className="pie-grupo">Con ella puesta, la palanca derecha mueve el puntero y, al apretarla, se toca. En la pantalla de la Ally, también con el dedo.</p>}
       {estados && <ImagenEnOrdenador juego={juego} enElJuego />}
       <ExtrasDelJuego juego={juego} enElJuego />
       {estados && juego.sistema !== 'wii' && (
@@ -686,7 +693,7 @@ export function useTamanoDePantalla() {
         // Con un juego abierto, o recién cambiada, se deja para después: si no, la app se quedaba enorme al quitar la tele
         if (Date.now() - Number(sessionStorage.getItem('puchi-ventana') ?? 0) < 60_000) return mirar()
         const { marcha } = await estadoPrograma().catch(() => ({ marcha: null }))
-        if (marcha && !['cerrado', 'listo', 'fallo'].includes(marcha.fase)) return mirar()
+        if (marcha && !['cerrado', 'listo', 'fallo', 'elegir'].includes(marcha.fase)) return mirar()
         sessionStorage.setItem('puchi-ventana', String(Date.now()))
         await otraVentana().then(() => window.close(), () => undefined)
       }, 2500)

@@ -41,11 +41,12 @@ export function HojaOlvidado({ de, alCerrar }: { de: Olvidado | null; alCerrar: 
           </p>
           <p className="cabecera-grupo mt-4">Tus notas</p>
           <div className="lista px-4 py-3">
-            <p className="max-h-[38dvh] overflow-y-auto texto-17 break-words whitespace-pre-wrap">{de.nota}</p>
+            <p className="texto-17 break-words whitespace-pre-wrap">{de.nota}</p>
           </div>
           <p className="pie-grupo">Apuntado {cuando(de.apuntada).toLowerCase()}</p>
+          <div data-pie className="pie-hoja -mx-4 mt-4 bg-[#F2F2F7] px-4 pt-3 dark:bg-zinc-950">
           <button
-            className="boton-lleno mt-4 w-full"
+            className="boton-lleno w-full"
             data-foco-inicial
             onClick={() => {
               void altavoz.activar(leerAjustes().sonarEnSilencio)
@@ -55,6 +56,7 @@ export function HojaOlvidado({ de, alCerrar }: { de: Olvidado | null; alCerrar: 
           >
             <Play size={19} fill="currentColor" /> Jugar
           </button>
+          </div>
         </div>
       )}
     </Hoja>

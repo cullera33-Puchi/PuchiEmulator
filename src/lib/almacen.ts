@@ -842,9 +842,23 @@ export async function guardarSesionJuego(s: SesionJuego): Promise<number> {
 }
 
 /** Añade sesiones de una copia sin repetir las que ya están (mismo juego y misma hora de inicio). */
+/**
+ * La última vez que se jugó, también con lo jugado en el otro aparato (v0.230.0): sin eso, un juego de ayer en el ordenador seguía «hace
+ * cinco semanas»
+ */
+export async function ponerUltimaVez(sesiones: Pick<SesionJuego, 'juegoId' | 'fin'>[]): Promise<void> {
+  const fin = new Map<string, number>()
+  for (const s of sesiones) fin.set(s.juegoId, Math.max(fin.get(s.juegoId) ?? 0, s.fin))
+  for (const j of fin.size ? await listarJuegos() : []) {
+    const t = fin.get(j.id) ?? 0
+    if (t > (j.ultimaVez ?? 0)) await modificarJuego(j.id, (x) => (t > (x.ultimaVez ?? 0) ? { ...x, ultimaVez: t, estado: x.estado === 'pendiente' ? 'probando' : x.estado } : x))
+  }
+}
+
 export async function importarSesiones(sesiones: SesionJuego[]): Promise<number[]> {
   const existentes = new Set((await listarSesiones()).map((s) => `${s.juegoId}:${s.inicio}`))
   const nuevas = sesiones.filter((s) => !existentes.has(`${s.juegoId}:${s.inicio}`))
+  await ponerUltimaVez(sesiones)
   if (!nuevas.length) return []
   const bd = await abrir()
   const tx = bd.transaction('sesiones', 'readwrite')

@@ -1,15 +1,15 @@
 // El menú de la app encima del juego. Select con Start la trae delante; el emulador, al perder el foco, se para solo. Lo que se
-// toca llega al emulador por sus atajos de teclado (RetroArch, por su puerto), y lo que no sabe cambiar en marcha se hace
+// toca llega al emulador por sus atajos de teclado, y lo que no sabe cambiar en marcha se hace
 // guardando el momento, cerrándolo y abriéndolo otra vez ahí
 package main
 
 import (
 	"errors"
 	"io/fs"
-	"net"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -23,8 +23,6 @@ const (
 	tMomento = 0x78 // F9, en la ranura 10, que no usa nadie más
 )
 
-const puertoRetro = "55355"
-
 var delJuego struct {
 	sync.Mutex
 	e    *Emulador
@@ -35,6 +33,9 @@ var delJuego struct {
 	// queriendo: lo ha cerrado el usuario en el menú, y no es que el emulador no arranque
 	queriendo bool
 }
+
+// Dos a la vez se pisarían el momento
+var reabriendo sync.Mutex
 
 func elAbierto() (*Emulador, int) {
 	delJuego.Lock()
@@ -142,74 +143,68 @@ func volverAlJuego() {
 	cambiar(func(m *Marcha) { m.Menu = false })
 }
 
+// teclasRetro: las de RetroArch son otras, las suyas de siempre. Por su puerto, que es como iban, el cortafuegos de Windows preguntaba la
+// primera vez, encima del juego y solo con la pantalla táctil, aunque nadie de fuera hablara con él (v0.230.0)
+var teclasRetro = map[uint16]uint16{tGuardar: 0x71, tCargar: 0x73, tAvance: 0x20, tMomento: 0x71} // F2, F4, espacio y F2
+
 // mandar: una orden al emulador, que ya está delante
-func mandar(e *Emulador, tecla uint16) error {
-	if e.Clave != "retroarch" {
-		// Lo que tarda en volver a estar en marcha tras recuperar el foco
-		time.Sleep(250 * time.Millisecond)
-		pulsarTecla(tecla)
-		return nil
+func mandar(e *Emulador, tecla uint16) {
+	// Lo que tarda en volver a estar en marcha tras recuperar el foco
+	time.Sleep(250 * time.Millisecond)
+	if t := teclasRetro[tecla]; e.Clave == "retroarch" && t != 0 {
+		tecla = t
 	}
-	c, err := net.Dial("udp", "127.0.0.1:"+puertoRetro)
-	if err != nil {
-		return err
-	}
-	defer c.Close()
-	manda := func(x string) { c.Write([]byte(x + "\n")) }
-	if tecla == tMomento {
-		return momentoRetro(c)
-	}
-	manda(map[uint16]string{tGuardar: "SAVE_STATE", tCargar: "LOAD_STATE", tAvance: "FAST_FORWARD"}[tecla])
-	return nil
+	pulsarTecla(tecla)
 }
 
-// momentoRetro guarda en la ranura 10. RetroArch no sabe guardar en una que se le diga: se va de una en una, y una orden solo cuenta si en
-// la imagen anterior no estaba. Por eso se le pregunta después de cada una: la segunda respuesta es de una imagen posterior. Sin
-// respuesta no se guarda nada, que iría a parar a otra ranura
-func momentoRetro(c net.Conn) error {
-	b := make([]byte, 4096)
-	pregunta := func(vale string, plazo time.Duration) bool {
-		for t := time.Now(); time.Since(t) < plazo; {
-			c.Write([]byte("GET_STATUS\n"))
-			c.SetReadDeadline(time.Now().Add(plazo - time.Since(t)))
-			n, err := c.Read(b)
-			if err != nil {
-				return false
-			}
-			if strings.Contains(string(b[:n]), vale) {
-				return true
-			}
-			time.Sleep(20 * time.Millisecond)
+const aparte = ".antes"
+
+func estadosRetro(e *Emulador, fin string, hacer func(f string)) {
+	filepath.WalkDir(e.ruta("states"), func(f string, x fs.DirEntry, err error) error {
+		if err != nil {
+			return filepath.SkipDir
 		}
-		return false
-	}
-	orden := func(x string) bool {
-		c.Write([]byte(x + "\n"))
-		for range 2 {
-			if !pregunta("GET_STATUS", 2*time.Second) {
-				return false
-			}
-			// Que acabe de leer lo de esa imagen: lo que se mande ahora tiene que ser de otra
-			time.Sleep(4 * time.Millisecond)
+		if !x.IsDir() && strings.HasSuffix(strings.ToLower(x.Name()), fin) {
+			hacer(f)
 		}
-		return true
+		return nil
+	})
+}
+
+// devolverRapidos pone otra vez en su sitio los guardados rápidos apartados. También al abrir, por si se cortó a medias
+func devolverRapidos(e *Emulador) {
+	estadosRetro(e, ".state"+aparte, func(f string) {
+		if err := os.Rename(f, strings.TrimSuffix(f, aparte)); err != nil {
+			anotar("Guardado rápido sin devolver: %v", err)
+		}
+	})
+}
+
+// guardarMomento escribe el momento en la ranura 10, que no usa nadie más. RetroArch no sabe guardar en una que se le diga: se apartan los
+// guardados rápidos del usuario, se guarda como uno de esos, pasa a ser el de la 10 y se devuelven los suyos
+func guardarMomento(e *Emulador) string {
+	if e.Clave != "retroarch" {
+		t := time.Now()
+		mandar(e, tMomento)
+		return esperarEstado(e, t, 10*time.Second, ".10.p2s", ".s10")
 	}
-	// Tarda un momento en seguir tras recuperar el foco
-	if !pregunta("PLAYING", 5*time.Second) {
-		return errors.New("El emulador no contesta: nada ha cambiado.")
-	}
-	n := 0
-	for n < 10 && orden("STATE_SLOT_PLUS") {
-		n++
-	}
-	bien := n == 10 && orden("SAVE_STATE")
-	for ; n > 0; n-- {
-		orden("STATE_SLOT_MINUS")
-	}
+	defer devolverRapidos(e)
+	bien := true
+	estadosRetro(e, ".state", func(f string) { bien = os.Rename(f, f+aparte) == nil && bien })
 	if !bien {
-		return errors.New("El emulador no contesta: nada ha cambiado.")
+		return ""
 	}
-	return nil
+	t := time.Now()
+	f := ""
+	// Mira el teclado una vez por imagen: si va muy lento, puede no haberse enterado
+	for i := 0; i < 3 && f == ""; i++ {
+		mandar(e, tMomento)
+		f = esperarEstado(e, t, 4*time.Second, ".state")
+	}
+	if f == "" || os.Rename(f, f+"10") != nil {
+		return ""
+	}
+	return f + "10"
 }
 
 // accion del menú
@@ -236,24 +231,39 @@ func (s *servidor) deMenu(que string, q pedido) error {
 		go cerrarJuego(pid)
 		return nil
 	}
+	if que == "pantalla" && e.Clave == "cemu" {
+		volverAlJuego()
+		time.Sleep(250 * time.Millisecond)
+		select {
+		case pidenPantallita <- struct{}{}:
+		default:
+		}
+		return nil
+	}
 	if sinRapidos(e) {
 		return errors.New("En esta consola no se puede: su emulador no tiene guardados rápidos.")
 	}
 	if t := map[string]uint16{"guardar": tGuardar, "cargar": tCargar, "avance": tAvance}[que]; t != 0 {
+		antes := time.Now()
 		volverAlJuego()
-		return mandar(e, t)
+		mandar(e, t)
+		// Que no crea que ha guardado si no es así
+		if que == "guardar" && e.Clave == "retroarch" && esperarEstado(e, antes, 4*time.Second, ".state") == "" {
+			abrirMenu()
+			return errors.New("El emulador no ha guardado. Prueba otra vez.")
+		}
+		return nil
 	}
 	if que != "reabrir" {
 		return errors.New("No sé hacer eso.")
 	}
-	// El momento va en la ranura 10: el guardado rápido del usuario no se toca
-	antes := time.Now()
-	volverAlJuego()
-	if err := mandar(e, tMomento); err != nil {
-		abrirMenu()
-		return err
+	if !reabriendo.TryLock() {
+		return errors.New("Ya se está abriendo otra vez.")
 	}
-	f := esperarMomento(e, antes)
+	defer reabriendo.Unlock()
+	// El momento va en la ranura 10: el guardado rápido del usuario no se toca
+	volverAlJuego()
+	f := guardarMomento(e)
 	if f == "" {
 		abrirMenu()
 		return errors.New("El emulador no ha guardado el momento: nada ha cambiado. Lo nuevo se pondrá la próxima vez que abras el juego.")
@@ -265,17 +275,17 @@ func (s *servidor) deMenu(que string, q pedido) error {
 	return nil
 }
 
-// esperarMomento: el estado que acaba de escribir el emulador, cuando ya está entero
-func esperarMomento(e *Emulador, desde time.Time) string {
+// esperarEstado: el que acaba de escribir el emulador, cuando ya está entero
+func esperarEstado(e *Emulador, desde time.Time, plazo time.Duration, fines ...string) string {
 	tam, quieto, cual := int64(-1), 0, ""
-	for t := time.Now(); time.Since(t) < 10*time.Second; time.Sleep(100 * time.Millisecond) {
+	for t := time.Now(); time.Since(t) < plazo || quieto > 0; time.Sleep(100 * time.Millisecond) {
 		f, n := "", int64(0)
 		for _, d := range []string{"sstates", "StateSaves", "states"} {
 			filepath.WalkDir(e.ruta(d), func(p string, x fs.DirEntry, err error) error {
 				if err != nil {
 					return filepath.SkipDir
 				}
-				if b := strings.ToLower(x.Name()); x.IsDir() || !(strings.HasSuffix(b, ".10.p2s") || strings.HasSuffix(b, ".s10") || strings.HasSuffix(b, ".state10")) {
+				if b := strings.ToLower(x.Name()); x.IsDir() || !slices.ContainsFunc(fines, func(s string) bool { return strings.HasSuffix(b, s) }) {
 					return nil
 				}
 				if i, err := x.Info(); err == nil && i.Size() > 0 && i.ModTime().After(desde.Add(-50*time.Millisecond)) {

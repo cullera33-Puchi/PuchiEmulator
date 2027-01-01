@@ -23,6 +23,8 @@ var sdl struct {
 	piden   chan chan []Mando
 	parar   chan struct{}
 	botones uint32
+	// La palanca derecha, para la pantalla del mando de la Wii U
+	derecha [2]int16
 }
 
 // aquiSdl: donde SDL escribe. Fuera de las funciones, porque Go puede mover la pila en mitad de una llamada. Solo lo toca su hilo
@@ -155,8 +157,9 @@ func hiloSdl(d *windows.DLL, piden chan chan []Mando, parar chan struct{}) {
 		return r
 	}
 	// De los números de SDL a los de la app
-	de := [15]int{0, 1, 2, 3, 8, -1, 9, 10, 11, 4, 5, 12, 13, 14, 15}
-	toca := time.NewTicker(25 * time.Millisecond)
+	// El 20 es apretar el panel de un mando de PlayStation
+	de := [21]int{0, 1, 2, 3, 8, -1, 9, 10, 11, 4, 5, 12, 13, 14, 15, -1, -1, -1, -1, -1, 16}
+	toca := time.NewTicker(10 * time.Millisecond)
 	defer toca.Stop()
 	for i := 0; ; i++ {
 		select {
@@ -171,10 +174,11 @@ func hiloSdl(d *windows.DLL, piden chan chan []Mando, parar chan struct{}) {
 		case <-toca.C:
 			u("SDL_UpdateGamepads")
 			// Uno que se conecte a media partida
-			if i%80 == 79 {
+			if i%200 == 199 {
 				lista()
 			}
 			var b uint32
+			var derecha [2]int16
 			for _, g := range abiertos {
 				for k, n := range de {
 					if n >= 0 && byte(u("SDL_GetGamepadButton", g, uintptr(k))) != 0 {
@@ -186,9 +190,13 @@ func hiloSdl(d *windows.DLL, piden chan chan []Mando, parar chan struct{}) {
 						b |= 1 << n
 					}
 				}
+				x, y := int16(u("SDL_GetGamepadAxis", g, 2)), int16(u("SDL_GetGamepadAxis", g, 3))
+				if int(x)*int(x)+int(y)*int(y) > int(derecha[0])*int(derecha[0])+int(derecha[1])*int(derecha[1]) {
+					derecha = [2]int16{x, y}
+				}
 			}
 			sdl.Lock()
-			sdl.botones = b
+			sdl.botones, sdl.derecha = b, derecha
 			sdl.Unlock()
 		}
 	}
@@ -234,6 +242,7 @@ func dejarSdl() {
 	if sdl.parar != nil {
 		close(sdl.parar)
 		sdl.parar, sdl.piden, sdl.botones = nil, nil, 0
+		sdl.derecha = [2]int16{}
 	}
 }
 

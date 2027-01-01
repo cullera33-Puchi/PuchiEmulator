@@ -1034,7 +1034,12 @@ func (p *Programa) apuntarAbierto(e *Emulador, j *JuegoApp, ruta string) error {
 			if err != nil {
 				return err
 			}
-			if err := guardarPrevias([]guardada{{Clave: c, Nombre: j.Nombre, Sistema: j.Sistema, Emulador: e.Clave, Fecha: fecha.UnixMilli(), ficheros: viejos}}, time.Now()); err != nil {
+			// Y cuál es la que se pone, para que «Deshacer» sepa si se ha jugado después
+			nuevos, _, err := d.Leer(&antes)
+			if err != nil {
+				return err
+			}
+			if err := guardarPrevias([]guardada{{Clave: c, Nombre: j.Nombre, Sistema: j.Sistema, Emulador: e.Clave, Fecha: fecha.UnixMilli(), ficheros: viejos, puesta: huella(j.Sistema, nuevos)}}, time.Now()); err != nil {
 				return err
 			}
 			a = aqui

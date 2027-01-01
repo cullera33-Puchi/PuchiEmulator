@@ -3,7 +3,7 @@
  * ordenador. Aquí solo se habla con el programa, que es quien toca los ficheros.
  */
 import { leerAjustes } from './ajustes'
-import { guardarJuego, guardarSesionJuego, leerJuego, leerTrucos, listarSesiones } from './almacen'
+import { guardarJuego, guardarSesionJuego, leerJuego, leerTrucos, listarSesiones, ponerUltimaVez } from './almacen'
 import { codigoParaDolphin } from './codigosProgramas'
 import { importarCopia, prepararBiblioteca } from './copias'
 import type { Juego } from './almacen'
@@ -132,9 +132,12 @@ export const jugarAqui = async (j: Juego, elegida: '' | 'iphone' | 'windows' | '
   return pedir('jugar', { juego: paraElPrograma(j), elegida, soloBajar, mando: mandoAbierto, ...(await loElegido(j)) })
 }
 /** Lo que se toca en el menú con el juego abierto. «reabrir»: con la imagen y los botones de ahora, en el mismo punto */
-export const enElJuego = async (j: Juego, que: 'seguir' | 'guardar' | 'cargar' | 'avance' | 'cerrar' | 'reabrir') => {
-  if (que === 'reabrir') mandoAbierto = ultimoMando()
-  return pedir('accion', { que, mando: ultimoMando(), ...(await loElegido(j)) })
+export const enElJuego = async (j: Juego, que: 'seguir' | 'guardar' | 'cargar' | 'avance' | 'cerrar' | 'reabrir' | 'pantalla') => {
+  const mando = ultimoMando()
+  const r = await pedir('accion', { que, mando, ...(await loElegido(j)) })
+  // Solo si se ha abierto otra vez: si no, el juego sigue escuchando al de antes
+  if (que === 'reabrir') mandoAbierto = mando
+  return r
 }
 /** Con qué mando se abrió el juego: el emulador solo escucha a ese */
 let mandoAbierto = ''
@@ -220,6 +223,7 @@ export async function apuntarJugadas(l: SesionJuego[]): Promise<number> {
   const tengo = new Set((await listarSesiones()).map((s) => `${s.juegoId}:${s.inicio}`))
   const nuevas = l.filter((s) => !tengo.has(`${s.juegoId}:${s.inicio}`))
   for (const s of nuevas) await guardarSesionJuego({ juegoId: s.juegoId, nombre: s.nombre, sistema: s.sistema, inicio: s.inicio, fin: s.fin, ms: s.ms })
+  await ponerUltimaVez(nuevas)
   await pedir('apuntadas', { inicios: l.map((s) => s.inicio) })
   return nuevas.length
 }
@@ -230,7 +234,7 @@ const TRAIDA = 'puchiemulator-biblioteca-traida'
 const LLEVADA = 'puchiemulator-biblioteca-llevada'
 
 /** Trae lo último que ha dejado el iPhone en iCloud. Solo suma, y de cada cosa manda lo más nuevo. Dice si ha traído algo */
-export async function traerBiblioteca(): Promise<{ sesiones: number; juegos: number } | null> {
+export async function traerBiblioteca(): Promise<{ sesiones: number; juegos: number; listas: number } | null> {
   const r = await pedirCrudo(`app-api/biblioteca-iphone?tiene=${encodeURIComponent(localStorage.getItem(TRAIDA) ?? '')}`)
   const nombre = decodeURIComponent(r.headers.get('X-Nombre') ?? '')
   if (!nombre) return null
@@ -240,7 +244,7 @@ export async function traerBiblioteca(): Promise<{ sesiones: number; juegos: num
   localStorage.setItem(TRAIDA, nombre)
   if (!x) return null
   registrar('info', 'Biblioteca del iPhone traída', { sesiones: x.sesiones, juegos: x.juegos, notas: x.notas })
-  return { sesiones: x.sesiones, juegos: x.juegos }
+  return { sesiones: x.sesiones, juegos: x.juegos, listas: x.listas }
 }
 
 /** Deja la biblioteca de este ordenador para el iPhone, si ha cambiado desde la última vez */

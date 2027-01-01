@@ -662,6 +662,7 @@ export interface Recuperada {
   /** Juegos de fuera de la app que trae, y fichas de juegos que no estaban (v0.192.0) */
   fuera: number
   juegos: number
+  listas: number
   deshacerEstadosYNotas: () => Promise<void>
 }
 
@@ -718,6 +719,7 @@ async function aplicar(
   alAvanzar?: Avance,
   deLaApp?: DeLaApp,
   vuelta: Vuelta = nuevaVuelta(),
+  deOtroAparato = false,
 ): Promise<Recuperada> {
   const { sesiones, fichas: fichasQueVienen, diario: diarioQueViene, critica, creada, fuera, plan, listas, trucos } = resto
   // Un apunte cambiado después de hacer la copia se queda (v0.192.0)
@@ -783,8 +785,8 @@ async function aplicar(
   const planPrevio = new Map((plan.length ? await listarPlan() : []).map((p) => [p.clave, p]))
   const planNuevo = plan.filter((p) => p.cambiado > (planPrevio.get(p.clave)?.cambiado ?? -1))
   // De las listas, lo último de cada juego: la copia suma, y no quita lo puesto después
-  const listasPrevias = new Map((listas.length ? await listarListas() : []).map((l) => [l.id, l]))
-  const listasNuevas = queLlegan([...listasPrevias.values()], listas)
+  let listasPrevias = new Map<string, ListaJuegos>()
+  let listasNuevas: ListaJuegos[] = []
   const deshacerDatos = () =>
     todosLosPasos([
       () => ajustesAntes && volverAjustes(ajustesAntes),
@@ -813,7 +815,12 @@ async function aplicar(
     }
     await ponerFuera(fueraNuevo)
     await ponerPlan(planNuevo)
-    await ponerListas(listasNuevas)
+    if (listas.length) {
+      // Leídas ahora: con muchas carátulas, lo de antes puede llevar segundos, y el usuario haber cambiado una
+      listasPrevias = new Map((await listarListas()).map((l) => [l.id, l]))
+      listasNuevas = queLlegan([...listasPrevias.values()], listas, deOtroAparato)
+      await ponerListas(listasNuevas)
+    }
     for (const t of trucos) {
       const antes = await leerTrucos(t.id)
       if (antes && antes.fecha >= (Number(t.fecha) || 0)) continue
@@ -897,7 +904,7 @@ async function aplicar(
   const cuantas = partidas.length
   partidas.length = 0
   partidasPrevias.length = 0
-  return { partidas: cuantas, estados: estados.length, sesiones: nuevas.length, notas: notas.length, fuera: fuera.length, juegos: juegosPuestos.length, deshacerEstadosYNotas: () => soloAqui(deshacerEstadosYNotas) }
+  return { partidas: cuantas, estados: estados.length, sesiones: nuevas.length, notas: notas.length, fuera: fuera.length, juegos: juegosPuestos.length, listas: listasNuevas.length, deshacerEstadosYNotas: () => soloAqui(deshacerEstadosYNotas) }
 }
 
 /** Importa una copia en JSON (formato 1 a 4). */
@@ -979,7 +986,7 @@ export async function importarCopia(f: Blob, alAvanzar?: Avance, conTodo = false
     resto.fuera = resto.fuera.filter((j) => vale('fuera', j.id, j.cambiado))
     resto.plan = resto.plan.filter((p) => vale('plan', p.clave, p.cambiado))
     if (deLaApp) deLaApp.biblioteca = deLaApp.biblioteca?.filter((j) => vale('juego', j.id, Math.max(j.anadido || 0, j.fichaCambiada ?? 0)))
-    const r = await aplicar(partidas, estados, resto, alAvanzar, deLaApp, vuelta)
+    const r = await aplicar(partidas, estados, resto, alAvanzar, deLaApp, vuelta, true)
     llegaQuitado(indice.quitados)
     return r
   }
@@ -1019,9 +1026,9 @@ export async function importarCopias(ficheros: File[], alAvanzar?: (fichero: num
     await deshacer().catch((e2: Error) => registrar('error', 'No se pudo dejar como estaba tras fallar la copia', e2.message))
     throw e
   }
-  const suma = (que: 'estados' | 'sesiones' | 'juegos') => hechas.reduce((n, r) => n + r[que], 0)
+  const suma = (que: 'estados' | 'sesiones' | 'juegos' | 'listas') => hechas.reduce((n, r) => n + r[que], 0)
   const mayor = (que: 'partidas' | 'notas' | 'fuera') => Math.max(0, ...hechas.map((r) => r[que]))
-  return { partidas: mayor('partidas'), estados: suma('estados'), sesiones: suma('sesiones'), notas: mayor('notas'), fuera: mayor('fuera'), juegos: suma('juegos'), deshacerEstadosYNotas: deshacer }
+  return { partidas: mayor('partidas'), estados: suma('estados'), sesiones: suma('sesiones'), notas: mayor('notas'), fuera: mayor('fuera'), juegos: suma('juegos'), listas: suma('listas'), deshacerEstadosYNotas: deshacer }
 }
 
 const bibliotecaDe = (i: IndiceCopia): Juego[] => (Array.isArray(i.biblioteca) ? i.biblioteca : []).filter((j) => idValido(j?.id) && typeof j.nombre === 'string' && typeof j.nombreFichero === 'string' && j.sistema in SISTEMAS).map(deCopia)

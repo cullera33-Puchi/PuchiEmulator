@@ -69,7 +69,7 @@ export function Sincronizador({ sinJuego }: { sinJuego: () => boolean }) {
         clearTimeout(espera)
         setEsperando(false)
         const r = await sincronizar(token, () => libre.current())
-        if (r.puestas.length || r.juegos || r.sesiones) avisarJuegosCambiados()
+        if (r.puestas.length || r.juegos || r.sesiones || r.listas) avisarJuegosCambiados()
         // Con un juego delante no sale nada: al volver ya está
         if (!libre.current()) return
         if (r.choques.length) setChoques(r.choques)

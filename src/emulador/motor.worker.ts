@@ -9,8 +9,11 @@ import { tomarCandado } from './candado'
 import type { CorreccionFase } from './fasePantalla'
 import { RitmoPropio, SonidoHilo, type EntradaRitmo, type EventoRitmo } from './ritmoPropio'
 import type { Disposicion } from './pintor'
+import { vigilarSitio } from './sitioCodigo'
 import type { NombreNucleo } from '../lib/sistemas'
 import type { PantallasDS, PrincipalDS } from './pantallasDS'
+
+vigilarSitio()
 
 let motor: Motor | null = null
 /** Ritmo propio (v0.33.0; todas las consolas desde la v0.41.0): el bucle de fotogramas del hilo */

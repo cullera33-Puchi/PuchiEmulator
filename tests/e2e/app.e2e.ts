@@ -2523,8 +2523,10 @@ test('un juego se pasa a iCloud con su copia comprobada y se juega sin copiarlo 
     const el = [...document.querySelectorAll<HTMLElement>('.hoja-capa [role="dialog"]')].at(-1)!
     const pausa = (ms: number) => new Promise((r) => setTimeout(r, ms))
     const toque = (tipo: string, y: number) => {
-      const t = new Touch({ identifier: 1, target: el, clientX: 180, clientY: y })
-      el.dispatchEvent(new TouchEvent(tipo, { bubbles: true, cancelable: true, touches: tipo === 'touchend' ? [] : [t], changedTouches: [t] }))
+      // El WebKit de Linux no deja crear un toque: un evento con sus mismos datos
+      const t = { identifier: 1, target: el, clientX: 180, clientY: y } as unknown as Touch
+      const e = new Event(tipo, { bubbles: true, cancelable: true })
+      el.dispatchEvent(Object.assign(e, { touches: tipo === 'touchend' ? [] : [t], changedTouches: [t] }))
     }
     toque('touchstart', 300)
     for (let y = 320; y <= 480; y += 20) {
@@ -3130,7 +3132,8 @@ test.describe('mando', () => {
   })
 })
 
-test('capturas en la ficha del juego: se bajan al abrirla o todas desde Ajustes, y se quedan', async ({ page }) => {
+test('capturas en la ficha del juego: se bajan al abrirla o todas desde Ajustes, y se quedan', async ({ page, browserName }) => {
+  test.skip(browserName === 'webkit', 'El WebKit de Linux de las pruebas olvida las cachés al recargar si no hay service worker, y con él la prueba no ve las peticiones')
   const pedidas: string[] = []
   await page.route('https://raw.githubusercontent.com/**', (r) => {
     const u = decodeURIComponent(r.request().url())

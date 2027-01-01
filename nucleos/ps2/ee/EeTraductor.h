@@ -174,7 +174,13 @@ namespace PuchiEe
 	u64 SumaRegion(const Region&);
 	//Safari no ha querido el último módulo: no le queda sitio para más código
 	extern bool g_sinSitio;
-	void PideMemoria();
+	void PideMemoria(int ms = 150);
+	//Lo mismo para los tres traductores (v0.230.0). Limpia, si toca: cada limpieza para el juego, así que no más de una cada
+	//pocos segundos, y si no ha servido, cada vez más separadas. Con true, vale la pena intentarlo otra vez
+	bool HazSitio();
+	void SigueSinSitio();
+	bool SinSitioAhora();	//esperando a la siguiente
+	void ReponSitio();
 	void ReiniciaTraductor();
 	void SinCambios();
 }

@@ -71,6 +71,8 @@ export function HojaQueJuego({ abierta, alCerrar, alJugar }: { abierta: boolean;
   )
   return (
     <Hoja abierta={abierta} alCerrar={alCerrar} titulo="¿A qué juego ahora?">
+      {/* Con los datos ya leídos: si no, el mando marcaba lo primero que había y no «Jugar» */}
+      {datos && (
       <div data-testid="que-juego">
         <div className="space-y-2">
           <Segmentado etiqueta="Cuánto tiempo tienes" valor={rato} opciones={RATOS} alCambiar={(r) => (setRato(r), setVa(0))} />
@@ -86,7 +88,7 @@ export function HojaQueJuego({ abierta, alCerrar, alJugar }: { abierta: boolean;
             />
           )}
         </div>
-        {datos && !uno && <p className="mt-8 mb-4 text-center texto-15 text-zinc-500">{datos.juegos.length ? 'Ningún juego encaja. Prueba con otra cosa.' : 'Añade juegos y te propongo uno.'}</p>}
+        {!uno && <p className="mt-8 mb-4 text-center texto-15 text-zinc-500">{datos.juegos.length ? 'Ningún juego encaja. Prueba con otra cosa.' : 'Añade juegos y te propongo uno.'}</p>}
         {uno && (
           <>
             <div className="mt-4 flex gap-4" data-testid="propuesta">
@@ -136,6 +138,7 @@ export function HojaQueJuego({ abierta, alCerrar, alJugar }: { abierta: boolean;
           </>
         )}
       </div>
+      )}
     </Hoja>
   )
 }

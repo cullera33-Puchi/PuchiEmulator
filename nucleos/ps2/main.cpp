@@ -507,6 +507,8 @@ extern "C" EMSCRIPTEN_KEEPALIVE double ps2_traductor(int cual)
 	case 33: return v.mayor;
 	// Veces que se ha pasado de un trozo a otro de un programa partido por no caber (v0.165.0)
 	case 34: return v.cortados;
+	// Y de las veces que no quedaba sitio, las que ni soltando lo viejo lo ha habido (v0.230.0)
+	case 35: return m.sigueSinSitio;
 	// El IOP por regiones (v0.138.0): módulos creados, regiones puestas, KB, ms de traducir y bloques interpretados
 	case 70: return PuchiIop::g_medidas.modulos;
 	case 71: return PuchiIop::g_medidas.vivas;

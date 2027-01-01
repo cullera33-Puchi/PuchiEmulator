@@ -305,6 +305,9 @@ func abrirUnaVez(e *Emulador, j *JuegoApp, ruta, desde string, q pedido, parar <
 		return nil, "", err
 	}
 	defer volverImagen()
+	if e.Clave == "retroarch" {
+		devolverRapidos(e)
+	}
 	if desde != "" {
 		deImagen = append(deImagen, argsDesde(e, desde)...)
 	}
@@ -331,6 +334,9 @@ func abrirUnaVez(e *Emulador, j *JuegoApp, ruta, desde string, q pedido, parar <
 	delJuego.Unlock()
 	acaba := make(chan struct{})
 	go vigilarMenu(acaba, q.Botones["app:menu"])
+	if e.Clave == "cemu" {
+		go vigilarPantallita(orden.Process.Pid, acaba)
+	}
 	go asomar(orden.Process.Pid, acaba)
 	err = orden.Wait()
 	close(acaba)
@@ -387,6 +393,9 @@ func contarJugado() func() time.Duration {
 }
 
 // partidaAntes trae lo nuevo del iPhone antes de jugar. Si este juego se ha jugado en los dos sitios, hay que elegir
+// sinMirar: cuándo no ha contestado iCloud
+var sinMirar time.Time
+
 func (p *Programa) partidaAntes(j *JuegoApp, elegida string) (espera bool, err error) {
 	if carpetaPartidas(p.c) == "" {
 		return false, nil
@@ -395,9 +404,15 @@ func (p *Programa) partidaAntes(j *JuegoApp, elegida string) (espera bool, err e
 	preguntar := func(por string) {
 		cambiar(func(x *Marcha) { x.Fase, x.Error, x.FechaAlli, x.FechaAqui = "elegir", por, 0, 0 })
 	}
+	if elegida == "aqui" && time.Since(sinMirar) < 10*time.Minute {
+		// Ya ha dicho que con la de aquí: no se le hace esperar otra vez a que no conteste
+		return false, nil
+	}
 	m, err := p.mirar()
 	if err != nil {
-		if n := p.ultimoDelIPhone(); n != "" && n != p.e.UltimoIPhone && elegida == "" {
+		sinMirar = time.Now()
+		// Elegida la del iPhone, tampoco se juega con otra sin decirlo
+		if n := p.ultimoDelIPhone(); n != "" && n != p.e.UltimoIPhone && (elegida == "" || elegida == "iphone") {
 			preguntar(err.Error())
 			return true, nil
 		}

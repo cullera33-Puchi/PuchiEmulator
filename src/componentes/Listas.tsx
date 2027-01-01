@@ -1,7 +1,7 @@
 /** Las listas del usuario (v0.229.0): poner un juego en ellas, crearlas y cambiarlas. Lo que se guarda, en `listas.ts` */
 import { Check, ListPlus } from 'lucide-react'
 import { useCallback, useEffect, useMemo, useState } from 'react'
-import { listarListas, type Juego, type ListaJuegos } from '../lib/almacen'
+import { listarJuegos, listarListas, type Juego, type ListaJuegos } from '../lib/almacen'
 import { estadoDe } from '../lib/biblioteca'
 import type { JuegoExplorado } from '../lib/explorar'
 import { plural } from '../lib/formato'
@@ -16,6 +16,15 @@ export function useListas(): [ListaJuegos[], () => Promise<void>] {
   const leer = useCallback(() => listarListas().then((l) => setListas(vivas(l)), (e: Error) => registrar('error', 'Sin leer las listas', e.message)), [])
   useEffect(() => void leer(), [leer])
   return [listas, leer]
+}
+
+/** Los juegos que hay en la biblioteca: los que se quitaron siguen apuntados en sus listas, pero no cuentan */
+function useEnLaBiblioteca(al: unknown): string[] {
+  const [ids, setIds] = useState<string[]>([])
+  useEffect(() => {
+    if (al) void listarJuegos().then((l) => setIds(l.map((j) => j.id)), () => undefined)
+  }, [al])
+  return ids
 }
 
 function Nombre({ valor, boton, alAceptar }: { valor: string; boton: string; alAceptar: (nombre: string) => Promise<void> }) {
@@ -49,6 +58,7 @@ function Nombre({ valor, boton, alAceptar }: { valor: string; boton: string; alA
 export function HojaListasDe({ juego, alCerrar, alCambiar }: { juego: Juego | null; alCerrar: () => void; alCambiar: () => void | Promise<void> }) {
   const { avisar } = useInterfaz()
   const [listas, leer] = useListas()
+  const estan = useEnLaBiblioteca(juego)
   useEffect(() => {
     if (juego) void leer()
   }, [juego, leer])
@@ -75,7 +85,7 @@ export function HojaListasDe({ juego, alCerrar, alCambiar }: { juego: Juego | nu
                     {i > 0 && <div className="separador" />}
                     <button className="fila" role="checkbox" aria-checked={esta} onClick={() => void hacer(() => cambiarEnLista(l.id, [juego.id], !esta))}>
                       <span className="min-w-0 flex-1 truncate">{l.nombre}</span>
-                      <span className="texto-15 text-zinc-500">{juegosDe(l).length}</span>
+                      <span className="texto-15 text-zinc-500">{juegosDe(l).filter((id) => estan.includes(id)).length}</span>
                       <span className="grid w-6 place-items-center">{esta && <Check size={20} strokeWidth={2.5} className="text-acento dark:text-acento-oscuro" />}</span>
                     </button>
                   </div>
@@ -102,13 +112,15 @@ export function HojaListasDe({ juego, alCerrar, alCambiar }: { juego: Juego | nu
 }
 
 /** Cambiar una lista: su nombre, sus juegos y borrarla */
-export function HojaLista({ lista, juegos, caratulas, alCerrar, alCambiar, alBorrar }: { lista: ListaJuegos | null; juegos: Juego[]; caratulas: Map<string, string>; alCerrar: () => void; alCambiar: () => Promise<void>; alBorrar: () => void }) {
+export function HojaLista({ lista, juegos, otros, caratulas, alCerrar, alCambiar, alBorrar }: { lista: ListaJuegos | null; juegos: Juego[]; /** No son todos: solo los de una consola */ otros: boolean; caratulas: Map<string, string>; alCerrar: () => void; alCambiar: () => Promise<void>; alBorrar: () => void }) {
   const { avisar, confirmar } = useInterfaz()
   const [anadiendo, setAnadiendo] = useState(false)
   useEffect(() => setAnadiendo(false), [lista?.id])
+  const todos = useEnLaBiblioteca(lista)
   const paraElegir = useMemo(() => juegos.map((j): JuegoExplorado => ({ id: j.id, nombre: j.nombre, sistema: j.sistema, lugar: SISTEMAS[j.sistema].nombre, estado: estadoDe(j) }) as JuegoExplorado), [juegos])
   if (!lista) return <Hoja abierta={false} alCerrar={alCerrar}>{null}</Hoja>
   const suyos = juegos.filter((j) => enLista(lista, j.id))
+  const deOtras = otros ? todos.filter((id) => enLista(lista, id)).length - suyos.length : 0
   return (
     <Hoja abierta alCerrar={() => (anadiendo ? setAnadiendo(false) : alCerrar())} titulo={anadiendo ? `Añadir a «${lista.nombre}»` : 'Cambiar la lista'}>
       {anadiendo ? (
@@ -157,6 +169,7 @@ export function HojaLista({ lista, juegos, caratulas, alCerrar, alCambiar, alBor
               </div>
             ))}
           </div>
+          {deOtras > 0 && <p className="pie-grupo">Y {plural(deOtras, 'juego', 'juegos')} de otras consolas. Los ves en «Todos los juegos».</p>}
           <div className="lista mt-5">
             <button
               className="fila text-red-600 dark:text-red-500"

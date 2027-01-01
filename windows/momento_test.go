@@ -3,80 +3,66 @@
 package main
 
 import (
-	"net"
-	"strings"
+	"os"
+	"path/filepath"
 	"testing"
 	"time"
 )
 
-// Un RetroArch que va a lo que se le diga por imagen: lee todo lo que ha llegado, y una orden solo vale si en la imagen anterior no estaba
-func retroDeMentira(t *testing.T, imagen time.Duration, callaA int) (net.Conn, func() (ranura int, guardadas []int)) {
-	s, err := net.ListenUDP("udp", &net.UDPAddr{IP: net.IPv4(127, 0, 0, 1)})
-	bien(t, err)
+// retroDeMentira escribe «Prueba.state» cada vez que le llega su tecla, como RetroArch; con `sordo`, no se entera de las primeras
+func retroDeMentira(t *testing.T, e *Emulador, sordo int) func() {
 	para, hecho := make(chan struct{}), make(chan struct{})
-	ranura, guardadas, ordenes := 0, []int{}, 0
+	teclas := filepath.Join(carpetaPropia(), "teclas-prueba.txt")
+	os.MkdirAll(carpetaPropia(), 0o755)
+	os.Remove(teclas)
 	go func() {
 		defer close(hecho)
-		antes := map[string]bool{}
-		b := make([]byte, 4096)
+		vistas := 0
 		for {
 			select {
 			case <-para:
 				return
-			case <-time.After(imagen):
+			case <-time.After(5 * time.Millisecond):
 			}
-			ahora := map[string]bool{}
-			for {
-				s.SetReadDeadline(time.Now().Add(time.Millisecond))
-				n, de, err := s.ReadFromUDP(b)
-				if err != nil {
-					break
-				}
-				x := strings.TrimSpace(string(b[:n]))
-				if x != "GET_STATUS" {
-					ahora[x] = true
-					ordenes++
-				} else if callaA == 0 || ordenes < callaA {
-					s.WriteToUDP([]byte("GET_STATUS PLAYING psx,Juego,crc32=0\n"), de)
+			b, _ := os.ReadFile(teclas)
+			for n := len(b) / 4; vistas < n; {
+				if vistas++; vistas > sordo && string(b[:4]) == "113\n" {
+					escribir(filepath.Join(e.Datos, "states", "Prueba.state"), []byte("el momento"))
 				}
 			}
-			if ahora["STATE_SLOT_PLUS"] && !antes["STATE_SLOT_PLUS"] {
-				ranura++
-			}
-			if ahora["STATE_SLOT_MINUS"] && !antes["STATE_SLOT_MINUS"] {
-				ranura--
-			}
-			if ahora["SAVE_STATE"] && !antes["SAVE_STATE"] {
-				guardadas = append(guardadas, ranura)
-			}
-			antes = ahora
 		}
 	}()
-	c, err := net.Dial("udp", s.LocalAddr().String())
-	bien(t, err)
-	return c, func() (int, []int) {
-		time.Sleep(3 * imagen)
-		close(para)
-		<-hecho
-		s.Close()
-		return ranura, guardadas
+	return func() { close(para); <-hecho }
+}
+
+func TestElMomentoNoTocaLosGuardadosRapidos(t *testing.T) {
+	t.Setenv("LOCALAPPDATA", t.TempDir())
+	for _, sordo := range []int{0, 1} {
+		e := &Emulador{Clave: "retroarch", Datos: t.TempDir()}
+		suyo, otro := filepath.Join(e.Datos, "states", "Prueba.state"), filepath.Join(e.Datos, "states", "nucleo", "Otro.state")
+		bien(t, escribir(suyo, []byte("el del usuario")))
+		bien(t, escribir(otro, []byte("otro suyo")))
+		fin := retroDeMentira(t, e, sordo)
+		f := guardarMomento(e)
+		fin()
+		if f != suyo+"10" {
+			t.Fatalf("momento en %q", f)
+		}
+		for ruta, vale := range map[string]string{suyo: "el del usuario", otro: "otro suyo", f: "el momento"} {
+			if b, _ := os.ReadFile(ruta); string(b) != vale {
+				t.Fatalf("%s: %q", ruta, b)
+			}
+		}
 	}
 }
 
-func TestElMomentoVaSiempreALaRanura10(t *testing.T) {
-	for _, imagen := range []time.Duration{time.Millisecond, 16 * time.Millisecond, 40 * time.Millisecond} {
-		c, fin := retroDeMentira(t, imagen, 0)
-		bien(t, momentoRetro(c))
-		if r, g := fin(); r != 0 || len(g) != 1 || g[0] != 10 {
-			t.Fatalf("a %v: ranura %d, guardado en %v", imagen, r, g)
-		}
-	}
-	// Si deja de contestar a mitad, no se guarda en ninguna
-	c, fin := retroDeMentira(t, time.Millisecond, 6)
-	if momentoRetro(c) == nil {
-		t.Fatal("tenía que decirlo")
-	}
-	if _, g := fin(); len(g) != 0 {
-		t.Fatal(g)
+func TestLosRapidosVuelvenSiSeCortoAMedias(t *testing.T) {
+	e := &Emulador{Clave: "retroarch", Datos: t.TempDir()}
+	f := filepath.Join(e.Datos, "states", "Prueba.state")
+	bien(t, escribir(f+aparte, []byte("el del usuario")))
+	bien(t, escribir(f, []byte("el momento")))
+	devolverRapidos(e)
+	if b, _ := os.ReadFile(f); string(b) != "el del usuario" || hay(f+aparte) {
+		t.Fatalf("%q", b)
 	}
 }

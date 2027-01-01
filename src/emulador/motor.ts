@@ -21,6 +21,7 @@ import { NucleoPlay } from './nucleoPlay'
 import { NucleoVita } from './nucleoVita'
 import { NucleoDolphin } from './nucleoDolphin'
 import { aNucleo, type PantallasDS, type PrincipalDS } from './pantallasDS'
+import { sitioCodigo } from './sitioCodigo'
 import { elegirPintor, Pintor2D, type Disposicion, type Imagenes, type Pintor, type PreferenciaPintor, type TipoPintor } from './pintor'
 
 /** Firma corta de la lista de sombreadores, para saber si ha cambiado sin guardarla entera */
@@ -286,6 +287,8 @@ export class Motor {
       t = ahora
     }
     // PlayStation 2 (v0.59.0): Play!, con su adaptador; GameCube, Dolphin con el suyo; el resto, núcleos de libretro
+    const sitio = sitioCodigo()
+    if (sitio) sitio.activo = c.nucleo !== 'play'
     const nucleo: NucleoMotor =
       c.nucleo === 'play' ? await NucleoPlay.cargar(c.opciones) : c.nucleo === 'dolphin' ? await NucleoDolphin.cargar(c.opciones) : c.nucleo === 'vita' ? await NucleoVita.cargar(c.opciones) : await Nucleo.cargar(c.nucleo, c.opciones)
     paso('nucleo')
@@ -562,7 +565,9 @@ export class Motor {
     this.entrega = { imagenes: e.imagenes, medidas: 0, errores: 0, ms: [0, 0, 0] }
     const propia = this.nucleo.medida?.()
     const m = propia || e.medidas ? { ...propia, ...partes } : undefined
-    return this.lector ? { ...m, ...this.lector.medida() } : m
+    const sitio = sitioCodigo()?.medida()
+    if (!this.lector && !(sitio && Object.keys(sitio).length)) return m
+    return { ...m, ...this.lector?.medida(), ...sitio }
   }
 
   fotogramas(p: PeticionFotogramas): ResultadoFotogramas {
@@ -828,6 +833,7 @@ export class Motor {
       this.nucleo.cargarEstado(this.antesDeCargar)
       this.antesDeCargar = null
     }
+    sitioCodigo()?.alCargar()
     return { ok, imagenes: this.imagenTrasCargar() }
   }
 
@@ -851,6 +857,7 @@ export class Motor {
     if (!antes) return { ok: false, imagenes: null }
     this.antesDeCargar = null
     const ok = this.nucleo.cargarEstado(antes)
+    sitioCodigo()?.alCargar()
     return { ok, imagenes: this.imagenTrasCargar() }
   }
 

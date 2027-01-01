@@ -23,6 +23,8 @@ export interface Sincronizado {
   choques: Llegada[]
   juegos: number
   sesiones: number
+  /** Listas del usuario que han cambiado aquí */
+  listas: number
   /** Ha subido algo */
   subido: boolean
   avisos: string[]
@@ -58,7 +60,7 @@ async function hacer(token: string, sinJuego: () => boolean): Promise<Sincroniza
   const carpeta = await carpetaDrive(token)
   const ficheros = await ficherosDe(token, carpeta)
   const de = (a: Aparato) => ficheros.filter((f) => f.appProperties?.de === a).sort((a, b) => (a.modifiedTime < b.modifiedTime ? 1 : -1))[0] as FicheroDrive | undefined
-  const r: Sincronizado = { puestas: [], choques: [], juegos: 0, sesiones: 0, subido: false, avisos: [] }
+  const r: Sincronizado = { puestas: [], choques: [], juegos: 0, sesiones: 0, listas: 0, subido: false, avisos: [] }
 
   // Primero lo que llega: lo que se sube después ya cuenta con ello
   const suyo = de(otro)
@@ -71,6 +73,7 @@ async function hacer(token: string, sinJuego: () => boolean): Promise<Sincroniza
       if (!sinJuego()) throw new ErrorDrive('Con un juego abierto no se cambia ninguna partida.')
       const p = await abrirPaquete(datos)
       r.juegos = p.biblioteca?.juegos ?? 0
+      r.listas = p.biblioteca?.listas ?? 0
       r.sesiones = p.biblioteca?.sesiones ?? 0
       const entran = p.llegadas.filter((l) => l.decision === 'entra')
       const iguales = p.llegadas.filter((l) => l.decision === 'igual')
@@ -98,6 +101,7 @@ async function hacer(token: string, sinJuego: () => boolean): Promise<Sincroniza
     if (s.traido?.choques?.length) r.avisos.push(`Jugado en los dos sitios, se elige al abrirlo: ${s.traido.choques.join(', ')}`)
     const b = await traerBiblioteca()
     r.juegos = b?.juegos ?? 0
+    r.listas = b?.listas ?? 0
     r.sesiones = b?.sesiones ?? 0
     await llevarBiblioteca(true)
   }

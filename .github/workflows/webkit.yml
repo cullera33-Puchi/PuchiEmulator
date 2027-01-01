@@ -2,7 +2,8 @@ name: Pruebas con WebKit
 
 # Las pruebas de navegador con WebKit, el motor de Safari (v0.41.0), en cada envío. Van aparte de la
 # publicación: un fallo aquí avisa (cruz roja en GitHub) pero no la para. Es el WebKit de Linux, no el
-# Safari del iPhone; lo que no puede hacer, la prueba lo salta con su motivo.
+# Safari del iPhone; lo que no puede hacer, la prueba lo salta con su motivo. Fuera de GitHub se puede ejecutar con el
+# WebKit de la imagen oficial de Playwright (mcr.microsoft.com/playwright, carpeta ms-playwright) y PLAYWRIGHT_BROWSERS_PATH.
 
 on:
   push:
@@ -21,6 +22,11 @@ jobs:
   webkit:
     runs-on: ubuntu-latest
     timeout-minutes: 25
+    # En dos mitades a la vez (v0.230.0): enteras pasaban de los 25 minutos y se cortaban sin resultado
+    strategy:
+      fail-fast: false
+      matrix:
+        parte: [1, 2]
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -30,10 +36,10 @@ jobs:
       - run: npm ci
       - run: npm run build
       - run: npx playwright install --with-deps webkit
-      - run: npm run e2e:webkit -- --trace off ${PRUEBA:+-g "$PRUEBA"} --repeat-each ${REPETIR:-1}
+      - run: npm run e2e:webkit -- --trace off ${PRUEBA:+-g "$PRUEBA"} --repeat-each ${REPETIR:-1} --shard ${{ matrix.parte }}/2
         env:
           PRUEBA: ${{ inputs.prueba }}
           REPETIR: ${{ inputs.repetir }}
-      # Si falla, cómo estaba la página (v0.46.0): aquí no se puede ejecutar WebKit
+      # Si falla, cómo estaba la página (v0.46.0)
       - if: always()
         run: find test-results \( -name error-context.md -o -name registro.txt -o -name eventos.txt -o -name sonda.txt \) -exec sh -c 'echo "== $1"; cat "$1"' _ {} \;

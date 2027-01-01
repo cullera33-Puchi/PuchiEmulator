@@ -203,6 +203,19 @@ test('se bajan, se preparan y Dolphin abre un disco', async () => {
         // Lo que dice la página que se ve, que además la obliga a pintarse; y otra vez la pantalla
         await page.screenshot({ path: test.info().outputPath(`${n}-pagina.png`) })
         pantalla(test.info().outputPath(`${n}-menu-despues.png`))
+        if (n === 'psx') {
+          // El guardado rápido desde el menú, por las teclas de RetroArch, y sin ningún puerto abierto: el cortafuegos preguntaría (v0.230.0)
+          await page.getByRole('button', { name: /^Guardar/ }).first().click()
+          await expect(page.getByTestId('menu-ordenador')).toBeHidden({ timeout: 20_000 })
+          await espera(2)
+          const estados = readdirSync(join(retro, 'states'), { recursive: true }).map(String)
+          console.log('estados', estados)
+          if (!estados.some((f) => /psx.*\.state$/i.test(f))) fallos.push('psx: no ha guardado')
+          if (/:55355\b/.test(execFileSync('netstat', ['-an']).toString())) fallos.push('psx: RetroArch tiene un puerto abierto')
+          await pedir('accion', { que: 'abrir' })
+          await expect(page.getByTestId('menu-ordenador')).toBeVisible()
+          await espera(1)
+        }
         await page.getByRole('radio', { name: 'x3' }).click()
         await page.getByRole('button', { name: /^Seguir jugando/ }).click()
         await expect(page.getByTestId('menu-ordenador')).toBeHidden({ timeout: 20_000 })

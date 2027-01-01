@@ -161,7 +161,7 @@ export interface PaqueteAbierto {
   /** Partidas de juegos que no están en la app */
   sinJuego: string[]
   /** Lo que ha traído la biblioteca del otro aparato (v0.222.0): ya está puesto */
-  biblioteca?: { sesiones: number; juegos: number }
+  biblioteca?: { sesiones: number; juegos: number; listas?: number }
 }
 
 /** De qué juego de la app es una partida: por su identificador, por el código del disco o por el nombre de su fichero */

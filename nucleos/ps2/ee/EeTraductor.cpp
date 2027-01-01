@@ -188,9 +188,12 @@ namespace PuchiEe
 				if(performance.now() - t0 > ms / 2) guardada = null;
 				for(let k = 0; k < 5000; k++) x = [k];
 			}
-			return x || guardada;
+			if(!x) return guardada;
 		}
 		catch(e) {}
+		//Recogidos no es sueltos: Safari destruye los objetos en su bucle, al que este hilo no vuelve, o al crear otros de la
+		//misma clase. Y cuando no queda sitio, un módulo nuevo falla antes de llegar a ser un objeto. Los vacíos no piden sitio
+		try { for(let k = 0; k < 400; k++) new WebAssembly.Module(new Uint8Array([0, 97, 115, 109, 1, 0, 0, 0])); } catch(e) {}
 	});
 	EM_JS(int, puchi_ee_compartida, (void), { return typeof SharedArrayBuffer !== 'undefined' && wasmMemory.buffer instanceof SharedArrayBuffer ? 1 : 0; });
 	EM_JS(int, puchi_ee_modulo, (const void* p, int n, const void* ayudas, int cuantas, const void* casillas, int funciones, int id), {
@@ -313,7 +316,37 @@ namespace PuchiEe
 		*r.puesta = 1;
 	}
 	void OlvidaRegion(Region& r) { puchi_ee_olvida(static_cast<int>(r.id)); }
-	void PideMemoria() { puchi_ee_recoge(150); }
+	void PideMemoria(int ms) { puchi_ee_recoge(ms); }
+	static constexpr double ENTRE_LIMPIEZAS = 3000, ESPERA_MAX = 30000;
+	static double g_hastaSitio = 0, g_cuantoEspera = ENTRE_LIMPIEZAS, g_limpiado = -1e9;
+	bool SinSitioAhora() { return g_hastaSitio && emscripten_get_now() < g_hastaSitio; }
+	void ReponSitio()
+	{
+		g_hastaSitio = 0;
+		g_cuantoEspera = ENTRE_LIMPIEZAS;
+	}
+	bool HazSitio()
+	{
+		const double t = emscripten_get_now();
+		if(SinSitioAhora()) return false;
+		if(t - g_limpiado < ENTRE_LIMPIEZAS)
+		{
+			g_hastaSitio = g_limpiado + ENTRE_LIMPIEZAS;
+			return false;
+		}
+		//Un buen rato sin que falte: como la primera vez
+		if(t - g_limpiado > ESPERA_MAX * 2) ReponSitio();
+		PideMemoria(g_cuantoEspera > ENTRE_LIMPIEZAS ? 400 : 150);
+		g_limpiado = emscripten_get_now();
+		g_medidas.sinSitio++;
+		return true;
+	}
+	void SigueSinSitio()
+	{
+		g_medidas.sigueSinSitio++;
+		g_hastaSitio = emscripten_get_now() + g_cuantoEspera;
+		g_cuantoEspera = std::min(g_cuantoEspera * 2, ESPERA_MAX);
+	}
 	void ReiniciaTraductor()
 	{
 		puchi_ee_nada();
@@ -2336,6 +2369,7 @@ namespace PuchiEe
 		std::vector<std::unique_ptr<Traduccion>> ts;
 		std::vector<size_t> cual;
 		std::unordered_set<u32> cubiertos;
+		g_sinSitio = false;
 		u32 largo = 0;
 		for(size_t i = 0; i < entradas.size(); i++)
 		{

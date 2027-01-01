@@ -20,6 +20,7 @@ import {
   listarListas,
   listarPartidas,
   ponerFuera,
+  ponerUltimaVez,
   quitarJuego,
   type Juego,
   type JuegoFuera,
@@ -399,10 +400,17 @@ describe('las listas del usuario (v0.229.0)', () => {
     await importarCopia(despues.fichero)
     expect(juegosDe(vivas(await listarListas())[0]).sort()).toEqual([disco.id, id('c')])
 
-    // Borrada aquí: lo antiguo no la devuelve, y la copia de antes tampoco
+    // Borrada aquí: lo que llega del otro aparato no la devuelve, y una copia que se elige, sí (v0.230.0)
     await borrarLista(l.id)
-    await importarCopia(copia)
+    await importarCopia(copia, undefined, false, undefined, true)
     expect(vivas(await listarListas())).toEqual([])
+    await importarCopia(copia)
+    expect(vivas(await listarListas())).toMatchObject([{ nombre: 'Cortos', juegos: { [disco.id]: 1000 } }])
+    // Y lo jugado en el otro aparato cuenta como la última vez
+    await ponerUltimaVez([{ juegoId: disco.id, fin: 5000 }, { juegoId: disco.id, fin: 4000 }])
+    expect((await listarJuegos())[0].ultimaVez).toBe(5000)
+    await ponerUltimaVez([{ juegoId: disco.id, fin: 4500 }])
+    expect((await listarJuegos())[0].ultimaVez).toBe(5000)
 
     await borrarBase()
     const r = await importarCopia(copia)

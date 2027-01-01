@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 )
 
@@ -45,11 +46,23 @@ func mandoCemu(b Botones) string {
 	return t + "\t\t</mappings>\n\t</controller>\n</emulated_controller>\n"
 }
 
-// ajustesCemu: settings.xml. Vulkan, en español, sin sus preguntas de la primera vez. Cemu no tiene menú para el mando:
-// Select con Start cierra el juego, y con R2, avance rápido
+// ajustesCemu: settings.xml. Vulkan, en español, sin sus preguntas de la primera vez. Select con R2, avance
+// rápido. Hasta la v0.229.0, Select con Start era además su orden de cerrar: con el menú de la app, el juego se cerraba detrás (atajosCemu)
 const ajustesCemu = "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<content>\n\t<check_update>false</check_update>\n\t<gp_download>true</gp_download>\n\t<vk_warning>true</vk_warning>\n\t<use_discord_presence>false</use_discord_presence>\n\t<fullscreen>true</fullscreen>\n\t<console_language>5</console_language>\n" +
 	"\t<Graphic>\n\t\t<api>1</api>\n\t\t<VSync>1</VSync>\n\t\t<AsyncCompile>true</AsyncCompile>\n\t</Graphic>\n" +
-	"\t<Hotkeys>\n\t\t<modifiers>0 5</modifiers>\n\t\t<ExitApplication>0 4</ExitApplication>\n\t\t<ToggleFastForward>0 43</ToggleFastForward>\n\t</Hotkeys>\n</content>\n"
+	"\t<Hotkeys>\n\t\t<modifiers>0 5</modifiers>\n\t\t<ToggleFastForward>0 43</ToggleFastForward>\n\t</Hotkeys>\n</content>\n"
+
+// atajosCemu quita esa orden a quien la tenga de antes, y pone Select con su número, que con SDL es otro
+func atajosCemu(t string, m Mando) string {
+	if strings.Contains(t, "<ToggleFastForward>0 43<") {
+		n := "5"
+		if m.Sdl {
+			n = "4"
+		}
+		t = regexp.MustCompile(`<modifiers>0 [45]</modifiers>`).ReplaceAllString(t, "<modifiers>0 "+n+"</modifiers>")
+	}
+	return regexp.MustCompile(`<ExitApplication>\s*(-?\d+) 4\s*</ExitApplication>`).ReplaceAllString(t, "<ExitApplication>$1 -1</ExitApplication>")
+}
 
 // faltaClave: los .wud y .wux van cifrados y Cemu los abre con el keys.txt de la consola del usuario, que pone él
 func faltaClave(e *Emulador, ruta string) error {

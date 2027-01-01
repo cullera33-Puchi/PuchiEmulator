@@ -338,7 +338,13 @@ func guardarPrevias(gs []guardada, ahora time.Time) error {
 	if err != nil {
 		return err
 	}
-	if err := escribir(filepath.Join(carpetaPrevias(), "Antes "+ahora.Format(formaFecha)+".zip"), b); err != nil {
+	f := filepath.Join(carpetaPrevias(), "Antes "+ahora.Format(formaFecha)+".zip")
+	// Dos en el mismo segundo: la segunda, con el siguiente
+	for hay(f) {
+		ahora = ahora.Add(time.Second)
+		f = filepath.Join(carpetaPrevias(), "Antes "+ahora.Format(formaFecha)+".zip")
+	}
+	if err := escribir(f, b); err != nil {
 		return err
 	}
 	limpiarViejos(carpetaPrevias(), "Antes ", maxPrevio)

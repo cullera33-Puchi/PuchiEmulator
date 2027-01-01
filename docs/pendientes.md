@@ -15,7 +15,8 @@ Lista viva, pedida el 31/12/2026. Lo que se confirma se quita de aquí y queda e
 
 | Qué | Para qué |
 | --- | --- |
-| Jak and Daxter o Gran Turismo 4, un rato largo (v0.217.0 o posterior) | Cuánto baja el trabajo y el calor con los núcleos nuevos |
+| Jak and Daxter, un rato largo con muchas cargas (v0.230.0 o posterior) | Que ya no acabe a tirones (`trKb`, `trSinSitio`, `trSigueSinSitio`) |
+| Gran Turismo 4, un rato largo (v0.217.0 o posterior) | Cuánto baja el trabajo y el calor con los núcleos nuevos |
 | Ratchet & Clank de PSP desde iCloud, unos minutos (v0.219.0 o posterior) | Si se acaban los parones de un segundo |
 | The Warriors, unos minutos (v0.219.0 o posterior) | Cuánto baja el trabajo del procesador |
 | Un juego de rol de GBA, Super Nintendo o DS (v0.206.0 o posterior) | Medir el ahorro con la imagen quieta |
@@ -46,12 +47,12 @@ Lista viva, pedida el 31/12/2026. Lo que se confirma se quita de aquí y queda e
 - Quitar un juego en un aparato y sincronizar el otro: si la pregunta es lo que esperaba (v0.226.0).
 - En la Ally, jugar con el mando de PlayStation 5 por Bluetooth, también en el menú encima del juego (v0.225.0).
 - En la Ally, un juego de PlayStation de varios discos empezado en el iPhone: que siga donde estaba y que lo jugado vuelva (v0.228.0).
-- En la Ally, si al abrir RetroArch por primera vez el cortafuegos de Windows pregunta encima del juego: se contesta con la pantalla táctil, y da igual qué (v0.228.0).
+- En la Ally, que al abrir un juego de PlayStation o de Nintendo 64 por primera vez el cortafuegos de Windows ya no pregunte (v0.230.0).
 - En la Ally, pasar de los controles de la consola al mando de PlayStation 5 a media partida, y quitar la tele con un juego abierto (v0.228.0).
 - En la Ally, «Partidas anteriores» en un juego: volver a una de antes y a la de ahora (v0.225.0).
 - En la tele: que la app salga grande sola y que Suspender y Apagar funcionen (v0.225.0).
 - En la Ally, el menú encima del juego (Select con Start), cambiar la resolución desde él, y el modo consola en la pantalla y en la tele (v0.223.0).
-- Un juego de Wii con mando normal, otro de Wii U en .wua, un truco y un pack de texturas en la Ally (v0.223.0).
+- Un juego de Wii con mando normal, otro de Wii U en .wua (con la pantalla del mando: Select y R3, y la palanca derecha; v0.230.0), un truco y un pack de texturas en la Ally (v0.223.0).
 - En la Ally, un juego de Xbox 360, otro de PlayStation 3 (antes, su firmware, de la web de PlayStation) y otro de Switch: la app instala Ryubing y Eden; las claves y el firmware de tu consola, en la carpeta «Switch» de los juegos (v0.225.0).
 - Final Fantasy IX de PlayStation: falta un `.sbi` por disco, con el mismo nombre que el disco.
 - Lista de juegos para la nota, la duración y el impacto, y carátulas de los de fuera.
@@ -64,7 +65,6 @@ Lista viva, pedida el 31/12/2026. Lo que se confirma se quita de aquí y queda e
 - Wii en la Ally: el mando de la Wii de verdad (apuntar, moverlo y el Nunchuk), aparcado por el usuario el 1/1/2027: la mayoría se juegan con mando normal.
 - AYN Thor (Android): aparcada por el usuario el 1/1/2027. Lo más rápido, probar la app en su Chrome; lo mejor, la misma app con los emuladores de Android.
 - El resto de consolas del iPhone en la Ally (PSP, DS, 3DS, Dreamcast, Saturn y las clásicas): más adelante, porque las juega en el móvil.
-- Wii U en la Ally: la pantalla táctil del mando.
 - Que la app se abra sola con Windows en la Ally: cuando esté estable (decisión del usuario del 1/1).
 - Rendimiento de las consolas: en pausa hasta que lleguen los registros de arriba (decisión del usuario del 1/1).
 - Ideas de la revisión del 1/1, sin decidir: la última nota a la vista al abrir un juego que llevas semanas sin tocar, el resumen del año como imagen, «¿A qué juego ahora?» dentro de la app, listas propias, pasar los «Ratos sueltos» de un año a otro y una papelera de estados.

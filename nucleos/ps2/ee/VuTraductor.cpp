@@ -19,6 +19,7 @@
 #include "ee/Vpu.h"
 #include "EeEmisor.h"
 #include "EePuente.h"
+#include "EeTraductor.h"
 
 //Redondear hacia cero también en la VU: eso solo lo hace Play!
 extern bool g_puchiRedondeoVu;
@@ -345,6 +346,7 @@ namespace PuchiVu
 		std::vector<u8> codigo;
 		u32 casilla = 0;
 		size_t bytes = 0;
+		double hasta = 0;	//no cabía en Safari: cuándo se intenta otra vez (v0.230.0)
 		u32 salidas = 0, tope = g_tope;	//saltos por registro a sitios que no conoce
 	};
 
@@ -415,7 +417,7 @@ namespace PuchiVu
 		catch(err)
 		{
 			console.error('traductor de la VU1: ' + err);
-			return -1;
+			return /memory/i.test(String(err)) ? -2 : -1;
 		}
 	});
 	EM_JS(void, puchi_vu_suelta, (int casilla, int nada), { wasmTable.set(casilla, wasmTable.get(nada)); });
@@ -490,7 +492,11 @@ namespace PuchiVu
 			const double antesModulo = emscripten_get_now();
 			int libre = -1;
 			if(!g_libres.empty()) { libre = static_cast<int>(g_libres.back()); g_libres.pop_back(); }
-			const int c = puchi_vu_modulo(m.b.data(), static_cast<int>(m.b.size()), static_cast<int>(reinterpret_cast<uintptr_t>(&Patea)), libre);
+			auto pide = [&]() { return puchi_vu_modulo(m.b.data(), static_cast<int>(m.b.size()), static_cast<int>(reinterpret_cast<uintptr_t>(&Patea)), libre); };
+			int c = pide();
+			if(c == -2 && PuchiEe::HazSitio() && (c = pide()) == -2) PuchiEe::SigueSinSitio();
+			if(c == -2) u->hasta = emscripten_get_now() + 5000;
+			if(c < 0 && libre >= 0) g_libres.push_back(static_cast<u32>(libre));
 #ifdef PUCHI_EE_COMPARA
 			puchi_vu_vuelca(m.b.data(), static_cast<int>(m.b.size()), static_cast<int>(pc));
 #endif
@@ -543,7 +549,14 @@ namespace PuchiVu
 
 	static Unidad* Busca(u32 pc)
 	{
-		if(Unidad* u = g_porPc[pc >> 3]) return u;
+		if(Unidad* u = g_porPc[pc >> 3])
+		{
+			if(!u->hasta || emscripten_get_now() < u->hasta) return u;
+			for(auto& x : g_porPc)
+				if(x == u) x = nullptr;
+			for(size_t i = 0; i < g_unidades.size(); i++)
+				if(g_unidades[i].get() == u) { g_unidades.erase(g_unidades.begin() + static_cast<long>(i)); break; }
+		}
 		Unidad* vale = nullptr;
 		for(auto& u : g_unidades)
 			if(u->pc == pc && Vale(*u)) { vale = u.get(); break; }

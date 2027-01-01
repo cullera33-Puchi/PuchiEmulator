@@ -451,7 +451,8 @@ export class NucleoPlay implements NucleoMotor {
       trQuitadas: d(2),
       // De las quitadas, las que han vuelto tal cual (v0.133.0), y las veces que a Safari no le quedaba sitio para más código
       trVueltas: d(17),
-      ...(ahora[18] ? { trSinSitio: ahora[18] } : {}),
+      // y, de esas, las que ni soltando lo viejo lo ha habido (v0.230.0)
+      ...(ahora[18] ? { trSinSitio: ahora[18], trSigueSinSitio: l(35) } : {}),
       // Veces que ha salido del código traducido por un acceso a memoria fuera de lo normal, y regiones rehechas (v0.135.0)
       trSalidas: d(19),
       trRehechas: d(20),

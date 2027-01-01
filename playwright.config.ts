@@ -36,7 +36,9 @@ export default defineConfig({
       // WebGL por software en el navegador sin tarjeta gráfica (Nintendo 64 dibuja con WebGL 2)
       use: { browserName: 'chromium', launchOptions: { args: ['--enable-unsafe-swiftshader'] } },
     },
-    { name: 'webkit', use: { browserName: 'webkit' } },
+    // Con más intentos (v0.230.0): a su hilo de composición, que es propio del WebKit de Linux y no está en el iPhone, le da por
+    // caerse de vez en cuando al abrir un juego, y la página se va con él
+    { name: 'webkit', retries: process.env.CI ? 3 : 0, use: { browserName: 'webkit' } },
   ],
   webServer: {
     command: `npx vite preview --port ${PUERTO} --strictPort`,
