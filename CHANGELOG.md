@@ -1,5 +1,16 @@
 # Cambios
 
+## 0.217.0 (01/01/2027)
+
+Menos trabajo del procesador en PlayStation 2, dentro de lo prioritario para el usuario (bajar el consumo). La imagen no cambia. Cuentas en instrucciones, hechas aquí con el motor de Chrome.
+
+- Escrituras que no cambian nada (`PuchiNoHaceNada`, `ps2_ajuste` 121, bit 8): volver a elegir la textura que ya está puesta, o vaciar la caché de texturas de la consola, que aquí no existe, ya no obliga a revisar el estado del dibujo. Jak and Daxter repite su textura en cada tira: en la misma ventana, las revisiones que no encontraban nada pasan de unas 332.000 a 26.000.
+- Paletas lejos de lo que se pinta (`PuchiPaletaLejos`, bit 16): cada pintado daba la paleta por vieja y la siguiente textura la leía entera otra vez, aunque se pintara en otra zona de la memoria. Ahora solo si puede caer encima, o si se copia algo de la tarjeta gráfica a la memoria. Dos texturas seguidas con la misma paleta la cargan una vez.
+- Vértices seguidos que dibujan (`cortos` en `PuchiTriangulos`): van en su propio bucle, sin llevar la cuenta de los principios de tira ni de los que no dibujan.
+- En Jak and Daxter, preparar los vértices pasa de 33,2 a 23,0 millones de instrucciones por campo. En Los Simpson y Gran Turismo 4 no se aprecia, y en cuatro capturas de otros juegos va de un 1 % menos a un 3 % más.
+- `nucleos/ps2/banco/vertices.mjs`: prueba también las texturas con paleta, y su WebGL imitado compara ahora el contenido de las texturas y los vértices de cada triángulo que se dibuja. Hasta aquí creía que las texturas iban por un búfer y solo comparaba su sitio. Con un fallo metido a propósito, lo caza.
+- Apuntes de uso rehechos con el código nuevo.
+
 ## 0.216.0 (31/12/2026)
 
 Menos trabajo del procesador en PlayStation 2, dentro de lo prioritario para el usuario (bajar el consumo). La imagen no cambia. Cuentas en instrucciones, hechas aquí con el motor de Chrome.
