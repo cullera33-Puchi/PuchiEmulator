@@ -2,6 +2,9 @@
 package main
 
 import (
+	"encoding/binary"
+	"os"
+	"path/filepath"
 	"slices"
 	"strconv"
 )
@@ -31,4 +34,19 @@ func argsXenia(m Imagen) []string {
 		r = append(r, "--postprocess_antialiasing=fxaa", "--postprocess_scaling_and_sharpening=fsr")
 	}
 	return r
+}
+
+// enEspanol pone la consola en español. Xenia lo guarda en un fichero suyo, que crea la primera vez que se abre: desde la segunda. Solo se
+// cambia si sigue como viene de fábrica, en inglés y en Estados Unidos, que dice además que los sitios son esos (v0.227.0)
+func enEspanol(e *Emulador) {
+	const idioma, pais, espanol = 2322, 2342, 5
+	f := filepath.Join(filepath.Dir(e.Exe), "xconfig.settings")
+	b, err := os.ReadFile(f)
+	if err != nil || len(b) <= pais || binary.BigEndian.Uint32(b[idioma:]) != 1 || b[pais] != 103 {
+		return
+	}
+	binary.BigEndian.PutUint32(b[idioma:], espanol)
+	if err := escribir(f, b); err != nil {
+		anotar("La Xbox 360 sigue en inglés: %v", err)
+	}
 }

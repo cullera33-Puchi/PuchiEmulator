@@ -213,7 +213,7 @@ func unaDentro(d string) string {
 
 // ponerEmulador instala el de una consola, portátil y en su carpeta, sin tocar los que ya haya
 func (p *Programa) ponerEmulador(clave string) error {
-	d := filepath.Join(carpetaJuegos(p.c), "Emuladores", map[string]string{"pcsx2": "PCSX2", "dolphin": "Dolphin", "retroarch": "RetroArch", "cemu": "Cemu", "xenia": "Xenia", "rpcs3": "RPCS3", "ryujinx": "Ryubing", "eden": "Eden"}[clave])
+	d := filepath.Join(carpetaJuegos(p.c), "Emuladores", suCarpeta[clave])
 	e := p.emulador(clave)
 	if e == nil || e.Exe == "" {
 		if esCarpeta(d) {
@@ -223,29 +223,17 @@ func (p *Programa) ponerEmulador(clave string) error {
 		if err != nil {
 			return fmt.Errorf("No se ha podido bajar: %v", err)
 		}
-		tmp, err := os.MkdirTemp("", "puchi")
-		if err != nil {
-			return err
-		}
-		defer os.RemoveAll(tmp)
-		f := filepath.Join(tmp, "emulador.7z")
-		if err := bajarFichero(u, f); err != nil {
-			return fmt.Errorf("No se ha podido bajar: %v", err)
-		}
 		junto := d + ".a-medias"
 		os.RemoveAll(junto)
 		defer os.RemoveAll(junto)
-		sacar := sacar7z
-		if strings.HasSuffix(strings.ToLower(u), ".zip") {
-			sacar = sacarZip
-		}
-		if err := sacar(f, junto); err != nil {
+		if err := bajarEmulador(u, junto); err != nil {
 			return err
 		}
 		if err := renombrar(unaDentro(junto), d); err != nil {
 			return err
 		}
 		anotar("Puesto %s, de %s", clave, u)
+		apuntarPuesto(clave, u)
 		if err := dejarListo(clave, d); err != nil {
 			return err
 		}

@@ -124,6 +124,9 @@ func servir(conVentana bool) error {
 		volverImagen()
 	}
 	volverRendimiento()
+	if err := terminarCambio(); err != nil {
+		anotar("Un emulador a medio cambiar: %v", err)
+	}
 	abrirApp = func() { s.ventana() }
 	vigia := make(chan struct{})
 	go func() {

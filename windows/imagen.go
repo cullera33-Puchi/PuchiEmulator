@@ -229,6 +229,9 @@ func ponerJuego(e *Emulador, m Imagen, b Botones) ([]string, error) {
 		args = []string{"--config", f}
 	case "xenia":
 		args = argsXenia(m)
+		if _, suyo := leerPuestos()["xenia"]; suyo {
+			enEspanol(e)
+		}
 		if m.mando.Sdl {
 			args = append(args, "--hid=sdl")
 		} else {

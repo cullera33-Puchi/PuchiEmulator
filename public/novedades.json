@@ -1,5 +1,14 @@
 [
   {
+    "version": "0.227.0",
+    "fecha": "02/01/2027",
+    "cambios": [
+      "En el ordenador: «Puesta en marcha» instala también el Visual C++ de Microsoft si falta, que varios emuladores necesitan.",
+      "En el ordenador: «Actualizar los emuladores» en Ajustes, sin tocar tus partidas ni tus ajustes.",
+      "En el ordenador: si una versión nueva va peor, se vuelve a la anterior con un botón."
+    ]
+  },
+  {
     "version": "0.226.0",
     "fecha": "02/01/2027",
     "cambios": [

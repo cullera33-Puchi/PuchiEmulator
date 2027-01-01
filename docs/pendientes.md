@@ -42,6 +42,8 @@ Lista viva, pedida el 31/12/2026. Lo que se confirma se quita de aquí y queda e
 - PuchiEmulator en la ROG Ally (v0.226.0 o posterior): instalarlo desde `windows/`, traer la biblioteca, hacer la «Puesta en marcha», y un juego de PlayStation 2, otro de GameCube y otro de PlayStation, con sus BIOS en iCloud Drive o en la carpeta de juegos.
 - En la Ally, un rato del mismo juego en la mano con batería, en la mano enchufada y en la tele (v0.226.0): si la imagen que elige la app es buena y si va fluido, con el registro.
 - En la Ally, un juego de Nintendo 64, con los botones C (v0.226.0).
+- En la Ally, un juego de Xbox 360: la segunda vez que se abre tiene que salir en español, si el juego lo trae (v0.227.0).
+- En la Ally, «Actualizar los emuladores» cuando salga una versión nueva de alguno (v0.227.0).
 - Quitar un juego en un aparato y sincronizar el otro: si la pregunta es lo que esperaba (v0.226.0).
 - En la Ally, jugar con el mando de PlayStation 5 por Bluetooth, también en el menú encima del juego (v0.225.0).
 - En la Ally, «Partidas anteriores» en un juego: volver a una de antes y a la de ahora (v0.225.0).
@@ -62,7 +64,6 @@ Lista viva, pedida el 31/12/2026. Lo que se confirma se quita de aquí y queda e
 - El resto de consolas del iPhone en la Ally (PSP, DS, 3DS, Dreamcast, Saturn y las clásicas): más adelante, porque las juega en el móvil.
 - Wii U en la Ally: la pantalla táctil del mando.
 - Que la app se abra sola con Windows en la Ally: cuando esté estable (decisión del usuario del 1/1).
-- Xbox 360 en la Ally: el idioma de la consola.
 - Rendimiento de las consolas: en pausa hasta que lleguen los registros de arriba (decisión del usuario del 1/1).
 - Ideas de la revisión del 1/1, sin decidir: la última nota a la vista al abrir un juego que llevas semanas sin tocar, el resumen del año como imagen, «¿A qué juego ahora?» dentro de la app, listas propias, pasar los «Ratos sueltos» de un año a otro y una papelera de estados.
 - Persona 4 Golden: seguir cuando el usuario juegue más. Lo siguiente en el dibujo, dejar en la tarjeta gráfica las mallas que no cambian (unos 4,6 MB por imagen en la calle comercial).

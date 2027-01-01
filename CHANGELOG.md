@@ -1,5 +1,13 @@
 # Cambios
 
+## 0.227.0 (02/01/2027)
+
+Lo que faltaba para el primer día con la ROG Ally y para tenerla al día, sin salir de la app.
+
+- **Visual C++ de Microsoft** (`visual_windows.go`): lo usan casi todos los emuladores, Windows no lo trae y sin él no se abren. «Puesta en marcha» dice si falta o si es antiguo y lo instala desde la web de Microsoft, solo si lleva su firma. Windows pide permiso.
+- **Actualizar los emuladores** (`al_dia.go`): en Ajustes, Este ordenador, «Versiones». Mira la web oficial de los que ha instalado la app, dice cuáles tienen versión nueva y los cambia cuando se pide. La carpeta del programa se cambia entera y lo del usuario pasa a la nueva. Si se corta a mitad, se acaba al arrancar (probado con un corte en cada paso). La versión de antes se guarda, con sus ajustes, y se puede poner otra vez. Una revisión independiente encontró siete casos en la primera forma de hacerlo, y por eso se rehízo.
+- **Xbox 360 en español** (`enEspanol`): Xenia trae la consola en inglés. Desde la segunda vez que se abre un juego, en español, si el usuario no la ha cambiado.
+
 ## 0.226.0 (02/01/2027)
 
 Los cinco puntos del plan de la noche acordado con el usuario el 1/1, para la ROG Ally, y lo que se quita de la biblioteca.

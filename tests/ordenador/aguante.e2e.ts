@@ -2,7 +2,7 @@
 import { expect, test } from '@playwright/test'
 import { copyFileSync, existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { bin, compilar, equipo, EXE, id, poner, type Equipo } from './equipo'
+import { bin, compilar, copia, equipo, EXE, id, poner, type Equipo } from './equipo'
 
 test.skip(process.platform === 'win32', 'En Windows, con los emuladores de verdad')
 test.beforeAll(compilar)
@@ -98,6 +98,28 @@ test('sin iCloud a media partida y sin Internet: se juega igual, y se dice', asy
     await pedir(e, 'accion', { que: 'cerrar', botones: {}, imagen: {}, trucos: [], mando: '' })
     await expect.poll(fase(e), { timeout: 15_000 }).not.toBe('jugando')
     expect(existsSync(join(e.emulacion, 'Emuladores', 'PCSX2'))).toBe(false)
+  } finally {
+    e.cerrar()
+  }
+})
+
+test('recién estrenada: la puesta en marcha dice qué falta y lo instala (v0.227.0)', async ({ page }) => {
+  const e = await equipo(({ emulacion, nube }) => {
+    preparar({ emulacion, nube })
+    poner(join(nube, 'PuchiEmulator', 'PuchiEmulator-partidas-2027-01-01-10.00.00.puchicopia'), copia({ biblioteca: [{ id: id(1), nombre: 'Carrera de prueba', sistema: 'gc', titulo: '', nombreFichero: 'Carrera.iso', tam: 4000, anadido: 1 }] }))
+  })
+  try {
+    poner(join(e.d, 'casa', 'AppData', 'Local', 'PuchiSincro', 'sin-visual-prueba.txt'), '')
+    await page.goto(e.url)
+    await page.getByRole('button', { name: /Traer mi biblioteca/ }).click()
+    const guia = page.getByTestId('puesta-en-marcha')
+    await expect(guia.getByRole('button', { name: 'Visual C++ de Microsoft: falta' })).toBeVisible()
+    await expect(guia.getByRole('button', { name: 'GameCube: listo' })).toBeVisible()
+    await page.waitForTimeout(500)
+    await page.screenshot({ path: test.info().outputPath('guia.png') })
+    await guia.getByRole('button', { name: 'Preparar todo lo que falta' }).click()
+    await expect(guia.getByRole('button', { name: 'Todo listo' })).toBeVisible({ timeout: 15_000 })
+    await expect(guia.getByRole('button', { name: /Visual/ })).toBeHidden()
   } finally {
     e.cerrar()
   }

@@ -8,7 +8,7 @@ import { listarJuegos, type Juego } from '../lib/almacen'
 import { plural } from '../lib/formato'
 import { conectado } from '../lib/google'
 import { modeloDe, ultimoMando } from '../lib/mandoFisico'
-import { DEL_ORDENADOR, equipo, pedirSincro, ponerEmulador, sitiosDe, type Equipo, type SitioOrdenador } from '../lib/ordenador'
+import { DEL_ORDENADOR, equipo, pedirSincro, ponerEmulador, ponerVisual, sitiosDe, type Equipo, type SitioOrdenador } from '../lib/ordenador'
 import { SISTEMAS, type Sistema } from '../lib/sistemas'
 import { Hoja, useInterfaz } from './Interfaz'
 import { useBuscarBios } from './Ordenador'
@@ -91,6 +91,10 @@ export function PuestaEnMarcha() {
     }
     try {
       let v = visto ?? (await mirar())
+      if (v && !v.e.visual && !solo) {
+        setHaciendo('Instalando lo de Microsoft: di que sí a Windows…')
+        await ponerVisual().catch((x: Error) => fallos.push(x.message))
+      }
       for (const c of v ? porHacer(v).instalar.filter(vale) : []) {
         // Dos consolas pueden llevar el mismo emulador: la segunda ya está
         const sigue = (await equipo()).consolas.find((x) => x.sistema === c.sistema && !x.otro)
@@ -127,7 +131,7 @@ export function PuestaEnMarcha() {
     </button>
   )
   const hay = visto && porHacer(visto)
-  const faltan = hay ? [...hay.instalar, ...hay.poner] : []
+  const faltan = hay && visto ? [...(visto.e.visual ? [] : ['visual']), ...hay.instalar, ...hay.poner] : []
   const sinSitio = visto?.juegos.filter((j) => !visto.sitios[j.id]) ?? []
   const modelo = modeloDe(mando)
   return (
@@ -146,6 +150,12 @@ export function PuestaEnMarcha() {
             <div className="separador" />
             {paso(!!mando, 'Mando', mando ? `${modelo.nombre || 'Mando'}: se juega con el último que tocas.` : 'Pulsa cualquier botón. Los de Bluetooth se emparejan en los ajustes de Windows.')}
             <div className="separador" />
+            {!visto.e.visual && (
+              <>
+                {paso(false, 'Visual C++ de Microsoft', 'Windows no lo trae, y sin él varios emuladores no se abren. Lo instala el botón de arriba; Windows te pedirá permiso.')}
+                <div className="separador" />
+              </>
+            )}
             {paso(conectado(), 'Google Drive', conectado() ? 'Las partidas van y vienen solas.' : 'Opcional. Para pasar las partidas al iPhone sin tocar ficheros: Ajustes, Este ordenador, «Conectar con Google Drive».')}
           </div>
           {visto.juegos.length > 0 && (

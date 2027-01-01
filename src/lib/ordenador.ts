@@ -59,7 +59,18 @@ export interface Equipo {
   recomendados: boolean
   /** La pantalla a 60 Hz y el máximo rendimiento, mientras se juega */
   pantalla: boolean
+  /** El Visual C++ de Microsoft, sin el que varios emuladores no se abren (v0.227.0) */
+  visual: boolean
+  /** Los emuladores que ha puesto la app */
+  puestos: EmuladorPuesto[]
   version: string
+}
+export interface EmuladorPuesto {
+  clave: string
+  nombre: string
+  nueva?: boolean
+  volver?: boolean
+  error?: string
 }
 export type SitioOrdenador = 'aqui' | 'icloud'
 
@@ -175,6 +186,10 @@ export async function anadirNuevo(n: JuegoNuevo): Promise<void> {
   await guardarJuego({ id, nombre: n.titulo || nombreDesdeFichero(n.nombre), sistema: n.sistema, titulo: '', nombreFichero: n.nombre, tam: n.tam, anadido: Date.now(), enNube: { fecha: Date.now() }, ...(n.serie ? { serie: n.serie } : {}) })
 }
 
+export const ponerVisual = () => pedir('poner-visual')
+export const versionesDeEmuladores = () => pedir<EmuladorPuesto[]>('versiones')
+export const actualizarEmulador = (clave: string) => pedir('al-dia', { clave })
+export const volverVersion = (clave: string) => pedir('volver-version', { clave })
 export const ponerEmulador = (sistema: Sistema | 'eden') => pedir('poner', { clave: sistema })
 /** Las BIOS que ha encontrado el programa en las carpetas de juegos y en iCloud */
 export const biosHalladas = (sistema: Sistema) => pedir<string[]>('bios-halladas', { clave: sistema })

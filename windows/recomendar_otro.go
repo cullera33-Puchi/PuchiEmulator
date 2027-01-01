@@ -24,3 +24,10 @@ func ponerRefresco(hz int) func() {
 }
 func ponerRendimiento()  { anotar("Máximo rendimiento") }
 func volverRendimiento() {}
+
+// faltaVisual: en las pruebas, un fichero dice que no está
+func faltaVisual() bool { return hay(propio("sin-visual-prueba.txt")) }
+func ponerVisual() error {
+	borrarPropio("sin-visual-prueba.txt")
+	return nil
+}

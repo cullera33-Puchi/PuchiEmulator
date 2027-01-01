@@ -274,7 +274,7 @@ func (s *servidor) accionApp(que string, cuerpo []byte) (res any, err error) {
 	case "ver-carpeta":
 		return verCarpeta(q.Ruta)
 	}
-	nombres := map[string]string{"poner-pack": "Poniendo las texturas", "quitar-pack": "Quitando las texturas", "poner": "Instalando el emulador", "enviar": "Preparando lo que se envía"}
+	nombres := map[string]string{"poner-pack": "Poniendo las texturas", "quitar-pack": "Quitando las texturas", "poner": "Instalando el emulador", "poner-visual": "Instalando lo de Microsoft", "versiones": "Mirando si hay versiones nuevas", "al-dia": "Actualizando el emulador", "volver-version": "Volviendo a la versión de antes", "enviar": "Preparando lo que se envía"}
 	s.hacer(nombres[que], func(p *Programa) {
 		switch que {
 		case "consolas":
@@ -306,7 +306,7 @@ func (s *servidor) accionApp(que string, cuerpo []byte) (res any, err error) {
 				}
 				l = append(l, k)
 			}
-			res = map[string]any{"consolas": l, "icloud": carpetaICloud(p.c) != "", "juegos": carpetaJuegos(p.c), "instalado": instalado(), "version": version, "tamano": cmp.Or(p.c.Tamano, "auto"), "recomendados": !p.c.SinRecomendados, "pantalla": !p.c.SinPantalla}
+			res = map[string]any{"consolas": l, "icloud": carpetaICloud(p.c) != "", "juegos": carpetaJuegos(p.c), "instalado": instalado(), "version": version, "tamano": cmp.Or(p.c.Tamano, "auto"), "recomendados": !p.c.SinRecomendados, "pantalla": !p.c.SinPantalla, "visual": !faltaVisual(), "puestos": p.versiones(false)}
 		case "poner":
 			c, ok := deCada[q.Clave]
 			if q.Clave == "eden" {
@@ -319,6 +319,24 @@ func (s *servidor) accionApp(que string, cuerpo []byte) (res any, err error) {
 			err, res = p.ponerEmulador(c), hecho
 			if err != nil {
 				anotar("Emulador sin poner (%s): %v", c, err)
+			}
+		case "poner-visual":
+			err, res = ponerVisual(), hecho
+		case "versiones":
+			defer s.cambios.Add(-1)
+			res = p.versiones(true)
+		case "al-dia", "volver-version":
+			if jugando() {
+				err = errors.New("Cierra antes el juego.")
+				return
+			}
+			if res = hecho; que == "al-dia" {
+				err = p.actualizarEmulador(q.Clave)
+			} else {
+				err = p.volverEmulador(q.Clave)
+			}
+			if err != nil {
+				anotar("%s, %s: %v", que, q.Clave, err)
 			}
 		case "poner-pack", "quitar-pack":
 			c := ""

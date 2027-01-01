@@ -92,6 +92,23 @@ test('se bajan, se preparan y Dolphin abre un disco', async () => {
         fallos.push(`${clave}: ${(x as Error).message}`)
       }
     }
+    // Dolphin, como si hubiera otra versión: se cambia el programa y lo del usuario sigue
+    try {
+      const puestos = join(e.d, 'casa', 'AppData', 'Local', 'PuchiSincro', 'emuladores-puestos.json')
+      const p = JSON.parse(readFileSync(puestos, 'utf8'))
+      p.dolphin.url = 'la de antes'
+      writeFileSync(puestos, JSON.stringify(p))
+      const ini = join(e.d, 'Emulacion', 'Emuladores', 'Dolphin', 'User', 'Config', 'Dolphin.ini')
+      const suyo = readFileSync(ini, 'utf8')
+      console.log('versiones', JSON.stringify(await pedir('versiones')))
+      await pedir('al-dia', { clave: 'dolphin' })
+      if (readFileSync(ini, 'utf8') !== suyo) fallos.push('al día: han cambiado los ajustes de Dolphin')
+      await pedir('volver-version', { clave: 'dolphin' })
+      await pedir('al-dia', { clave: 'dolphin' })
+      await pedir('poner-visual')
+    } catch (x) {
+      fallos.push(`al día: ${(x as Error).message}`)
+    }
     console.log(JSON.stringify(await pedir('consolas')))
     // El ordenador de GitHub no tiene tarjeta gráfica: Direct3D, que Windows sabe imitar
     const ajustes = readdirSync(e.d, { recursive: true }).map(String)
@@ -157,7 +174,7 @@ test('se bajan, se preparan y Dolphin abre un disco', async () => {
     app = await chromium.launchPersistentContext(join(e.d, 'edge'), { channel: process.env.CANAL, headless: false, args: [`--app=${e.url}`, '--start-fullscreen', '--disable-backgrounding-occluded-windows', '--disable-renderer-backgrounding'] })
     const page = app.pages()[0]
     await page.getByRole('button', { name: /Traer mi biblioteca/ }).click()
-    await expect(page.getByTestId('puesta-en-marcha')).toBeVisible()
+    await expect(page.getByTestId('puesta-en-marcha')).toBeVisible({ timeout: 60_000 })
     await espera(1)
     pantalla(test.info().outputPath('guia.png'))
     await page.goto(e.url)

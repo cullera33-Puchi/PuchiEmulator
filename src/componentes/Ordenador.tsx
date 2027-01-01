@@ -42,7 +42,11 @@ import {
   energia,
   olvidarAprendido,
   otraVentana,
+  actualizarEmulador,
   ponerRecomendados,
+  ponerVisual,
+  versionesDeEmuladores,
+  volverVersion,
   recomendadoPara,
   type Recomendado,
   ponerBios,
@@ -742,7 +746,7 @@ const FALTA = { emulador: 'Instalar', nucleo: 'Instalar', tarjeta: 'Preparar', b
 const falta = (c: Equipo['consolas'][number]) => (c.sistema === 'switch' && c.falta === 'bios' ? 'Buscar las claves' : FALTA[c.falta ?? 'emulador'])
 
 export function EsteOrdenador() {
-  const { avisar } = useInterfaz()
+  const { avisar, confirmar } = useInterfaz()
   const [nueva, setNueva] = useState<string | null>(null)
   const [carpeta, setCarpeta] = useState<'icloud' | 'juegos' | null>(null)
   const [e, setE] = useState<Equipo | null>(null)
@@ -764,6 +768,22 @@ export function EsteOrdenador() {
     }
   }
   const buscarBios = useBuscarBios()
+  /** Uno detrás de otro: el que falla se queda como estaba y no para a los demás */
+  const actualizarTodos = async () => {
+    const l = await versionesDeEmuladores()
+    const nuevas = l.filter((x) => x.nueva)
+    const sinMirar = l.filter((x) => x.error)
+    if (!nuevas.length) return sinMirar.length ? `No se ha podido mirar: ${sinMirar.map((x) => x.nombre).join(', ')}` : 'Todos están en la última versión'
+    const si = await confirmar({
+      titulo: `Hay versión nueva de ${nuevas.map((x) => x.nombre).join(', ')}`,
+      mensaje: 'Tus partidas y ajustes no se tocan. Los guardados rápidos de antes pueden no abrirse con la versión nueva: si tienes alguno a medias, guarda primero dentro del juego. Se puede volver a la versión de antes.',
+      aceptar: 'Actualizar',
+    })
+    if (!si) return
+    const mal: string[] = []
+    for (const x of nuevas) await actualizarEmulador(x.clave).catch((f: Error) => mal.push(`${x.nombre}: ${f.message}`))
+    return mal.length ? mal.join('. ') : `${plural(nuevas.length, 'emulador actualizado', 'emuladores actualizados')}`
+  }
   const alDiaConICloud = async () => {
     const r = await pedirSincro<{ traido: { puestas?: string[]; choques?: string[] } | null; avisos: string[] }>('sincronizar')
     const t = await traerBiblioteca()
@@ -817,6 +837,26 @@ export function EsteOrdenador() {
         ))}
       </div>
       <p className="pie-grupo">Los emuladores se bajan de su web oficial y quedan con el mando y la pantalla de la consola ya puestos. Los que ya tengas instalados se usan como están. La BIOS la pones tú. «Preparar» pasa su tarjeta de memoria a una carpeta, para llevar las partidas al iPhone; la de antes no se toca.</p>
+
+      {(e.puestos.length > 0 || !e.visual) && (
+        <>
+          <p className="cabecera-grupo mt-5">Versiones</p>
+          <div className="lista" data-testid="versiones">
+            {!e.visual && fila('Instalar el Visual C++ de Microsoft', async () => (await ponerVisual(), 'Instalado'), 'Falta')}
+            {!e.visual && e.puestos.length > 0 && <div className="separador" />}
+            {e.puestos.length > 0 && fila('Actualizar los emuladores', actualizarTodos)}
+            {e.puestos
+              .filter((x) => x.volver)
+              .map((x) => (
+                <div key={x.clave}>
+                  <div className="separador" />
+                  {fila(`Poner la otra versión guardada de ${x.nombre}`, async () => (await volverVersion(x.clave), `${x.nombre}, con la otra versión`))}
+                </div>
+              ))}
+          </div>
+          <p className="pie-grupo">Solo los que ha instalado la app, y solo cuando lo pides. Si uno va bien, no hace falta cambiarlo.</p>
+        </>
+      )}
 
       <p className="cabecera-grupo mt-5">Pantalla</p>
       <div className="lista" data-testid="tamano-app">

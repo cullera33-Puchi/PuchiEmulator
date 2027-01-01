@@ -85,7 +85,8 @@ async function mando(page: Page) {
 
 /** Al traer la biblioteca sale la puesta en marcha (v0.226.0) */
 async function cerrarGuia(page: Page, m: { pulsar: (...b: number[]) => Promise<void> }) {
-  await expect(page.getByTestId('puesta-en-marcha')).toBeVisible()
+  // En Windows, mirar todo el disco tarda
+  await expect(page.getByTestId('puesta-en-marcha')).toBeVisible({ timeout: 30_000 })
   await page.waitForTimeout(500)
   await page.screenshot({ path: test.info().outputPath('guia.png') })
   await m.pulsar(MANDO.B)
@@ -368,6 +369,7 @@ test('un solo botón: por Google Drive, lo del iPhone llega al ordenador y lo de
       await page.getByRole('button', { name: /^GameCube/ }).first().click()
       await page.getByRole('button', { name: cual }).first().click({ delay: 900 })
       await page.getByRole('button', { name: 'Quitar de la biblioteca' }).click()
+      await expect(page.getByRole('button', { name: cual })).toHaveCount(0)
       await page.reload()
       await page.getByRole('button', { name: /^Sincronizar/ }).first().click()
       await expect(page.getByText('Todo al día')).toBeVisible({ timeout: 20_000 })

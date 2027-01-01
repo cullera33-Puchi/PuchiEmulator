@@ -187,6 +187,9 @@ func (s *servidor) hacerJuego(q pedido, parar chan struct{}) error {
 		return errParado
 	default:
 	}
+	if err := terminarCambio(); err != nil {
+		return fmt.Errorf("Un emulador se quedó a medio actualizar: %v", err)
+	}
 	anotar("Abriendo un juego de %s con %s, %d ms desde el toque", j.Sistema, e.Nombre, time.Since(t0).Milliseconds())
 	inicio := time.Now()
 	dejarDeContar := contarJugado()

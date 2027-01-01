@@ -256,7 +256,7 @@ func raices(c *Config) []string {
 }
 
 // noEntrar: carpetas enormes donde no hay emuladores
-var noEntrar = regexp.MustCompile(`(?i)^(windowsapps|common files|microsoft.*|windows.*|dev_hdd0|dev_flash|content|bis|nand|mlc01|roms|switch|ps[1-3]|xbox360|gamecube|node_modules|\..*|cache|shaders?|textures?|sys|docs|steam|steamapps)$`)
+var noEntrar = regexp.MustCompile(`(?i)^(windowsapps|common files|microsoft.*|windows.*|dev_hdd0|dev_flash|content|bis|nand|mlc01|roms|switch|ps[1-3]|xbox360|gamecube|node_modules|\..*|cache|shaders?|textures?|sys|docs|steam|steamapps|.*\.(anterior|vieja|a-medias|bajado))$`)
 
 func buscarExes(c *Config) map[string]string {
 	buscado := map[string]string{}
