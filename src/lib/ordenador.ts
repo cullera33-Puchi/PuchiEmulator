@@ -17,7 +17,9 @@ import { APP_VERSION } from './version'
 export const EN_ORDENADOR = import.meta.env.MODE === 'ordenador'
 
 /** Las consolas que ya se juegan en el ordenador */
-export const DEL_ORDENADOR: readonly Sistema[] = ['ps2', 'gc', 'psx', 'wii', 'wiiu']
+export const DEL_ORDENADOR: readonly Sistema[] = ['ps2', 'gc', 'psx', 'wii', 'wiiu', 'x360', 'ps3', 'switch']
+/** Sus emuladores no guardan un momento: en el menú del juego, seguir y cerrar, y lo que se cambie vale para la próxima vez */
+export const SIN_RAPIDOS: readonly Sistema[] = ['wiiu', 'x360', 'ps3', 'switch']
 
 export type Fase = 'buscando' | 'trayendo' | 'sacando' | 'partidas' | 'elegir' | 'jugando' | 'listo' | 'cerrado' | 'fallo'
 export interface Marcha {
@@ -117,6 +119,7 @@ export const ANADIR_EN_ORDENADOR = 'anadir-en-ordenador'
 export interface JuegoNuevo {
   ruta: string
   nombre: string
+  titulo?: string
   sistema: Sistema
   tam: number
   serie?: string
@@ -127,7 +130,7 @@ export const juegosNuevos = (js: Juego[]) => pedir<JuegoNuevo[]>('nuevos', { jue
 export async function anadirNuevo(n: JuegoNuevo): Promise<void> {
   const { id } = await pedir<{ id: string }>('identificar', { ruta: n.ruta })
   if (await leerJuego(id)) return
-  await guardarJuego({ id, nombre: nombreDesdeFichero(n.nombre), sistema: n.sistema, titulo: '', nombreFichero: n.nombre, tam: n.tam, anadido: Date.now(), enNube: { fecha: Date.now() }, ...(n.serie ? { serie: n.serie } : {}) })
+  await guardarJuego({ id, nombre: n.titulo || nombreDesdeFichero(n.nombre), sistema: n.sistema, titulo: '', nombreFichero: n.nombre, tam: n.tam, anadido: Date.now(), enNube: { fecha: Date.now() }, ...(n.serie ? { serie: n.serie } : {}) })
 }
 
 export const ponerEmulador = (sistema: Sistema) => pedir('poner', { clave: sistema })

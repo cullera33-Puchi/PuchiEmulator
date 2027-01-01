@@ -20,7 +20,7 @@ import (
 )
 
 // deCada: el emulador que se pone para cada consola. Todos son de código libre: se pueden modificar
-var deCada = map[string]string{"ps2": "pcsx2", "gc": "dolphin", "wii": "dolphin", "wiiu": "cemu", "psx": "retroarch"}
+var deCada = map[string]string{"ps2": "pcsx2", "gc": "dolphin", "wii": "dolphin", "wiiu": "cemu", "x360": "xenia", "ps3": "rpcs3", "switch": "ryujinx", "psx": "retroarch"}
 
 func bajarTexto(url string) (string, error) {
 	q, _ := http.NewRequest("GET", url, nil)
@@ -72,8 +72,11 @@ const retroWeb = "https://buildbot.libretro.com"
 // dondeBajar: la última versión estable, mirada en la web o el repositorio oficial
 func dondeBajar(clave string) (string, error) {
 	switch clave {
-	case "pcsx2", "cemu":
-		t, err := bajarTexto("https://api.github.com/repos/" + map[string]string{"pcsx2": "PCSX2/pcsx2", "cemu": "cemu-project/Cemu"}[clave] + "/releases/latest")
+	case "ryujinx":
+		// Sin probar de dónde baja: se usa el que ponga el usuario
+		return "", errors.New("instala Ryubing (ryujinx.app) o Eden (eden-emu.dev), con las claves y el firmware de tu consola, y vuelve aquí")
+	case "pcsx2", "cemu", "xenia", "rpcs3":
+		t, err := bajarTexto("https://api.github.com/repos/" + map[string]string{"pcsx2": "PCSX2/pcsx2", "cemu": "cemu-project/Cemu", "xenia": "xenia-canary/xenia-canary", "rpcs3": "RPCS3/rpcs3-binaries-win"}[clave] + "/releases/latest")
 		if err != nil {
 			return "", err
 		}
@@ -87,17 +90,23 @@ func dondeBajar(clave string) (string, error) {
 			return "", err
 		}
 		for _, a := range v.Assets {
-			if n := strings.ToLower(a.Name); strings.Contains(n, "windows-x64") && (strings.HasSuffix(n, "qt.7z") || (clave == "cemu" && strings.HasSuffix(n, ".zip"))) {
+			if n := strings.ToLower(a.Name); strings.Contains(n, "windows-x64") && (strings.HasSuffix(n, "qt.7z") || (clave == "cemu" && strings.HasSuffix(n, ".zip"))) || clave == "xenia" && strings.Contains(n, "windows") && strings.HasSuffix(n, ".zip") || clave == "rpcs3" && strings.Contains(n, "win64") && !strings.Contains(n, "clang") && strings.HasSuffix(n, ".7z") {
 				return a.URL, nil
 			}
 		}
 	case "dolphin":
 		t, err := bajarTexto("https://dolphin-emu.org/download/")
-		if err != nil {
-			return "", err
-		}
 		if u := reDolphin.FindString(t); u != "" {
 			return u, nil
+		}
+		// Si su página no contesta, la última versión se sabe por su repositorio. El fichero sale igual de su servidor de descargas
+		if t, e := bajarTexto("https://api.github.com/repos/dolphin-emu/dolphin/git/matching-refs/tags/2"); e == nil {
+			if v := ultimaDolphin(t); v != "" {
+				return "https://dl.dolphin-emu.org/releases/" + v + "/dolphin-" + v + "-x64.7z", nil
+			}
+		}
+		if err != nil {
+			return "", err
 		}
 	case "retroarch":
 		t, err := bajarTexto(retroWeb + "/stable/")
@@ -117,6 +126,58 @@ func dondeBajar(clave string) (string, error) {
 		}
 	}
 	return "", errors.New("la web oficial ha cambiado y no encuentro la descarga")
+}
+
+var reVersion = regexp.MustCompile(`"refs/tags/(2\d{3}[a-z]?)"`)
+
+// ultimaDolphin: las versiones de Dolphin llevan el año y el mes, y una letra si hay otra detrás
+func ultimaDolphin(t string) string {
+	v := ""
+	for _, m := range reVersion.FindAllStringSubmatch(t, -1) {
+		v = max(v, m[1])
+	}
+	return v
+}
+
+// sacarZip: el tar de Windows no puede con algunos
+func sacarZip(fichero, carpeta string) error {
+	z, err := zip.OpenReader(fichero)
+	if err != nil {
+		return err
+	}
+	defer z.Close()
+	for _, f := range z.File {
+		n := filepath.FromSlash(strings.ReplaceAll(f.Name, `\`, "/"))
+		if f.FileInfo().IsDir() || strings.HasSuffix(n, string(filepath.Separator)) {
+			continue
+		}
+		if !filepath.IsLocal(n) {
+			return errors.New("el .zip no es de fiar")
+		}
+		a := filepath.Join(carpeta, n)
+		if err := os.MkdirAll(filepath.Dir(a), 0o755); err != nil {
+			return err
+		}
+		if err := func() error {
+			e, err := f.Open()
+			if err != nil {
+				return err
+			}
+			defer e.Close()
+			s, err := os.Create(a)
+			if err != nil {
+				return err
+			}
+			if _, err = io.Copy(s, e); err != nil {
+				s.Close()
+				return err
+			}
+			return s.Close()
+		}(); err != nil {
+			return fmt.Errorf("no se ha podido descomprimir: %v", err)
+		}
+	}
+	return nil
 }
 
 // sacar7z: con el tar de Windows 11, que los abre
@@ -141,7 +202,7 @@ func unaDentro(d string) string {
 
 // ponerEmulador instala el de una consola, portátil y en su carpeta, sin tocar los que ya haya
 func (p *Programa) ponerEmulador(clave string) error {
-	d := filepath.Join(carpetaJuegos(p.c), "Emuladores", map[string]string{"pcsx2": "PCSX2", "dolphin": "Dolphin", "retroarch": "RetroArch", "cemu": "Cemu"}[clave])
+	d := filepath.Join(carpetaJuegos(p.c), "Emuladores", map[string]string{"pcsx2": "PCSX2", "dolphin": "Dolphin", "retroarch": "RetroArch", "cemu": "Cemu", "xenia": "Xenia", "rpcs3": "RPCS3"}[clave])
 	e := p.emulador(clave)
 	if e == nil || e.Exe == "" {
 		if esCarpeta(d) {
@@ -163,7 +224,11 @@ func (p *Programa) ponerEmulador(clave string) error {
 		junto := d + ".a-medias"
 		os.RemoveAll(junto)
 		defer os.RemoveAll(junto)
-		if err := sacar7z(f, junto); err != nil {
+		sacar := sacar7z
+		if strings.HasSuffix(strings.ToLower(u), ".zip") {
+			sacar = sacarZip
+		}
+		if err := sacar(f, junto); err != nil {
 			return err
 		}
 		if err := renombrar(unaDentro(junto), d); err != nil {
@@ -277,6 +342,15 @@ func dejarListo(clave, d string) error {
 				return err
 			}
 		}
+	case "rpcs3":
+		// Sin sus avisos de la primera vez ni buscar versiones al abrirse
+		if err := poner("portable/GuiConfigs/CurrentSettings.ini", "[main_window]\r\ninfoBoxEnabledWelcome=false\r\ninfoBoxEnabledInstallPUP=false\r\nconfirmationBoxExitGame=false\r\nconfirmationBoxBootGame=false\r\n\r\n[Meta]\r\ncheckUpdateStart=false\r\n"); err != nil {
+			return err
+		}
+		return poner("portable/config/input_configs/global/Default.yml", mandoPs3)
+	case "xenia":
+		// Con sus cosas al lado, y no en Documentos
+		return poner("portable.txt", "")
 	case "cemu":
 		if err := poner("portable/settings.xml", ajustesCemu); err != nil {
 			return err

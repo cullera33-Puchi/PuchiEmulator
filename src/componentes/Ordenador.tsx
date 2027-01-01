@@ -21,6 +21,7 @@ import {
   DEL_ORDENADOR,
   discoDe,
   enElJuego,
+  SIN_RAPIDOS,
   packsDeTexturas,
   ponerPack,
   quitarPack,
@@ -231,7 +232,7 @@ export function JugarEnOrdenador({ juego, soloBajar, alCerrar, alAcabar }: { jue
   }, [menu, juego])
   const hacer = async (que: Parameters<typeof enElJuego>[1]) => {
     if (!juego) return
-    const otra = que === 'seguir' && juego.sistema !== 'wiiu' && (await firmaElegido(juego)) !== antes.current
+    const otra = que === 'seguir' && !SIN_RAPIDOS.includes(juego.sistema) && (await firmaElegido(juego)) !== antes.current
     if (otra) avisar('Abriendo el juego otra vez en el mismo punto…')
     void enElJuego(juego, otra ? 'reabrir' : que).catch((e: Error) => avisar(e.message))
   }
@@ -301,7 +302,7 @@ export function JugarEnOrdenador({ juego, soloBajar, alCerrar, alAcabar }: { jue
 
 /** El menú encima del juego: lo mismo que en el iPhone, con los nombres de siempre */
 function MenuDelJuego({ juego, alHacer }: { juego: Juego; alHacer: (que: Parameters<typeof enElJuego>[1]) => void }) {
-  const estados = juego.sistema !== 'wiiu'
+  const estados = !SIN_RAPIDOS.includes(juego.sistema)
   // Dolphin solo acelera mientras se mantiene
   const avance = estados && juego.sistema !== 'gc' && juego.sistema !== 'wii'
   const fila = (texto: string, que: Parameters<typeof enElJuego>[1], derecha?: string) => (
@@ -373,10 +374,12 @@ export function OpcionesEnOrdenador({ juego, alBajar }: { juego: Juego; alBajar:
   }
   return (
     <>
-      {juego.sistema !== 'wiiu' && <ImagenEnOrdenador juego={juego} />}
+      {juego.sistema !== 'wiiu' && juego.sistema !== 'switch' && <ImagenEnOrdenador juego={juego} />}
       <ExtrasDelJuego juego={juego} />
       <p className="cabecera-grupo mt-5">Mando</p>
-      {juego.sistema === 'wiiu' ? (
+      {juego.sistema === 'x360' || juego.sistema === 'ps3' || juego.sistema === 'switch' ? (
+        <p className="pie-grupo">Cada botón en su sitio. Select con Start, el menú. Sin guardados rápidos: guarda dentro del juego.</p>
+      ) : juego.sistema === 'wiiu' ? (
         <p className="pie-grupo">Cada botón en su sitio, como en el mando de la Wii U. Select con Start cierra el juego; con R2, avance rápido. Los botones y la imagen se cambian en Cemu. Lo que pida tocar la pantalla del mando, pendiente.</p>
       ) : juego.sistema === 'wii' ? (
         <p className="pie-grupo">Con mando normal: el juego lo ve como el mando clásico de la Wii y como el de GameCube. Los que piden apuntar o mover el mando, pendientes. {ATAJOS}</p>
@@ -520,8 +523,12 @@ function ImagenEnOrdenador({ juego, enElJuego }: { juego: Juego; enElJuego?: boo
         {fila('Resolución', String(suya.escala ?? 'auto'), [['auto', 'Auto'], ['1', 'x1'], ['2', 'x2'], ['3', 'x3'], ['4', 'x4']], (v) => poner({ escala: v === 'auto' ? undefined : (Number(v) as ImagenOrdenador['escala']) }))}
         <div className="separador" />
         {fila('Mejorar imagen', suya.mejora ?? 'auto', [['auto', 'Auto'], ['no', 'No'], ['bordes', 'Bordes'], ['nitida', 'Nítida']], (v) => poner({ mejora: v === 'auto' ? undefined : (v as ImagenOrdenador['mejora']) }))}
-        <div className="separador" />
-        {fila('Panorámico', suya.panoramico ?? 'auto', [['auto', 'Auto'], ['no', 'No'], ['juego', 'El del juego'], ['forzado', 'Forzado']], (v) => poner({ panoramico: v === 'auto' ? undefined : (v as ImagenOrdenador['panoramico']) }))}
+        {juego.sistema !== 'x360' && juego.sistema !== 'ps3' && (
+          <>
+            <div className="separador" />
+            {fila('Panorámico', suya.panoramico ?? 'auto', [['auto', 'Auto'], ['no', 'No'], ['juego', 'El del juego'], ['forzado', 'Forzado']], (v) => poner({ panoramico: v === 'auto' ? undefined : (v as ImagenOrdenador['panoramico']) }))}
+          </>
+        )}
       </div>
       <p className="pie-grupo">{enElJuego ? 'Al seguir, el juego se abre otra vez en el mismo punto. ' : 'Se aplica al abrir el juego. '}En la pantalla de la consola, x2 ya se ve bien y x3 llega a todos sus puntos gastando más batería. «Auto»: como esté puesto en el emulador.</p>
     </>
@@ -597,6 +604,7 @@ export function EsteOrdenador() {
   }
   const buscarBios = async (s: Equipo['consolas'][number]['sistema']) => {
     const l = await biosHalladas(s)
+    if (!l.length && s === 'ps3') return 'Descarga PS3UPDAT.PUP de la web de PlayStation (Soporte, actualización del software de PS3), déjalo en la carpeta de juegos o en iCloud Drive y vuelve a tocar'
     if (!l.length) return `No encuentro la BIOS de ${SISTEMAS[s].nombre}. Déjala en iCloud Drive o en la carpeta de juegos y vuelve a buscar`
     const nombre = (r: string) => r.split(/[\\/]/).pop()!
     const cual = l.length === 1 ? 0 : await elegir({ titulo: `BIOS de ${SISTEMAS[s].nombre}`, opciones: l.slice(0, 8).map(nombre) })

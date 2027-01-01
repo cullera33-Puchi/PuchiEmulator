@@ -17,8 +17,10 @@ import (
 
 // Nuevo es un fichero de juego sin ficha
 type Nuevo struct {
-	Ruta    string `json:"ruta"`
-	Nombre  string `json:"nombre"`
+	Ruta   string `json:"ruta"`
+	Nombre string `json:"nombre"`
+	// Titulo: el que lleva dentro, si lo dice
+	Titulo  string `json:"titulo,omitempty"`
 	Sistema string `json:"sistema"`
 	Tam     int64  `json:"tam"`
 	Serie   string `json:"serie,omitempty"`
@@ -38,7 +40,7 @@ func juegosNuevos(c *Config, tengo []JuegoApp) []Nuevo {
 		}
 	}
 	r := []Nuevo{}
-	for _, s := range []string{"ps2", "gc", "wii", "wiiu", "psx"} {
+	for _, s := range []string{"ps2", "gc", "wii", "wiiu", "x360", "ps3", "switch", "psx"} {
 		que := lleva[s]
 		raices := []string{filepath.Join(carpetaJuegos(c), que.carpeta)}
 		if s == "wii" {
@@ -54,6 +56,10 @@ func juegosNuevos(c *Config, tengo []JuegoApp) []Nuevo {
 				}
 				x := strings.ToLower(filepath.Ext(p))
 				if e.IsDir() || !slices.Contains(que.ext, x) || otroDisco.MatchString(e.Name()) {
+					return nil
+				}
+				// Las actualizaciones y los contenidos de un juego van en la suya: no son otro
+				if s == "switch" && strings.Contains(strings.ToLower(filepath.ToSlash(p)), "/actualizaciones/") {
 					return nil
 				}
 				// Fuera de su carpeta, solo si el disco lo dice
@@ -77,6 +83,11 @@ func juegosNuevos(c *Config, tengo []JuegoApp) []Nuevo {
 				_, serie := discoDe(p)
 				r = append(r, Nuevo{Ruta: p, Nombre: filepath.Base(p), Sistema: s, Tam: pesoDe(p), Serie: serie})
 			}
+		}
+	}
+	for _, x := range carpetasPs3(c) {
+		if !usados[strings.ToLower(x.Ruta)] {
+			r = append(r, x)
 		}
 	}
 	sort.Slice(r, func(a, b int) bool { return strings.ToLower(r[a].Nombre) < strings.ToLower(r[b].Nombre) })
@@ -105,6 +116,9 @@ func identificar(ruta string) (string, error) {
 }
 
 func datosDe(ruta string, hondo int) ([]string, error) {
+	if esCarpeta(ruta) {
+		return []string{filepath.Join(ruta, "PS3_GAME", "PARAM.SFO"), filepath.Join(ruta, "PS3_GAME", "USRDIR", "EBOOT.BIN")}, nil
+	}
 	x := strings.ToLower(filepath.Ext(ruta))
 	if (x != ".cue" && x != ".m3u") || hondo > 1 {
 		return []string{ruta}, nil

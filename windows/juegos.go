@@ -41,11 +41,14 @@ var lleva = map[string]struct {
 	carpeta string
 	ext     []string
 }{
-	"ps2":  {"PS2", []string{".iso", ".chd", ".cso", ".zso", ".gz", ".cue", ".bin"}},
-	"gc":   {"GameCube", []string{".m3u", ".rvz", ".iso", ".gcm", ".ciso", ".gcz", ".wia"}},
-	"wii":  {"Wii", []string{".rvz", ".wbfs", ".iso", ".ciso", ".gcz", ".wia", ".wad"}},
-	"wiiu": {"WiiU", []string{".wua", ".wux", ".wud"}},
-	"psx":  {"PS1", []string{".m3u", ".cue", ".chd", ".pbp", ".iso", ".bin"}},
+	"ps2":    {"PS2", []string{".iso", ".chd", ".cso", ".zso", ".gz", ".cue", ".bin"}},
+	"gc":     {"GameCube", []string{".m3u", ".rvz", ".iso", ".gcm", ".ciso", ".gcz", ".wia"}},
+	"wii":    {"Wii", []string{".rvz", ".wbfs", ".iso", ".ciso", ".gcz", ".wia", ".wad"}},
+	"ps3":    {"PS3", []string{".iso"}},
+	"switch": {"Switch", []string{".xci", ".nsp"}},
+	"x360":   {"Xbox360", []string{".iso", ".zar"}},
+	"wiiu":   {"WiiU", []string{".wua", ".wux", ".wud"}},
+	"psx":    {"PS1", []string{".m3u", ".cue", ".chd", ".pbp", ".iso", ".bin"}},
 }
 
 func carpetaJuegos(c *Config) string {
@@ -139,6 +142,9 @@ func hallar(j *JuegoApp) *Hallado {
 	que, ok := lleva[j.Sistema]
 	if !ok {
 		return nil
+	}
+	if d := carpetaPs3(j); d != "" {
+		return &Hallado{Ruta: d, Exacto: true}
 	}
 	var r *Hallado
 	mejor := -1
@@ -386,6 +392,9 @@ func liberar(c *Config, j *JuegoApp) error {
 	h := hallar(j)
 	if h == nil || h.EnNube {
 		return nil
+	}
+	if esCarpeta(h.Ruta) {
+		return errors.New("Los juegos en carpeta no se quitan desde aquí: si no hay otra copia, se pierden.")
 	}
 	nube := carpetaICloud(c)
 	if dentroDe(h.Ruta, nube) {

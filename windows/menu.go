@@ -96,8 +96,8 @@ func abrirMenu() {
 	}
 	cambiar(func(m *Marcha) { m.Menu = true })
 	traerApp()
-	if e.Clave == "cemu" {
-		// Es el único que no se para solo
+	if sinPausa(e) {
+		// Los que no se paran solos
 		congelar(pid, true)
 	}
 }
@@ -109,7 +109,7 @@ func volverAlJuego() {
 		time.Sleep(20 * time.Millisecond)
 	}
 	if e != nil {
-		if e.Clave == "cemu" {
+		if sinPausa(e) {
 			congelar(pid, false)
 		}
 		traerDelante(pid)
@@ -149,7 +149,7 @@ func (s *servidor) deMenu(que string, q pedido) error {
 		abrirMenu()
 		return nil
 	case "cerrar":
-		if e.Clave == "cemu" {
+		if sinPausa(e) {
 			congelar(pid, false)
 		}
 		delJuego.Lock()
@@ -158,8 +158,8 @@ func (s *servidor) deMenu(que string, q pedido) error {
 		go cerrarJuego(pid)
 		return nil
 	}
-	if e.Clave == "cemu" {
-		return errors.New("En la Wii U no se puede: Cemu no tiene guardados rápidos.")
+	if sinRapidos(e) {
+		return errors.New("En esta consola no se puede: su emulador no tiene guardados rápidos.")
 	}
 	if t := map[string]uint16{"guardar": tGuardar, "cargar": tCargar, "avance": tAvance}[que]; t != 0 {
 		volverAlJuego()

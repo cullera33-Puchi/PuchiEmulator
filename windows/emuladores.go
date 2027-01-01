@@ -170,12 +170,12 @@ var definiciones = []definicion{
 	},
 	// Los que no tienen pareja en el iPhone: solo copia de seguridad
 	{
-		clave: "rpcs3", nombre: "RPCS3 (PlayStation 3)", exes: []string{"rpcs3.exe"},
+		clave: "rpcs3", nombre: "RPCS3", exes: []string{"rpcs3.exe"}, sistemas: []string{"ps3"},
 		datos: func(x string) string { return primera(filepath.Join(x, "portable"), x) },
 		copia: []string{"dev_hdd0/home/*/savedata/**", "dev_hdd0/home/*/trophy/**"}, estados: []string{"savestates/**"},
 	},
 	{
-		clave: "xenia", nombre: "Xenia (Xbox 360)", exes: []string{"xenia_canary.exe", "xenia.exe"},
+		clave: "xenia", nombre: "Xenia", exes: []string{"xenia_canary.exe", "xenia.exe"}, sistemas: []string{"x360"},
 		datos: func(x string) string {
 			if portable(x, "portable.txt") || esCarpeta(filepath.Join(x, "content")) {
 				return x
@@ -186,14 +186,14 @@ var definiciones = []definicion{
 		copia: []string{"content/*/*/00000001/**", "content/*/*/profile/**", "content/*/FFFE07D1/**", "content/*/*/Headers/00000001/**"},
 	},
 	{
-		clave: "ryujinx", nombre: "Ryubing (Switch)", exes: []string{"ryujinx.exe", "ryujinx.ava.exe"},
+		clave: "ryujinx", nombre: "Ryubing", exes: []string{"ryujinx.exe", "ryujinx.ava.exe"}, sistemas: []string{"switch"},
 		datos: func(x string) string {
 			return primera(filepath.Join(x, "portable"), filepath.Join(env("APPDATA"), "Ryujinx"))
 		},
 		copia: []string{"bis/user/save/**", "bis/user/saveMeta/**", "bis/system/save/**", "system/Profiles.json"},
 	},
 	{
-		clave: "eden", nombre: "Eden (Switch)", exes: []string{"eden.exe"},
+		clave: "eden", nombre: "Eden", exes: []string{"eden.exe"}, sistemas: []string{"switch"},
 		datos: func(x string) string {
 			return primera(filepath.Join(x, "user"), filepath.Join(env("APPDATA"), "eden"))
 		},

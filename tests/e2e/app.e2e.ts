@@ -11538,7 +11538,7 @@ test.describe('GameCube con la tarjeta gráfica lenta', () => {
     await page.route('**/nucleos/dolphin.js', (r) => r.fulfill({ contentType: 'text/javascript', body: TARJETA_LENTA(2500) + readFileSync(nucleo, 'utf8') }))
     await page.reload()
     await page.evaluate(() => localStorage.removeItem('puchiemulator-registro'))
-    if (await page.getByTestId('consolas').isVisible()) await entrar(page, 'GameCube')
+    await entrar(page, 'GameCube')
     await page.getByRole('button', { name: /^prueba-gc, GameCube/ }).first().click()
     await expect(page.getByText('Cargando…')).toBeHidden({ timeout: 60_000 })
     const rastro = () => deRegistro(page, 'Arranque de GameCube')

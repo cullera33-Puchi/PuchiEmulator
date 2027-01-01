@@ -272,7 +272,7 @@ func (p *Programa) partidaAntes(j *JuegoApp, elegida string) (espera bool, err e
 	return false, err
 }
 
-var nombreSistema = map[string]string{"ps2": "PlayStation 2", "gc": "GameCube", "wii": "Wii", "wiiu": "Wii U", "psx": "PlayStation"}
+var nombreSistema = map[string]string{"ps2": "PlayStation 2", "gc": "GameCube", "wii": "Wii", "wiiu": "Wii U", "x360": "Xbox 360", "ps3": "PlayStation 3", "switch": "Switch", "psx": "PlayStation"}
 
 // nucleosPsx: los de PlayStation que se pueden mejorar, por orden
 var nucleosPsx = []string{"swanstation", "mednafen_psx_hw", "mednafen_psx", "pcsx_rearmed"}
@@ -310,6 +310,14 @@ func ordenDe(e *Emulador, sistema, ruta string, deImagen []string) (*exec.Cmd, e
 		args = append(append([]string{"-batch", "-nogui", "-fullscreen"}, deImagen...), "--", ruta)
 	case "dolphin":
 		args = append([]string{"-b", "-C", "Dolphin.Display.Fullscreen=True"}, append(deImagen, "-e", ruta)...)
+	case "ryujinx":
+		args = []string{"--fullscreen", ruta}
+	case "eden":
+		args = []string{"-f", "-g", ruta}
+	case "rpcs3":
+		args = append(append([]string{"--no-gui", "--fullscreen"}, deImagen...), ruta)
+	case "xenia":
+		args = append(deImagen, ruta)
 	case "cemu":
 		if err := faltaClave(e, ruta); err != nil {
 			return nil, err
@@ -331,6 +339,18 @@ func ordenDe(e *Emulador, sistema, ruta string, deImagen []string) (*exec.Cmd, e
 
 // faltaBios: PlayStation y PlayStation 2 necesitan la suya, que pone el usuario
 func faltaBios(e *Emulador, sistema string) error {
+	if sistema == "ps3" {
+		if conFirmware(e) {
+			return nil
+		}
+		return errors.New("Falta el firmware de PlayStation 3. Descarga PS3UPDAT.PUP de la web de PlayStation, déjalo en la carpeta de juegos y, en Ajustes, Este ordenador, toca «Buscar la BIOS».")
+	}
+	if sistema == "switch" {
+		if hay(filepath.Join(e.Datos, "system", "prod.keys")) || hay(filepath.Join(e.Datos, "keys", "prod.keys")) {
+			return nil
+		}
+		return fmt.Errorf("A %s le faltan las claves y el firmware de tu consola. Se ponen una vez, desde su propio menú.", e.Nombre)
+	}
 	d := carpetaBios(e)
 	if d == "" || sistema == "gc" || sistema == "wii" {
 		return nil

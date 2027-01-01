@@ -10,7 +10,9 @@ test.beforeAll(compilar)
 
 /** La pantalla entera de Windows, para ver lo que enseña el emulador */
 const pantalla = (a: string) =>
-  execFileSync('powershell', ['-NoProfile', '-Command', `Add-Type -AssemblyName System.Windows.Forms,System.Drawing; $b=[System.Windows.Forms.SystemInformation]::VirtualScreen; $i=New-Object System.Drawing.Bitmap $b.Width,$b.Height; [System.Drawing.Graphics]::FromImage($i).CopyFromScreen($b.Left,$b.Top,0,0,$i.Size); $i.Save('${a}')`])
+  execFileSync('powershell', ['-NoProfile', '-Command', `Add-Type -AssemblyName System.Windows.Forms,System.Drawing; $b=[System.Windows.Forms.SystemInformation]::VirtualScreen; $i=New-Object System.Drawing.Bitmap $b.Width,$b.Height; [System.Drawing.Graphics]::FromImage($i).CopyFromScreen($b.Left,$b.Top,0,0,$i.Size); $i.Save('${a}'); $m=New-Object System.Drawing.Bitmap $i,640,([int](640*$b.Height/$b.Width)); $m.Save('${a}.jpg',[System.Drawing.Imaging.ImageFormat]::Jpeg)`]) &&
+  // También en el registro: los ficheros de GitHub no siempre se pueden bajar
+  console.log(`CAPTURA ${a.split(/[\\/]/).pop()} ${readFileSync(`${a}.jpg`).toString('base64')}`)
 
 test('se bajan, se preparan y Dolphin abre un disco', async () => {
   const disco = 'tests/fixtures/prueba-gc.iso'
@@ -24,7 +26,7 @@ test('se bajan, se preparan y Dolphin abre un disco', async () => {
   }
   const fallos: string[] = []
   try {
-    for (const clave of ['gc', 'ps2', 'psx', 'wiiu']) {
+    for (const clave of ['gc', 'ps2', 'psx', 'wiiu', 'x360', 'ps3']) {
       const t0 = Date.now()
       try {
         await pedir('poner', { clave })

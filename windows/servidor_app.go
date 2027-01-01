@@ -224,7 +224,7 @@ func (s *servidor) accionApp(que string, cuerpo []byte) (res any, err error) {
 		case "consolas":
 			defer s.cambios.Add(-1)
 			l := []Consola{}
-			for _, x := range []string{"ps2", "gc", "wii", "wiiu", "psx"} {
+			for _, x := range []string{"ps2", "gc", "wii", "wiiu", "x360", "ps3", "switch", "psx"} {
 				k := Consola{Sistema: x}
 				switch e := deSistema(p.es, p.c, x); {
 				case e == nil || e.Exe == "":
@@ -286,6 +286,12 @@ func (s *servidor) accionApp(que string, cuerpo []byte) (res any, err error) {
 			err, res = guardarJSON("ajustes.json", p.c), hecho
 		case "bios":
 			e := deSistema(p.es, p.c, q.Clave)
+			if q.Clave == "ps3" && e != nil && slices.Contains(biosHalladas(p.c, q.Clave), q.Ruta) {
+				if err, res = bajar(q.Ruta, func(float64) bool { return true }), hecho; err == nil {
+					err = ponerFirmware(e, q.Ruta)
+				}
+				return
+			}
 			if e == nil || carpetaBios(e) == "" {
 				err = errors.New("Pon antes el emulador.")
 				return
@@ -385,7 +391,7 @@ func biosHalladas(c *Config, sistema string) []string {
 	que := map[string]struct {
 		tam   int64
 		marca string
-	}{"ps2": {4 << 20, "ROMDIR"}, "psx": {512 << 10, "Sony Computer Entertainment"}}[sistema]
+	}{"ps2": {4 << 20, "ROMDIR"}, "psx": {512 << 10, "Sony Computer Entertainment"}, "ps3": {-1, ""}}[sistema]
 	r := []string{}
 	if que.tam == 0 {
 		return r
@@ -402,6 +408,12 @@ func biosHalladas(c *Config, sistema string) []string {
 			if e.IsDir() {
 				if strings.Count(strings.TrimPrefix(p, raiz), string(filepath.Separator)) > 5 {
 					return filepath.SkipDir
+				}
+				return nil
+			}
+			if sistema == "ps3" {
+				if strings.EqualFold(e.Name(), "PS3UPDAT.PUP") && !slices.Contains(r, p) {
+					r = append(r, p)
 				}
 				return nil
 			}

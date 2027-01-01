@@ -157,6 +157,14 @@ func ponerJuego(e *Emulador, m Imagen, b Botones) ([]string, error) {
 	switch e.Clave {
 	case "dolphin":
 		args = append([]string{"-C", "Dolphin.Interface.PauseOnFocusLost=True"}, argsDolphin(m)...)
+	case "rpcs3":
+		f := filepath.Join(carpetaPropia(), "rpcs3.yml")
+		if err := escribir(f, []byte(ajustesPs3(m))); err != nil {
+			return nil, err
+		}
+		args = []string{"--config", f}
+	case "xenia":
+		args = argsXenia(m)
 	case "pcsx2":
 		cambios = append(cambiosPcsx2(e, m), cambioIni{filepath.Join(e.Datos, "inis", "PCSX2.ini"), "UI", "PauseOnFocusLoss", "true"})
 	case "retroarch":

@@ -540,3 +540,125 @@ func TestTrucosYTexturas(t *testing.T) {
 	}
 	volverImagen()
 }
+
+func TestXbox(t *testing.T) {
+	d := ordenador(t)
+	poner(t, filepath.Join(d, "Xenia", "xenia_canary.exe"), []byte("x"))
+	e := &Emulador{Clave: "xenia", Nombre: "Xenia", Exe: filepath.Join(d, "Xenia"), Datos: filepath.Join(d, "Xenia"), Procesos: []string{"xenia_canary.exe"}}
+	a, err := ponerJuego(e, Imagen{Escala: 4, Mejora: "nitida"}, nil)
+	bien(t, err)
+	o, err := ordenDe(e, "x360", `C:\Juego.iso`, a)
+	bien(t, err)
+	if x := strings.Join(o.Args[1:], " "); x != `--fullscreen=true --discord=false --draw_resolution_scale_x=3 --draw_resolution_scale_y=3 --postprocess_antialiasing=fxaa --postprocess_scaling_and_sharpening=fsr C:\Juego.iso` {
+		t.Fatal(x)
+	}
+	volverImagen()
+}
+
+func TestPs3(t *testing.T) {
+	d := ordenador(t)
+	t.Setenv("PUCHI_UNIDAD", d)
+	// Un PARAM.SFO propio, con dos claves
+	sfo := []byte("\x00PSF\x01\x01\x00\x00")
+	u := func(n int) { sfo = append(sfo, byte(n), byte(n>>8), 0, 0) }
+	u(52)
+	u(68)
+	u(2)
+	sfo = append(sfo, 0, 0, 4, 2)
+	u(12)
+	u(12)
+	u(0)
+	sfo = append(sfo, 6, 0, 4, 2)
+	u(10)
+	u(12)
+	u(12)
+	sfo = append(sfo, "TITLE\x00TITLE_ID\x00\x00Mi juego 3\x00\x00TEST00001\x00\x00\x00"...)
+	juego := filepath.Join(d, "Emulacion", "PS3", "TEST00001")
+	poner(t, filepath.Join(juego, "PS3_GAME", "PARAM.SFO"), sfo)
+	poner(t, filepath.Join(juego, "PS3_GAME", "USRDIR", "EBOOT.BIN"), []byte("programa"))
+	l := juegosNuevos(leerConfig(), nil)
+	if len(l) != 1 || l[0].Titulo != "Mi juego 3" || l[0].Serie != "TEST00001" || l[0].Nombre != "TEST00001.ps3" {
+		t.Fatalf("%+v", l)
+	}
+	id, err := identificar(l[0].Ruta)
+	bien(t, err)
+	j := JuegoApp{ID: id, Sistema: "ps3", Fichero: l[0].Nombre, Tam: l[0].Tam}
+	if h := hallar(&j); h == nil || h.Ruta != juego {
+		t.Fatalf("%+v", h)
+	}
+	if len(juegosNuevos(leerConfig(), []JuegoApp{j})) != 0 {
+		t.Fatal("el que ya está no es nuevo")
+	}
+	if liberar(leerConfig(), &j) == nil || !esCarpeta(juego) {
+		t.Fatal("una carpeta no se borra")
+	}
+	if carpetaPs3(&JuegoApp{Sistema: "ps3", Fichero: "...ps3"}) != "" {
+		t.Fatal("fuera de la carpeta de juegos no se mira")
+	}
+	c := filepath.Join(d, "RPCS3")
+	bien(t, dejarListo("rpcs3", c))
+	poner(t, filepath.Join(c, "rpcs3.exe"), []byte("x"))
+	e := &Emulador{Clave: "rpcs3", Nombre: "RPCS3", Exe: c, Datos: filepath.Join(c, "portable"), Procesos: []string{"rpcs3.exe"}}
+	if faltaBios(e, "ps3") == nil {
+		t.Fatal("sin firmware no se abre")
+	}
+	a, err := ponerJuego(e, Imagen{Escala: 2, Mejora: "nitida"}, nil)
+	bien(t, err)
+	o, err := ordenDe(e, "ps3", juego, a)
+	bien(t, err)
+	b, _ := os.ReadFile(a[1])
+	if o.Args[len(o.Args)-1] != juego || !strings.Contains(string(b), "Resolution Scale: 200\n") {
+		t.Fatal(o.Args, string(b))
+	}
+}
+
+func TestSwitch(t *testing.T) {
+	d := ordenador(t)
+	t.Setenv("PUCHI_UNIDAD", d)
+	poner(t, filepath.Join(d, "Emulacion", "Switch", "Aventura.nsp"), make([]byte, 3000))
+	poner(t, filepath.Join(d, "Emulacion", "Switch", "Actualizaciones", "Aventura v2.nsp"), make([]byte, 30))
+	if l := juegosNuevos(leerConfig(), nil); len(l) != 1 || l[0].Sistema != "switch" {
+		t.Fatalf("%+v", l)
+	}
+	poner(t, filepath.Join(d, "R", "Ryujinx.exe"), []byte("x"))
+	e := &Emulador{Clave: "ryujinx", Nombre: "Ryubing", Exe: filepath.Join(d, "R"), Datos: filepath.Join(d, "R", "portable"), Procesos: []string{"ryujinx.exe"}}
+	if faltaBios(e, "switch") == nil {
+		t.Fatal("sin las claves no se abre")
+	}
+	poner(t, filepath.Join(d, "R", "portable", "system", "prod.keys"), []byte("x"))
+	bien(t, faltaBios(e, "switch"))
+	o, err := ordenDe(e, "switch", "x.nsp", nil)
+	bien(t, err)
+	if strings.Join(o.Args[1:], " ") != "--fullscreen x.nsp" {
+		t.Fatal(o.Args)
+	}
+}
+
+func TestPonerEmulador(t *testing.T) {
+	if v := ultimaDolphin(`[{"ref":"refs/tags/2412"},{"ref":"refs/tags/2506a"},{"ref":"refs/tags/2506"},{"ref":"refs/tags/2"}]`); v != "2506a" {
+		t.Fatal(v)
+	}
+	d := t.TempDir()
+	hacer := func(n string, dentro ...string) string {
+		f, err := os.Create(filepath.Join(d, n))
+		bien(t, err)
+		z := zip.NewWriter(f)
+		for _, x := range dentro {
+			w, err := z.Create(x)
+			bien(t, err)
+			if !strings.HasSuffix(x, "/") {
+				w.Write([]byte("x"))
+			}
+		}
+		bien(t, z.Close())
+		bien(t, f.Close())
+		return f.Name()
+	}
+	bien(t, sacarZip(hacer("a.zip", "/", "Cemu_2/", "Cemu_2/Cemu.exe", "Cemu_2\\resources\\es.mo"), filepath.Join(d, "a")))
+	if !hay(filepath.Join(d, "a", "Cemu_2", "Cemu.exe")) || !hay(filepath.Join(d, "a", "Cemu_2", "resources", "es.mo")) {
+		t.Fatal("no salen todos")
+	}
+	if sacarZip(hacer("b.zip", "../fuera.txt"), filepath.Join(d, "b")) == nil || hay(filepath.Join(d, "fuera.txt")) {
+		t.Fatal("nada sale de su carpeta")
+	}
+}

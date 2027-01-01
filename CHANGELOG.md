@@ -1,5 +1,16 @@
 # Cambios
 
+## 0.224.0 (01/01/2027)
+
+Xbox 360, PlayStation 3 y Nintendo Switch en la app del ordenador: con esto quedan todas las consolas del orden que fijó el usuario el 1/1.
+
+- **Xbox 360** con Xenia Canary (`windows/xbox.go`): imágenes .iso y .zar. Resolución de x1 a x3, bordes suaves y FSR, puestos en la orden de abrirlo sin tocar sus ajustes.
+- **PlayStation 3** con RPCS3 (`windows/ps3.go`): juegos en carpeta, con su nombre y su código sacados del PARAM.SFO, o en .iso ya descifrado. El firmware (PS3UPDAT.PUP) lo descarga el usuario de la web de PlayStation y la app lo instala. Los ajustes de cada juego van en un fichero propio y los del usuario no se tocan.
+- **Nintendo Switch** con Ryubing o Eden, el que tenga instalado el usuario con las claves y el firmware de su consola: la app abre el juego, pone su menú encima y apunta las horas. No baja ninguno de los dos ni cambia su imagen o sus botones.
+- Estas consolas, como la Wii U, no tienen guardados rápidos desde la app: en el menú del juego, seguir y cerrar. Mientras está el menú, el emulador se para entero.
+- Corregido con las pruebas en el Windows de GitHub: la web de Dolphin no contestaba a la app, y ahora la última versión se saca también de su repositorio; y Cemu no se descomprimía.
+- Sin probar en la ROG Ally ni con juegos comerciales.
+
 ## 0.223.0 (01/01/2027)
 
 La app del ordenador, con cinco peticiones del usuario del 1/1: todo con el mismo aspecto también durante el juego, un modo consola como el de Steam para la pantalla de la Ally y una tele OLED, Wii, Wii U, y los trucos y las texturas en HD por juego.
