@@ -37,11 +37,19 @@ func (s *servidor) deLaApp(w http.ResponseWriter, r *http.Request) bool {
 		}
 		// Con un juego abierto se lleva al cerrarlo
 		if !jugando() {
-			go s.hacer("Guardando tu biblioteca", func(p *Programa) {
-				if _, _, err := p.llevar(listaProcesos); err != nil {
-					anotar("Sin llevar: %v", err)
-				}
-			})
+			lleva := func() {
+				s.hacer("Guardando tu biblioteca", func(p *Programa) {
+					if _, _, err := p.llevar(listaProcesos); err != nil {
+						anotar("Sin llevar: %v", err)
+					}
+				})
+			}
+			// Al sincronizar se espera: lo que se sube justo después tiene que ser esto y no lo anterior
+			if r.URL.Query().Get("espera") != "" {
+				lleva()
+			} else {
+				go lleva()
+			}
 		}
 		w.Write([]byte("{}"))
 		return true
@@ -69,11 +77,19 @@ func (s *servidor) deLaApp(w http.ResponseWriter, r *http.Request) bool {
 		return true
 	case "paquete-mio":
 		d := carpetaPartidas(leerConfig())
-		n := elUltimo(d, deWindows)
+		var n string
+		var b []byte
+		var err error
+		// Detrás de lo que se esté escribiendo
+		s.hacer("Preparando lo que se sincroniza", func(*Programa) {
+			defer s.cambios.Add(-1)
+			if n = elUltimo(d, deWindows); n != "" {
+				b, err = leerConTope(filepath.Join(d, n), 40*time.Second)
+			}
+		})
 		if n == "" {
 			return true
 		}
-		b, err := leerConTope(filepath.Join(d, n), 40*time.Second)
 		if err != nil {
 			mal(err)
 			return true
@@ -121,6 +137,7 @@ func (s *servidor) accionApp(que string, cuerpo []byte) (res any, err error) {
 		Todo    bool       `json:"todo"`
 		Texto   string     `json:"texto"`
 		Ruta    string     `json:"ruta"`
+		Que     string     `json:"que"`
 	}
 	if len(cuerpo) > 0 {
 		if err := json.Unmarshal(cuerpo, &q); err != nil {
@@ -131,13 +148,26 @@ func (s *servidor) accionApp(que string, cuerpo []byte) (res any, err error) {
 	switch que {
 	case "jugar":
 		return hecho, s.jugar(q.pedido)
+	case "accion":
+		// Lo que se toca en el menú, con el juego abierto
+		return hecho, s.deMenu(q.Que, q.pedido)
 	case "parar":
+		if m := marcha(); m != nil && m.Fase == "jugando" {
+			return hecho, s.deMenu("cerrar", q.pedido)
+		}
 		pararJuego()
 		return hecho, nil
 	case "marcha":
 		return map[string]any{"marcha": marcha(), "jugadas": jugadas(), "que": s.que.Load()}, nil
 	case "apuntadas":
 		return hecho, jugadasApuntadas(q.Inicios)
+	case "disco":
+		// Qué versión es, para buscar sus trucos, y si ya tiene un pack
+		d, e := s.discoDelJuego(&q.Juego)
+		t := carpetaTexturas(e, d)
+		return map[string]any{"serie": d.Serie, "suma": d.Suma, "texturas": t != "" && esCarpeta(t)}, nil
+	case "packs":
+		return map[string]any{"packs": packs(leerConfig()), "carpeta": filepath.Join(carpetaJuegos(leerConfig()), "Texturas")}, nil
 	case "sitios":
 		// «aqui», «icloud» o nada, de cada juego
 		r := map[string]string{}
@@ -188,13 +218,13 @@ func (s *servidor) accionApp(que string, cuerpo []byte) (res any, err error) {
 	case "ver-carpeta":
 		return verCarpeta(q.Ruta)
 	}
-	nombres := map[string]string{"poner": "Instalando el emulador", "enviar": "Preparando lo que se envía"}
+	nombres := map[string]string{"poner-pack": "Poniendo las texturas", "quitar-pack": "Quitando las texturas", "poner": "Instalando el emulador", "enviar": "Preparando lo que se envía"}
 	s.hacer(nombres[que], func(p *Programa) {
 		switch que {
 		case "consolas":
 			defer s.cambios.Add(-1)
 			l := []Consola{}
-			for _, x := range []string{"ps2", "gc", "psx"} {
+			for _, x := range []string{"ps2", "gc", "wii", "wiiu", "psx"} {
 				k := Consola{Sistema: x}
 				switch e := deSistema(p.es, p.c, x); {
 				case e == nil || e.Exe == "":
@@ -221,6 +251,22 @@ func (s *servidor) accionApp(que string, cuerpo []byte) (res any, err error) {
 			err, res = p.ponerEmulador(c), hecho
 			if err != nil {
 				anotar("Emulador sin poner (%s): %v", c, err)
+			}
+		case "poner-pack", "quitar-pack":
+			c := ""
+			if h := hallar(&q.Juego); h != nil && !h.EnNube {
+				c = h.Ruta
+			}
+			e := deSistema(p.es, p.c, q.Juego.Sistema)
+			if e == nil {
+				err = errors.New("Falta el emulador de esa consola.")
+				return
+			}
+			d := carpetaTexturas(e, identificarDisco(&q.Juego, c))
+			if res = hecho; que == "poner-pack" {
+				err = ponerPack(q.Ruta, d)
+			} else if d != "" {
+				err = os.RemoveAll(d)
 			}
 		case "bios-halladas":
 			defer s.cambios.Add(-1)
@@ -417,4 +463,16 @@ func abrirCopiaApp(c *Config, nombre string) (*os.File, error) {
 		return nil, fmt.Errorf("Esa copia ya no está en iCloud Drive.")
 	}
 	return os.Open(l[i].ruta)
+}
+
+func (s *servidor) discoDelJuego(j *JuegoApp) (d Disco, e *Emulador) {
+	c := leerConfig()
+	ruta := ""
+	if h := hallar(j); h != nil && !h.EnNube && !h.Zip {
+		ruta = h.Ruta
+	}
+	if e = deSistema(buscarEmuladores(c), c, j.Sistema); e == nil {
+		e = &Emulador{}
+	}
+	return identificarDisco(j, ruta), e
 }

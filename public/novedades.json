@@ -1,5 +1,15 @@
 [
   {
+    "version": "0.223.0",
+    "fecha": "01/01/2027",
+    "cambios": [
+      "En el ordenador: menú propio encima del juego con Select y Start, para guardar, cargar, cambiar la resolución, los trucos o los botones sin salir de la app.",
+      "En el ordenador: aspecto de consola, siempre en negro y pensado para la tele y para la pantalla de la Ally.",
+      "Wii y Wii U ya se juegan en el ordenador, con mando normal.",
+      "Trucos y texturas en HD por juego, también en el ordenador."
+    ]
+  },
+  {
     "version": "0.222.0",
     "fecha": "01/01/2027",
     "cambios": [

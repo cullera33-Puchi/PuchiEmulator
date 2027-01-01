@@ -870,6 +870,6 @@ export function ordenarConsolas(juegos: Pick<Juego, 'sistema'>[], sesiones: { si
     (a, b) => (tiempo.get(b) ?? 0) - (tiempo.get(a) ?? 0) || cuantos(b) - cuantos(a) || todas.indexOf(a) - todas.indexOf(b),
   )
   // En el ordenador, sin juegos solo las que ya se juegan allí
-  const vacias = import.meta.env.MODE === 'ordenador' ? CONSOLAS.filter((c) => c === 'ps2' || c === 'gc' || c === 'psx') : CONSOLAS
+  const vacias = import.meta.env.MODE === 'ordenador' ? [...CONSOLAS, ...CONSOLAS_ORDENADOR].filter((c) => c === 'ps2' || c === 'gc' || c === 'psx' || c === 'wii' || c === 'wiiu') : CONSOLAS
   return { conJuegos, sinJuegos: vacias.filter((c) => cuantos(c) === 0) }
 }

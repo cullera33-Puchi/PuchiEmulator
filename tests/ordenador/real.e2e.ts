@@ -24,7 +24,7 @@ test('se bajan, se preparan y Dolphin abre un disco', async () => {
   }
   const fallos: string[] = []
   try {
-    for (const clave of ['gc', 'ps2', 'psx']) {
+    for (const clave of ['gc', 'ps2', 'psx', 'wiiu']) {
       const t0 = Date.now()
       try {
         await pedir('poner', { clave })
@@ -38,6 +38,20 @@ test('se bajan, se preparan y Dolphin abre un disco', async () => {
     await new Promise((r) => setTimeout(r, 15_000))
     pantalla(test.info().outputPath('dolphin.png'))
     console.log(JSON.stringify(await pedir('marcha')))
+    // El menú: el emulador se para, se cambia la resolución y vuelve al mismo punto
+    await pedir('accion', { que: 'abrir' })
+    await new Promise((r) => setTimeout(r, 1500))
+    pantalla(test.info().outputPath('menu.png'))
+    await pedir('accion', { que: 'guardar' })
+    await new Promise((r) => setTimeout(r, 1500))
+    await pedir('accion', { que: 'abrir' })
+    try {
+      await pedir('accion', { que: 'reabrir', imagen: { escala: 3 }, botones: { A: [0], B: [2] } })
+    } catch (x) {
+      fallos.push((x as Error).message)
+    }
+    await new Promise((r) => setTimeout(r, 12_000))
+    pantalla(test.info().outputPath('reabierto.png'))
     await pedir('parar')
     await expect.poll(async () => ((await pedir('marcha')) as { marcha?: { fase: string } }).marcha?.fase, { timeout: 30_000 }).toBe('cerrado')
   } finally {

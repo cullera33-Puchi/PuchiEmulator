@@ -29,7 +29,6 @@ var atajos = []struct {
 	boton          int
 	pcsx2, dolphin string
 }{
-	{"app:menu", 9, "OpenPauseMenu", "General/Stop"},
 	{"app:guardar", 4, "SaveStateToSlot", "Save State/Save to Selected Slot"},
 	{"app:cargar", 5, "LoadStateFromSlot", "Load State/Load from Selected Slot"},
 	{"app:avance", 7, "ToggleTurbo", ""},
@@ -62,7 +61,7 @@ func mandoPcsx2(b Botones) (pad, teclas [][2]string) {
 		}
 	}
 	// Las del teclado, para quien lo tenga, y la captura de un fotograma
-	return pad, append(teclas, [2]string{"OpenPauseMenu", "Keyboard/Escape"}, [2]string{"ToggleFullscreen", "Keyboard/Alt & Keyboard/Return"}, [2]string{"GSDumpSingleFrame", "XInput-0/Back & XInput-0/Y"})
+	return pad, append(teclas, [2]string{"SaveStateToSlot", "Keyboard/F5"}, [2]string{"ToggleTurbo", "Keyboard/F6"}, [2]string{"LoadStateFromSlot", "Keyboard/F8"}, [2]string{"SaveStateToSlot10", "Keyboard/F9"}, [2]string{"OpenPauseMenu", "Keyboard/Escape"}, [2]string{"ToggleFullscreen", "Keyboard/Alt & Keyboard/Return"}, [2]string{"GSDumpSingleFrame", "XInput-0/Back & XInput-0/Y"})
 }
 
 // mandoDolphin: los dos ficheros, el del mando de GameCube y el de los atajos
@@ -106,11 +105,14 @@ func mandoDolphin(b Botones) (pad, teclas string) {
 				l = append(l, "`"+enDolphin[i]+"`")
 			}
 		}
+		if t := map[string]string{"app:guardar": "F5", "app:cargar": "F8"}[a.funcion]; t != "" {
+			l = append(l, "`DInput/0/Keyboard Mouse:"+t+"`")
+		}
 		if len(l) > 0 {
 			teclas += a.dolphin + " = " + strings.Join(l, " | ") + "\r\n"
 		}
 	}
-	return pad, teclas
+	return pad, teclas + "Save State/Save State Slot 10 = `DInput/0/Keyboard Mouse:F9`\r\n"
 }
 
 func ponerLinea(l []string, clave, valor string) []string {
@@ -147,12 +149,12 @@ func ficherosDelMando(e *Emulador) []string {
 	case "pcsx2":
 		return []string{filepath.Join(e.Datos, "inis", "PCSX2.ini")}
 	case "dolphin":
-		return []string{filepath.Join(e.Datos, "Config", "GCPadNew.ini"), filepath.Join(e.Datos, "Config", "Hotkeys.ini")}
+		return []string{filepath.Join(e.Datos, "Config", "GCPadNew.ini"), filepath.Join(e.Datos, "Config", "Hotkeys.ini"), filepath.Join(e.Datos, "Config", "WiimoteNew.ini")}
 	}
 	return nil
 }
 
-func ponerMando(e *Emulador, b Botones) error {
+func ponerMando(e *Emulador, b Botones, wii bool) error {
 	f := ficherosDelMando(e)
 	switch e.Clave {
 	case "pcsx2":
@@ -173,6 +175,11 @@ func ponerMando(e *Emulador, b Botones) error {
 		pad, teclas := mandoDolphin(b)
 		if err := escribir(f[0], []byte(pad)); err != nil {
 			return err
+		}
+		if wii {
+			if err := escribir(f[2], []byte(mandoWii())); err != nil {
+				return err
+			}
 		}
 		return escribir(f[1], []byte(teclas))
 	}

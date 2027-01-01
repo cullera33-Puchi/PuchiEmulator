@@ -34,6 +34,8 @@ type Marcha struct {
 	Error    string  `json:"error,omitempty"`
 	Emulador string  `json:"emulador,omitempty"`
 	Ms       int64   `json:"ms"`
+	// Menu: el de la app está encima del juego
+	Menu bool `json:"menu,omitempty"`
 	// Con «elegir»: cuándo es cada partida
 	FechaAlli int64    `json:"fechaAlli,omitempty"`
 	FechaAqui int64    `json:"fechaAqui,omitempty"`
@@ -76,6 +78,8 @@ type pedido struct {
 	SoloBaja bool     `json:"soloBajar"`
 	Imagen   Imagen   `json:"imagen"`
 	Botones  Botones  `json:"botones"`
+	// Trucos puestos, como los guarda la app
+	Trucos []string `json:"trucos"`
 }
 
 func (s *servidor) jugar(q pedido) error {
@@ -155,15 +159,6 @@ func (s *servidor) hacerJuego(q pedido, parar chan struct{}) error {
 	if espera {
 		return nil
 	}
-	deImagen, err := ponerJuego(e, q.Imagen, q.Botones)
-	if err != nil {
-		return err
-	}
-	defer volverImagen()
-	orden, err := ordenDe(e, j.Sistema, ruta, deImagen)
-	if err != nil {
-		return err
-	}
 	select {
 	case <-parar:
 		return errParado
@@ -171,14 +166,28 @@ func (s *servidor) hacerJuego(q pedido, parar chan struct{}) error {
 	}
 	anotar("Abriendo un juego de %s con %s, %d ms desde el toque", j.Sistema, e.Nombre, time.Since(t0).Milliseconds())
 	inicio := time.Now()
-	if err := orden.Start(); err != nil {
-		return fmt.Errorf("No se ha podido abrir %s: %v", e.Nombre, err)
+	// Cada vuelta es el emulador abierto una vez: cambiar la imagen o los botones lo cierra y lo abre en el mismo punto
+	desde := ""
+	for {
+		q.Imagen.Wii = j.Sistema == "wii"
+		if q.Imagen.deTrucos, err = ficherosDeTrucos(e, identificarDisco(j, ruta), ruta, q.Trucos); err != nil {
+			// Se juega sin ellos, y se dice
+			cambiar(func(m *Marcha) { m.Avisos = append(m.Avisos, err.Error()) })
+		}
+		otra, momento, err := abrirUnaVez(e, j, ruta, desde, q)
+		if err != nil {
+			return err
+		}
+		if otra == nil {
+			break
+		}
+		q.Imagen, q.Botones, q.Trucos, desde = otra.Imagen, otra.Botones, otra.Trucos, momento
 	}
-	cambiar(func(m *Marcha) { m.Fase, m.Emulador = "jugando", e.Nombre })
-	err = orden.Wait()
+	traerApp()
+	apuntarDisco(e, j)
 	fin := time.Now()
 	ms := fin.Sub(inicio).Milliseconds()
-	anotar("Cerrado %s tras %d s (%v)", e.Nombre, ms/1000, err)
+	anotar("Cerrado %s tras %d s", e.Nombre, ms/1000)
 	if ms >= 10_000 {
 		if err := apuntar(Jugada{JuegoID: j.ID, Nombre: j.Nombre, Sistema: j.Sistema, Inicio: inicio.UnixMilli(), Fin: fin.UnixMilli(), Ms: ms}); err != nil {
 			anotar("Sin apuntar lo jugado: %v", err)
@@ -196,10 +205,46 @@ func (s *servidor) hacerJuego(q pedido, parar chan struct{}) error {
 		}
 	})
 	cambiar(func(m *Marcha) { m.Fase, m.Ms, m.Avisos = "cerrado", ms, avisos })
-	if ms < 10_000 {
+	delJuego.Lock()
+	queriendo := delJuego.queriendo
+	delJuego.Unlock()
+	if ms < 10_000 && !queriendo {
 		return fmt.Errorf("%s se ha cerrado nada más abrirse. En Ajustes, Este ordenador, «Enviar el registro» dice por qué.", e.Nombre)
 	}
 	return nil
+}
+
+// abrirUnaVez abre el emulador y espera a que se cierre. Si es para abrirlo otra vez, da con qué y desde dónde
+func abrirUnaVez(e *Emulador, j *JuegoApp, ruta, desde string, q pedido) (*pedido, string, error) {
+	deImagen, err := ponerJuego(e, q.Imagen, q.Botones)
+	if err != nil {
+		return nil, "", err
+	}
+	defer volverImagen()
+	if desde != "" {
+		deImagen = append(deImagen, argsDesde(e, desde)...)
+	}
+	orden, err := ordenDe(e, j.Sistema, ruta, deImagen)
+	if err != nil {
+		return nil, "", err
+	}
+	if err := orden.Start(); err != nil {
+		return nil, "", fmt.Errorf("No se ha podido abrir %s: %v", e.Nombre, err)
+	}
+	delJuego.Lock()
+	delJuego.e, delJuego.o, delJuego.otra, delJuego.desde, delJuego.queriendo = e, orden, nil, "", false
+	delJuego.Unlock()
+	cambiar(func(m *Marcha) { m.Fase, m.Emulador, m.Menu = "jugando", e.Nombre, false })
+	acaba := make(chan struct{})
+	go vigilarMenu(acaba, q.Botones["app:menu"])
+	go asomar(orden.Process.Pid, acaba)
+	err = orden.Wait()
+	close(acaba)
+	anotar("%s cerrado (%v)", e.Nombre, err)
+	delJuego.Lock()
+	defer delJuego.Unlock()
+	delJuego.o = nil
+	return delJuego.otra, delJuego.desde, nil
 }
 
 // partidaAntes trae lo nuevo del iPhone antes de jugar. Si este juego se ha jugado en los dos sitios, hay que elegir
@@ -227,7 +272,7 @@ func (p *Programa) partidaAntes(j *JuegoApp, elegida string) (espera bool, err e
 	return false, err
 }
 
-var nombreSistema = map[string]string{"ps2": "PlayStation 2", "gc": "GameCube", "psx": "PlayStation"}
+var nombreSistema = map[string]string{"ps2": "PlayStation 2", "gc": "GameCube", "wii": "Wii", "wiiu": "Wii U", "psx": "PlayStation"}
 
 // nucleosPsx: los de PlayStation que se pueden mejorar, por orden
 var nucleosPsx = []string{"swanstation", "mednafen_psx_hw", "mednafen_psx", "pcsx_rearmed"}
@@ -262,15 +307,20 @@ func ordenDe(e *Emulador, sistema, ruta string, deImagen []string) (*exec.Cmd, e
 	var args []string
 	switch e.Clave {
 	case "pcsx2", "duckstation":
-		args = []string{"-batch", "-nogui", "-fullscreen", "--", ruta}
+		args = append(append([]string{"-batch", "-nogui", "-fullscreen"}, deImagen...), "--", ruta)
 	case "dolphin":
 		args = append([]string{"-b", "-C", "Dolphin.Display.Fullscreen=True"}, append(deImagen, "-e", ruta)...)
+	case "cemu":
+		if err := faltaClave(e, ruta); err != nil {
+			return nil, err
+		}
+		args = []string{"-f", "-g", ruta}
 	case "retroarch":
 		n := nucleoPsx(e)
 		if n == "" {
 			return nil, errors.New("A RetroArch le falta el emulador de PlayStation. En Ajustes, Este ordenador, se instala con un toque.")
 		}
-		args = []string{"-f", "-L", n, ruta}
+		args = append(append([]string{"-f", "-L", n}, deImagen...), ruta)
 	default:
 		return nil, fmt.Errorf("No sé abrir juegos con %s.", e.Nombre)
 	}
@@ -282,7 +332,7 @@ func ordenDe(e *Emulador, sistema, ruta string, deImagen []string) (*exec.Cmd, e
 // faltaBios: PlayStation y PlayStation 2 necesitan la suya, que pone el usuario
 func faltaBios(e *Emulador, sistema string) error {
 	d := carpetaBios(e)
-	if d == "" || sistema == "gc" {
+	if d == "" || sistema == "gc" || sistema == "wii" {
 		return nil
 	}
 	es, _ := os.ReadDir(d)

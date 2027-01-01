@@ -1,0 +1,160 @@
+package main
+
+import (
+	"syscall"
+	"time"
+	"unsafe"
+
+	"golang.org/x/sys/windows"
+)
+
+var (
+	dUser  = windows.NewLazySystemDLL("user32.dll")
+	dXin   = windows.NewLazySystemDLL("xinput1_4.dll")
+	dNt    = windows.NewLazySystemDLL("ntdll.dll")
+	pLee   = dXin.NewProc("XInputGetState")
+	pManda = dUser.NewProc("SendInput")
+)
+
+// botonesDelMando: de todos los mandos, con los números de la app
+func botonesDelMando() uint32 {
+	if pLee.Find() != nil {
+		return 0
+	}
+	// Del bit de XInput al botón de la app
+	de := [16]int{12, 13, 14, 15, 9, 8, 10, 11, 4, 5, -1, -1, 0, 1, 2, 3}
+	var r uint32
+	for i := uintptr(0); i < 4; i++ {
+		var e struct {
+			paquete        uint32
+			botones        uint16
+			izq, der       uint8
+			lx, ly, rx, ry int16
+		}
+		if x, _, _ := pLee.Call(i, uintptr(unsafe.Pointer(&e))); x != 0 {
+			continue
+		}
+		for b, n := range de {
+			if n >= 0 && e.botones&(1<<b) != 0 {
+				r |= 1 << n
+			}
+		}
+		if e.izq > 128 {
+			r |= 1 << 6
+		}
+		if e.der > 128 {
+			r |= 1 << 7
+		}
+	}
+	return r
+}
+
+// ventanas que se ven, con su programa
+func ventanas(f func(h uintptr, pid uint32, area int)) {
+	dUser.NewProc("EnumWindows").Call(syscall.NewCallback(func(h, _ uintptr) uintptr {
+		if v, _, _ := dUser.NewProc("IsWindowVisible").Call(h); v == 0 {
+			return 1
+		}
+		var pid uint32
+		dUser.NewProc("GetWindowThreadProcessId").Call(h, uintptr(unsafe.Pointer(&pid)))
+		var r struct{ x0, y0, x1, y1 int32 }
+		dUser.NewProc("GetWindowRect").Call(h, uintptr(unsafe.Pointer(&r)))
+		f(h, pid, int(r.x1-r.x0)*int(r.y1-r.y0))
+		return 1
+	}), 0)
+}
+
+func ventanaDe(pid int) uintptr {
+	var r uintptr
+	mayor := 0
+	ventanas(func(h uintptr, p uint32, area int) {
+		if int(p) == pid && area > mayor {
+			r, mayor = h, area
+		}
+	})
+	return r
+}
+
+func textoDe(h uintptr, f string) string {
+	b := make([]uint16, 200)
+	dUser.NewProc(f).Call(h, uintptr(unsafe.Pointer(&b[0])), uintptr(len(b)))
+	return windows.UTF16ToString(b)
+}
+
+func delante(h uintptr) {
+	if h == 0 {
+		return
+	}
+	u := func(f string, a ...uintptr) uintptr { r, _, _ := dUser.NewProc(f).Call(a...); return r }
+	if u("IsIconic", h) != 0 {
+		u("ShowWindow", h, 9)
+	}
+	for i := 0; i < 10 && u("GetForegroundWindow") != h; i++ {
+		// Windows solo deja cambiar de ventana a quien acaba de recibir una tecla: una que no hace nada
+		enviarTecla(0xE8, true)
+		enviarTecla(0xE8, false)
+		u("SetForegroundWindow", h)
+		u("BringWindowToTop", h)
+		time.Sleep(30 * time.Millisecond)
+	}
+	if u("GetForegroundWindow") != h {
+		anotar("La ventana no ha pasado delante")
+	}
+}
+
+func traerApp() {
+	var h uintptr
+	ventanas(func(x uintptr, _ uint32, _ int) {
+		if textoDe(x, "GetClassNameW") == "Chrome_WidgetWin_1" && textoDe(x, "GetWindowTextW") == "PuchiEmulator" {
+			h = x
+		}
+	})
+	if h == 0 {
+		anotar("No encuentro la ventana de la app")
+	}
+	delante(h)
+}
+
+func hayVentana(pid int) bool { return ventanaDe(pid) != 0 }
+func traerDelante(pid int)    { delante(ventanaDe(pid)) }
+
+func enviarTecla(vk uint16, baja bool) {
+	sc, _, _ := dUser.NewProc("MapVirtualKeyW").Call(uintptr(vk), 0)
+	e := struct {
+		tipo   uint32
+		_      uint32
+		vk, sc uint16
+		que    uint32
+		hora   uint32
+		_      uint32
+		mas    uintptr
+		_      [8]byte
+	}{tipo: 1, vk: vk, sc: uint16(sc)}
+	if !baja {
+		e.que = 2
+	}
+	pManda.Call(1, uintptr(unsafe.Pointer(&e)), unsafe.Sizeof(e))
+}
+
+func pulsarTecla(vk uint16) {
+	enviarTecla(vk, true)
+	// Los emuladores miran el teclado una vez por imagen
+	time.Sleep(80 * time.Millisecond)
+	enviarTecla(vk, false)
+}
+
+// congelar para un programa entero, o lo deja seguir
+func congelar(pid int, si bool) {
+	h, err := windows.OpenProcess(0x0800, false, uint32(pid))
+	if err != nil {
+		return
+	}
+	defer windows.CloseHandle(h)
+	f := "NtResumeProcess"
+	if si {
+		f = "NtSuspendProcess"
+	}
+	dNt.NewProc(f).Call(uintptr(h))
+}
+
+func pedirCierre(pid int) { dUser.NewProc("PostMessageW").Call(ventanaDe(pid), 0x10, 0, 0) }

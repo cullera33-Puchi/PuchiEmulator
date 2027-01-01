@@ -7,6 +7,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"encoding/xml"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -292,10 +293,13 @@ func TestImagen(t *testing.T) {
 		t.Fatal(v)
 	}
 	crudo, _ := os.ReadFile(ini)
-	for _, x := range []string{"Cross = XInput-0/A\r\nCross = XInput-0/LeftStick\r\n", "Circle = XInput-0/B\r\n", "LUp = XInput-0/-LeftY\r\n", "OpenPauseMenu = XInput-0/Back & XInput-0/Start\r\n", "OpenPauseMenu = XInput-0/RightStick\r\n", "SaveStateToSlot = XInput-0/Back & XInput-0/LeftShoulder\r\n"} {
+	for _, x := range []string{"Cross = XInput-0/A\r\nCross = XInput-0/LeftStick\r\n", "Circle = XInput-0/B\r\n", "LUp = XInput-0/-LeftY\r\n", "SaveStateToSlot10 = Keyboard/F9\r\n", "SaveStateToSlot = XInput-0/Back & XInput-0/LeftShoulder\r\n"} {
 		if !strings.Contains(string(crudo), x) {
 			t.Fatalf("falta %q en\n%s", x, crudo)
 		}
+	}
+	if strings.Contains(string(crudo), "OpenPauseMenu = XInput") || v["UI/PauseOnFocusLoss"] != "true" {
+		t.Fatal("el menú es el de la app")
 	}
 	if strings.Contains(string(crudo), "Square =") {
 		t.Fatal("un botón sin nadie que lo haga no se pone")
@@ -325,7 +329,7 @@ func TestImagen(t *testing.T) {
 	g := &Emulador{Clave: "dolphin", Datos: d}
 	a, err := ponerJuego(g, Imagen{Escala: 2}, Botones{"A": {0}, "B": {2}, "X": {1}, "Y": {3}, "Z": {4, 5}, "L": {6}, "R": {7}, "START": {9}, "app:guardar": {10}})
 	bien(t, err)
-	if strings.Join(a, " ") != "-C Graphics.Settings.InternalResolution=2" {
+	if strings.Join(a, " ") != "-C Dolphin.Interface.PauseOnFocusLost=True -C Graphics.Settings.InternalResolution=2" {
 		t.Fatal(a)
 	}
 	p, _ := os.ReadFile(filepath.Join(d, "Config", "GCPadNew.ini"))
@@ -335,7 +339,7 @@ func TestImagen(t *testing.T) {
 			t.Fatalf("falta %q en\n%s", x, p)
 		}
 	}
-	if !strings.Contains(string(h), "Save State/Save to Selected Slot = (Back & `Shoulder L`) | `Thumb L`\r\n") {
+	if !strings.Contains(string(h), "Save State/Save to Selected Slot = (Back & `Shoulder L`) | `Thumb L` | `DInput/0/Keyboard Mouse:F5`\r\n") {
 		t.Fatalf("%s", h)
 	}
 	volverImagen()
@@ -408,4 +412,131 @@ func TestJuegosNuevos(t *testing.T) {
 	if s := sha1.Sum([]byte("unodos")); id != hex.EncodeToString(s[:]) {
 		t.Fatal(id)
 	}
+}
+
+func TestWii(t *testing.T) {
+	d := ordenador(t)
+	t.Setenv("PUCHI_UNIDAD", d)
+	w := make([]byte, 4000)
+	copy(w, "RMCP01")
+	copy(w[24:], []byte{0x5d, 0x1c, 0x9e, 0xa3})
+	poner(t, filepath.Join(d, "Emulacion", "GameCube", "Carreras.iso"), w)
+	poner(t, filepath.Join(d, "Emulacion", "Wii", "Otro.wbfs"), append([]byte("WBFS"), make([]byte, 2000)...))
+	r := append([]byte("RVZ\x01"), make([]byte, 2000)...)
+	r[0x4b] = 2
+	copy(r[0x58:], "SB4P01")
+	poner(t, filepath.Join(d, "Emulacion", "Wii", "Galaxia.rvz"), r)
+	l := juegosNuevos(leerConfig(), nil)
+	if len(l) != 3 || l[0].Serie != "RMCP01" || l[1].Serie != "SB4P01" || l[2].Sistema != "wii" {
+		t.Fatalf("%+v", l)
+	}
+	if h := hallar(&JuegoApp{ID: "a", Sistema: "gc", Fichero: "Carreras.iso", Tam: 4000}); h != nil {
+		t.Fatal("un disco de Wii no es de GameCube")
+	}
+	g := &Emulador{Clave: "dolphin", Datos: filepath.Join(d, "dol")}
+	a, err := ponerJuego(g, Imagen{Wii: true}, nil)
+	bien(t, err)
+	b, _ := os.ReadFile(filepath.Join(d, "dol", "Config", "WiimoteNew.ini"))
+	if !strings.Contains(string(b), "Extension = Classic") || !strings.Contains(strings.Join(a, " "), "SYSCONF.IPL.LNG=4") {
+		t.Fatalf("%v\n%s", a, b)
+	}
+	volverImagen()
+	if hay(filepath.Join(d, "dol", "Config", "WiimoteNew.ini")) {
+		t.Fatal("ha quedado el mando de la Wii")
+	}
+}
+
+func TestWiiU(t *testing.T) {
+	d := ordenador(t)
+	t.Setenv("PUCHI_UNIDAD", d)
+	poner(t, filepath.Join(d, "Emulacion", "WiiU", "Calamares.wua"), make([]byte, 3000))
+	l := juegosNuevos(leerConfig(), nil)
+	if len(l) != 1 || l[0].Sistema != "wiiu" {
+		t.Fatalf("%+v", l)
+	}
+	c := filepath.Join(d, "Emulacion", "Emuladores", "Cemu")
+	bien(t, dejarListo("cemu", c))
+	for _, f := range []string{"settings.xml", "controllerProfiles/controller0.xml"} {
+		b, err := os.ReadFile(filepath.Join(c, "portable", f))
+		bien(t, err)
+		bien(t, xml.Unmarshal(b, new(struct {
+			XMLName xml.Name
+		})))
+	}
+	poner(t, filepath.Join(c, "Cemu.exe"), []byte("x"))
+	e := &Emulador{Clave: "cemu", Nombre: "Cemu", Exe: c, Datos: filepath.Join(c, "portable"), Procesos: []string{"cemu.exe"}}
+	o, err := ordenDe(e, "wiiu", "C:\\x.wua", nil)
+	bien(t, err)
+	if len(o.Args) != 4 {
+		t.Fatal(o.Args)
+	}
+	if _, err := ordenDe(e, "wiiu", "C:\\x.wux", nil); err == nil {
+		t.Fatal("sin el keys.txt no se abre")
+	}
+	poner(t, filepath.Join(c, "portable", "keys.txt"), []byte("# mía\n"+strings.Repeat("ab", 16)+" # juego\n"))
+	_, err = ordenDe(e, "wiiu", "C:\\x.wux", nil)
+	bien(t, err)
+}
+
+func TestTrucosYTexturas(t *testing.T) {
+	d := ordenador(t)
+	t.Setenv("PUCHI_UNIDAD", d)
+	// Un disco de PlayStation 2 propio: su ejecutable y la suma
+	s, suma, ok := leerDiscoPs(filepath.Join("..", "tests", "fixtures", "prueba-ps2.iso"))
+	if !ok || len(suma) != 8 {
+		t.Fatal(s, suma, ok)
+	}
+	p := &Emulador{Clave: "pcsx2", Datos: filepath.Join(d, "ps2")}
+	ini := filepath.Join(d, "ps2", "inis", "PCSX2.ini")
+	poner(t, ini, []byte("[UI]\r\nA = b\r\n"))
+	con := func(e *Emulador, x Disco, c ...string) Imagen {
+		f, err := ficherosDeTrucos(e, x, `C:\Juego.iso`, c)
+		bien(t, err)
+		return Imagen{deTrucos: f, Texturas: true}
+	}
+	_, err := ponerJuego(p, con(p, Disco{"SLES-12345", "ABCDEF01"}, "203E5C58 0000270f+103E5C5C 00000001"), nil)
+	bien(t, err)
+	f := filepath.Join(d, "ps2", "cheats", "SLES-12345_ABCDEF01.pnach")
+	b, _ := os.ReadFile(f)
+	if !strings.Contains(string(b), "patch=1,EE,203E5C58,extended,0000270F\r\npatch=1,EE,103E5C5C,extended,00000001\r\n") {
+		t.Fatal(string(b))
+	}
+	if v := leerIni(ini); v["EmuCore/EnableCheats"] != "true" || v["EmuCore/GS/LoadTextureReplacements"] != "true" {
+		t.Fatal(v)
+	}
+	volverImagen()
+	if hay(f) {
+		t.Fatal("han quedado los trucos")
+	}
+	if _, err := ficherosDeTrucos(p, Disco{}, "x.chd", []string{"203E5C58 0000270F"}); err == nil {
+		t.Fatal("sin la versión no se ponen")
+	}
+	// En Dolphin, sin perder lo que ya tuviera el usuario
+	g := &Emulador{Clave: "dolphin", Datos: filepath.Join(d, "dol")}
+	f = filepath.Join(d, "dol", "GameSettings", "GALE01.ini")
+	suyo := "[Gecko]\r\n$Suyo\r\n04000000 00000000\r\n[Core]\r\nMMU = True\r\n"
+	poner(t, f, []byte(suyo))
+	a, err := ponerJuego(g, con(g, Disco{"GALE01", "r2"}, "gecko:040F2E3C 60000000", "ar:040F2E40 60000000+040F2E44 60000000"), nil)
+	bien(t, err)
+	b, _ = os.ReadFile(f)
+	for _, x := range []string{"[Gecko]\r\n$Puchi 1\r\n040F2E3C 60000000\r\n$Suyo", "[Gecko_Enabled]\r\n$Puchi 1\r\n", "[ActionReplay]\r\n$Puchi 2\r\n040F2E40 60000000\r\n040F2E44 60000000\r\n", "MMU = True"} {
+		if !strings.Contains(string(b), x) {
+			t.Fatalf("falta %q en\n%s", x, b)
+		}
+	}
+	if x := strings.Join(a, " "); !strings.Contains(x, "EnableCheats=True") || !strings.Contains(x, "HiresTextures=True") {
+		t.Fatal(x)
+	}
+	volverImagen()
+	if b, _ := os.ReadFile(f); string(b) != suyo {
+		t.Fatal(string(b))
+	}
+	// PlayStation, en RetroArch
+	r := &Emulador{Clave: "retroarch", Datos: filepath.Join(d, "ra")}
+	_, err = ponerJuego(r, con(r, Disco{}, "80012345 0001"), nil)
+	bien(t, err)
+	if b, _ := os.ReadFile(filepath.Join(d, "ra", "retroarch.cfg")); !strings.Contains(string(b), "apply_cheats_after_load = \"true\"") {
+		t.Fatal(string(b))
+	}
+	volverImagen()
 }

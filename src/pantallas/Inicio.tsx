@@ -31,6 +31,10 @@ import { CONSOLAS_APP, SISTEMAS, type Consola, type NombreNucleo } from '../lib/
 import { prepararMotor } from '../emulador/conexion'
 import { useVistaMando } from '../lib/vistaMando'
 import { InicioMando } from './InicioMando'
+import { InicioConsola } from './InicioConsola'
+
+/** El ordenador tiene el suyo, pensado para una tele (v0.223.0) */
+const InicioConMando = EN_ORDENADOR ? InicioConsola : InicioMando
 
 interface Props {
   /** Falso mientras está debajo de otra pantalla (v0.26.1): al volver a ser la de arriba, se recarga */
@@ -342,7 +346,7 @@ export function Inicio({ activa = true, alEstadisticas, alAbrirConsola, alAbrirT
       )}
 
       {vistaMando && juegos && (
-        <InicioMando
+        <InicioConMando
           recientes={recientes}
           consolas={orden}
           foto={(c) => fotos.get(claveFotoConsola(c))}

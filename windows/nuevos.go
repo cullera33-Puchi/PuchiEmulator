@@ -38,21 +38,32 @@ func juegosNuevos(c *Config, tengo []JuegoApp) []Nuevo {
 		}
 	}
 	r := []Nuevo{}
-	for _, s := range []string{"ps2", "gc", "psx"} {
+	for _, s := range []string{"ps2", "gc", "wii", "wiiu", "psx"} {
 		que := lleva[s]
-		raiz := filepath.Join(carpetaJuegos(c), que.carpeta)
+		raices := []string{filepath.Join(carpetaJuegos(c), que.carpeta)}
+		if s == "wii" {
+			// También los que estén con los de GameCube, que comparten emulador
+			raices = append(raices, filepath.Join(carpetaJuegos(c), lleva["gc"].carpeta))
+		}
 		// De cada carpeta, los de la extensión que se abre: con una lista o una hoja, sus pistas no son otro juego
 		por := map[string][]string{}
-		filepath.WalkDir(raiz, func(p string, e fs.DirEntry, err error) error {
-			if err != nil {
-				return filepath.SkipDir
-			}
-			x := strings.ToLower(filepath.Ext(p))
-			if !e.IsDir() && slices.Contains(que.ext, x) && !otroDisco.MatchString(e.Name()) {
+		for n, raiz := range raices {
+			filepath.WalkDir(raiz, func(p string, e fs.DirEntry, err error) error {
+				if err != nil {
+					return filepath.SkipDir
+				}
+				x := strings.ToLower(filepath.Ext(p))
+				if e.IsDir() || !slices.Contains(que.ext, x) || otroDisco.MatchString(e.Name()) {
+					return nil
+				}
+				// Fuera de su carpeta, solo si el disco lo dice
+				if d, _ := discoDe(p); n > 0 && d != s {
+					return nil
+				}
 				por[filepath.Dir(p)] = append(por[filepath.Dir(p)], p)
-			}
-			return nil
-		})
+				return nil
+			})
+		}
 		for _, l := range por {
 			con := map[string]bool{}
 			for _, p := range l {
@@ -63,29 +74,13 @@ func juegosNuevos(c *Config, tengo []JuegoApp) []Nuevo {
 				if usados[strings.ToLower(p)] || enNube(p) || (x == ".bin" && con[".cue"]) || (x != ".m3u" && con[".m3u"]) || esDeOtra(p, s) {
 					continue
 				}
-				r = append(r, Nuevo{Ruta: p, Nombre: filepath.Base(p), Sistema: s, Tam: pesoDe(p), Serie: serieGc(p, s)})
+				_, serie := discoDe(p)
+				r = append(r, Nuevo{Ruta: p, Nombre: filepath.Base(p), Sistema: s, Tam: pesoDe(p), Serie: serie})
 			}
 		}
 	}
 	sort.Slice(r, func(a, b int) bool { return strings.ToLower(r[a].Nombre) < strings.ToLower(r[b].Nombre) })
 	return r
-}
-
-// serieGc: el código de un disco de GameCube, que va al principio
-func serieGc(ruta, sistema string) string {
-	if sistema != "gc" || !slices.Contains([]string{".iso", ".gcm"}, strings.ToLower(filepath.Ext(ruta))) {
-		return ""
-	}
-	f, err := os.Open(ruta)
-	if err != nil {
-		return ""
-	}
-	defer f.Close()
-	b := make([]byte, 6)
-	if _, err := io.ReadFull(f, b); err != nil || !regexp.MustCompile(`^[A-Z0-9]{6}$`).Match(b) {
-		return ""
-	}
-	return string(b)
 }
 
 // identificar: el SHA-1 de sus datos, uno detrás de otro: las pistas de la hoja, o los discos de la lista

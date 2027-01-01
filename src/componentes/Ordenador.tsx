@@ -1,6 +1,9 @@
 /** Lo que la app solo enseña dentro del programa de Windows (v0.222.0): abrir un juego en su emulador y «Este ordenador» */
+import { Trucos } from './Trucos'
+import { conPrograma } from '../lib/codigosTrucos'
+import { envios } from '../lib/trucos'
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react'
-import { Check, Laptop } from 'lucide-react'
+import { Check, ChevronRight, Laptop } from 'lucide-react'
 import { listarJuegos, modificarJuego, type Juego } from '../lib/almacen'
 import { alAbrir } from '../lib/biblioteca'
 import { importarCopia } from '../lib/copias'
@@ -16,6 +19,12 @@ import {
   copiaParaEmpezar,
   copiasEnNube,
   DEL_ORDENADOR,
+  discoDe,
+  enElJuego,
+  packsDeTexturas,
+  ponerPack,
+  quitarPack,
+  firmaElegido,
   biosHalladas,
   equipo,
   EN_ORDENADOR,
@@ -48,7 +57,7 @@ import { BotonesMando, BotonesPorConsola } from './BotonesMando'
 import { conectado, permisoVigente } from '../lib/google'
 import { sincronizar } from '../lib/sincro/drive'
 import { AjustesSincronizar } from './Sincronizar'
-import { Hoja, Segmentado, useInterfaz } from './Interfaz'
+import { Interruptor, Hoja, Segmentado, useInterfaz } from './Interfaz'
 import { avisarJuegosCambiados, useJuegosCambiados } from './JuegosEnNube'
 
 /* ---- Dónde está cada juego ---- */
@@ -214,13 +223,28 @@ export function JugarEnOrdenador({ juego, soloBajar, alCerrar, alAcabar }: { jue
       avisar((e as Error).message)
     }
   }
+  // Con qué se abrió el menú: si al seguir ha cambiado algo, el juego se abre otra vez en el mismo punto
+  const menu = !!marcha?.menu
+  const antes = useRef('')
+  useEffect(() => {
+    if (menu && juego) void firmaElegido(juego).then((f) => (antes.current = f))
+  }, [menu, juego])
+  const hacer = async (que: Parameters<typeof enElJuego>[1]) => {
+    if (!juego) return
+    const otra = que === 'seguir' && juego.sistema !== 'wiiu' && (await firmaElegido(juego)) !== antes.current
+    if (otra) avisar('Abriendo el juego otra vez en el mismo punto…')
+    void enElJuego(juego, otra ? 'reabrir' : que).catch((e: Error) => avisar(e.message))
+  }
   const m = marcha
   const seVa = m?.fase === 'trayendo' || m?.fase === 'sacando'
   return (
     <Hoja
       abierta={!!juego}
       alCerrar={() => {
-        if (m?.fase === 'jugando' && !fallo) return
+        if (m?.fase === 'jugando' && !fallo) {
+          if (m.menu) void hacer('seguir')
+          return
+        }
         void pararJuego().catch(() => undefined)
         alCerrar()
       }}
@@ -253,6 +277,8 @@ export function JugarEnOrdenador({ juego, soloBajar, alCerrar, alAcabar }: { jue
               </button>
             </div>
           </>
+        ) : m?.fase === 'jugando' && m.menu && juego ? (
+          <MenuDelJuego juego={juego} alHacer={(q) => void hacer(q)} />
         ) : m?.fase === 'jugando' ? (
           <p className="texto-15 text-zinc-500">Jugando en {m.emulador}. Al cerrarlo, tu partida y las horas se guardan solas.</p>
         ) : (
@@ -270,6 +296,56 @@ export function JugarEnOrdenador({ juego, soloBajar, alCerrar, alAcabar }: { jue
         )}
       </div>
     </Hoja>
+  )
+}
+
+/** El menú encima del juego: lo mismo que en el iPhone, con los nombres de siempre */
+function MenuDelJuego({ juego, alHacer }: { juego: Juego; alHacer: (que: Parameters<typeof enElJuego>[1]) => void }) {
+  const estados = juego.sistema !== 'wiiu'
+  // Dolphin solo acelera mientras se mantiene
+  const avance = estados && juego.sistema !== 'gc' && juego.sistema !== 'wii'
+  const fila = (texto: string, que: Parameters<typeof enElJuego>[1], derecha?: string) => (
+    <button className="fila justify-between" onClick={() => alHacer(que)}>
+      <span>{texto}</span>
+      {derecha && <span className="text-zinc-500">{derecha}</span>}
+    </button>
+  )
+  return (
+    <div data-testid="menu-ordenador">
+      <div className="lista">
+        {fila('Seguir jugando', 'seguir')}
+        {estados && (
+          <>
+            <div className="separador" />
+            {fila('Guardar', 'guardar', 'Select y L1')}
+            <div className="separador" />
+            {fila('Cargar', 'cargar', 'Select y R1')}
+          </>
+        )}
+        {avance && (
+          <>
+            <div className="separador" />
+            {fila('Avance rápido', 'avance', 'Select y R2')}
+          </>
+        )}
+      </div>
+      {estados && <ImagenEnOrdenador juego={juego} enElJuego />}
+      <ExtrasDelJuego juego={juego} enElJuego />
+      {estados && juego.sistema !== 'wii' && (
+        <>
+          <p className="cabecera-grupo mt-5">Mando</p>
+          <div className="lista">
+            <BotonesMando id={juego.id} sistema={juego.sistema} />
+          </div>
+        </>
+      )}
+      <div className="lista mt-5">
+        <button className="fila text-red-600 dark:text-red-500" onClick={() => alHacer('cerrar')}>
+          Cerrar el juego
+        </button>
+      </div>
+      <p className="pie-grupo">Se cierra guardando la partida del juego. Lo que no hayas guardado dentro del juego ni con «Guardar» se pierde.</p>
+    </div>
   )
 }
 
@@ -297,12 +373,21 @@ export function OpcionesEnOrdenador({ juego, alBajar }: { juego: Juego; alBajar:
   }
   return (
     <>
-      <ImagenEnOrdenador juego={juego} />
+      {juego.sistema !== 'wiiu' && <ImagenEnOrdenador juego={juego} />}
+      <ExtrasDelJuego juego={juego} />
       <p className="cabecera-grupo mt-5">Mando</p>
-      <div className="lista">
-        <BotonesMando id={juego.id} sistema={juego.sistema} />
-      </div>
-      <p className="pie-grupo">{ATAJOS}</p>
+      {juego.sistema === 'wiiu' ? (
+        <p className="pie-grupo">Cada botón en su sitio, como en el mando de la Wii U. Select con Start cierra el juego; con R2, avance rápido. Los botones y la imagen se cambian en Cemu. Lo que pida tocar la pantalla del mando, pendiente.</p>
+      ) : juego.sistema === 'wii' ? (
+        <p className="pie-grupo">Con mando normal: el juego lo ve como el mando clásico de la Wii y como el de GameCube. Los que piden apuntar o mover el mando, pendientes. {ATAJOS}</p>
+      ) : (
+        <>
+          <div className="lista">
+            <BotonesMando id={juego.id} sistema={juego.sistema} />
+          </div>
+          <p className="pie-grupo">{ATAJOS}</p>
+        </>
+      )}
       <p className="cabecera-grupo mt-5">En este ordenador</p>
       <div className="lista" data-testid="opciones-ordenador">
         {sitio === 'icloud' && (
@@ -327,8 +412,98 @@ export function OpcionesEnOrdenador({ juego, alBajar }: { juego: Juego; alBajar:
   )
 }
 
+/** Trucos y texturas en HD, con lo mismo que la app del iPhone */
+function ExtrasDelJuego({ juego, enElJuego }: { juego: Juego; enElJuego?: boolean }) {
+  const { avisar, confirmar, elegir } = useInterfaz()
+  const { imagenOrdenador } = useAjustes()
+  const [trucos, setTrucos] = useState(false)
+  const [disco, setDisco] = useState<Awaited<ReturnType<typeof discoDe>> | null>(null)
+  const [ocupado, setOcupado] = useState(false)
+  const conTrucos = ['ps2', 'gc', 'psx'].includes(juego.sistema)
+  const conTexturas = ['ps2', 'gc', 'wii'].includes(juego.sistema)
+  const mirar = useCallback(() => discoDe(juego).then(setDisco, () => setDisco({ serie: juego.serie ?? '', suma: '', texturas: false })), [juego])
+  useEffect(() => {
+    if (conTrucos || conTexturas) void mirar()
+  }, [conTrucos, conTexturas, mirar])
+  if (!conTrucos && !conTexturas) return null
+  const suya: ImagenOrdenador = imagenOrdenador?.[juego.id] ?? {}
+  const poner = (texturas: boolean) => cambiarAjustes({ imagenOrdenador: { ...imagenOrdenador, [juego.id]: { ...suya, texturas } } })
+  const pack = async () => {
+    const { packs, carpeta } = await packsDeTexturas()
+    if (!packs.length) return avisar(`Deja el pack, en .zip, .7z o .rar, en «${carpeta}» o en iCloud Drive, PuchiEmulator, Texturas`)
+    const i = await elegir({ titulo: 'Pack de texturas', opciones: packs.slice(0, 12).map((p) => `${p.nombre}, ${tamano(p.tam)}`) })
+    if (i === null || i < 0) return
+    if (disco?.texturas && !(await confirmar({ titulo: '¿Cambiar las texturas?', mensaje: 'Se quitan las que tiene este juego ahora.', aceptar: 'Cambiar' }))) return
+    setOcupado(true)
+    try {
+      await ponerPack(juego, packs[i].ruta)
+      poner(true)
+      avisar('Texturas puestas')
+    } finally {
+      setOcupado(false)
+      void mirar()
+    }
+  }
+  const quitar = async () => {
+    if (!(await confirmar({ titulo: '¿Quitar las texturas?', mensaje: 'Se borran de este ordenador. El fichero del pack no se toca.', aceptar: 'Quitar' }))) return
+    await quitarPack(juego)
+    poner(false)
+    void mirar()
+  }
+  const fallo = (e: unknown) => avisar((e as Error).message)
+  return (
+    <>
+      <div className="lista mt-5" data-testid="extras-ordenador">
+        {conTrucos && (
+          <button className="fila justify-between" onClick={() => setTrucos(true)} disabled={!disco}>
+            <span>Trucos</span>
+            <ChevronRight size={18} className="text-zinc-400" />
+          </button>
+        )}
+        {conTrucos && conTexturas && <div className="separador" />}
+        {conTexturas &&
+          (disco?.texturas ? (
+            <>
+              <div className="fila justify-between">
+                <span>Texturas en HD</span>
+                <Interruptor etiqueta="Texturas en HD" activo={suya.texturas !== false} alCambiar={poner} />
+              </div>
+              {!enElJuego && (
+                <>
+                  <div className="separador" />
+                  <button className="fila text-acento dark:text-acento-oscuro" disabled={ocupado} onClick={() => void pack().catch(fallo)}>
+                    Cambiar el pack
+                  </button>
+                  <div className="separador" />
+                  <button className="fila text-red-600 dark:text-red-500" disabled={ocupado} onClick={() => void quitar().catch(fallo)}>
+                    Quitar las texturas
+                  </button>
+                </>
+              )}
+            </>
+          ) : (
+            <button className="fila justify-between" disabled={ocupado || !disco || enElJuego} onClick={() => void pack().catch(fallo)}>
+              <span>Texturas en HD</span>
+              <span className="text-zinc-500">{ocupado ? 'Poniendo…' : 'Ninguna'}</span>
+            </button>
+          ))}
+      </div>
+      <Hoja oscura abierta={trucos} alCerrar={() => setTrucos(false)} titulo="Trucos">
+        {trucos && disco && (
+          <Trucos
+            juego={{ id: juego.id, nombre: juego.nombre, sistema: juego.sistema, serie: disco.serie || juego.serie }}
+            suma={async () => disco.suma}
+            alPoner={(t) => Promise.resolve({ fuera: conPrograma(juego.sistema) ? envios(t.filter((x) => x.activo), juego.sistema).fuera : [] })}
+            alVolver={() => setTrucos(false)}
+          />
+        )}
+      </Hoja>
+    </>
+  )
+}
+
 /** La resolución y la imagen de un juego, con los nombres de siempre */
-function ImagenEnOrdenador({ juego }: { juego: Juego }) {
+function ImagenEnOrdenador({ juego, enElJuego }: { juego: Juego; enElJuego?: boolean }) {
   const { imagenOrdenador } = useAjustes()
   const suya: ImagenOrdenador = imagenOrdenador?.[juego.id] ?? {}
   const poner = (c: Partial<ImagenOrdenador>) => cambiarAjustes({ imagenOrdenador: { ...imagenOrdenador, [juego.id]: { ...suya, ...c } } })
@@ -348,7 +523,7 @@ function ImagenEnOrdenador({ juego }: { juego: Juego }) {
         <div className="separador" />
         {fila('Panorámico', suya.panoramico ?? 'auto', [['auto', 'Auto'], ['no', 'No'], ['juego', 'El del juego'], ['forzado', 'Forzado']], (v) => poner({ panoramico: v === 'auto' ? undefined : (v as ImagenOrdenador['panoramico']) }))}
       </div>
-      <p className="pie-grupo">Se aplica al abrir el juego. En la pantalla de la consola, x2 ya se ve bien y x3 llega a todos sus puntos gastando más batería. «Auto»: como esté puesto en el emulador.</p>
+      <p className="pie-grupo">{enElJuego ? 'Al seguir, el juego se abre otra vez en el mismo punto. ' : 'Se aplica al abrir el juego. '}En la pantalla de la consola, x2 ya se ve bien y x3 llega a todos sus puntos gastando más batería. «Auto»: como esté puesto en el emulador.</p>
     </>
   )
 }

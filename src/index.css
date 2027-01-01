@@ -3393,3 +3393,149 @@ body:has(.ayuda-mando) .hoja {
     display: none;
   }
 }
+
+/* ---- El ordenador, en modo consola (v0.223.0): negro del todo para una tele OLED, el marcado en blanco y las hojas a la derecha ---- */
+[data-ordenador] body,
+[data-ordenador] .capa {
+  background: #000;
+}
+[data-ordenador] .lista {
+  background: #141416;
+}
+[data-ordenador] .vista-mando h1 {
+  font-size: 15px;
+  color: #8e8e93;
+}
+[data-ordenador] .foco-mando {
+  outline-color: #fff;
+}
+[data-ordenador] .lista button.fila.foco-mando,
+[data-ordenador] .lista > button.foco-mando {
+  outline: none;
+  background: #fff;
+  color: #000;
+}
+[data-ordenador] .lista button.fila.foco-mando * {
+  color: inherit;
+}
+.inicio-consola {
+  position: relative;
+}
+.inicio-consola > :not(.fondo-consola) {
+  position: relative;
+}
+.fondo-consola {
+  position: absolute;
+  top: -64px;
+  right: calc(-1 * var(--lado-app));
+  width: 68vw;
+  height: 84vh;
+  overflow: hidden;
+  -webkit-mask-image: linear-gradient(to right, transparent, #000 55%), linear-gradient(to top, transparent 8%, #000 60%);
+  mask-image: linear-gradient(to right, transparent, #000 55%), linear-gradient(to top, transparent 8%, #000 60%);
+  -webkit-mask-composite: source-in;
+  mask-composite: intersect;
+}
+.fondo-consola img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  opacity: 0.6;
+  animation: fondo-consola 400ms ease-out;
+}
+.fondo-consola img.borrosa {
+  filter: blur(28px) saturate(1.3);
+  transform: scale(1.2);
+  opacity: 0.5;
+}
+@keyframes fondo-consola {
+  from {
+    opacity: 0;
+  }
+}
+.titular-consola {
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-end;
+  height: 17vh;
+  padding-bottom: 2px;
+}
+.titular-consola .nombre {
+  overflow: hidden;
+  max-width: 62vw;
+  font-size: 27px;
+  font-weight: 800;
+  letter-spacing: -0.02em;
+  line-height: 1.12;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.titular-consola .datos {
+  margin-top: 3px;
+  color: #b4b4bb;
+  font-size: 13.5px;
+}
+.inicio-consola .fila-mando {
+  gap: 14px;
+  padding-block: 15px;
+  margin-block: -3px;
+}
+.inicio-consola .caratula-mando {
+  --alto-caratula: 37vh;
+  background: #141416;
+  box-shadow: none;
+}
+.inicio-consola .consola-mando {
+  width: 104px;
+  background: #141416;
+}
+.inicio-consola .consola-mando .dibujo {
+  height: 10.5vh;
+}
+.inicio-consola .caratula-mando.foco-mando,
+.inicio-consola .consola-mando.foco-mando {
+  transform: scale(1.07);
+}
+@media (prefers-reduced-motion: reduce) {
+  .fondo-consola img {
+    animation: none;
+  }
+}
+/* Las hojas, un panel a la derecha de arriba abajo: el menú rápido de una consola */
+[data-ordenador] .hoja-capa {
+  align-items: stretch;
+  justify-content: flex-end;
+}
+[data-ordenador] .hoja-capa .velo {
+  background: rgb(0 0 0 / 0.65);
+}
+[data-ordenador] .hoja-capa > .hoja {
+  margin: 0;
+  width: min(430px, 54vw);
+  max-width: none;
+  max-height: none;
+  height: 100dvh;
+  border-radius: 0;
+  background: #0b0b0c;
+  padding-top: 18px;
+}
+[data-ordenador] .hoja-capa > .hoja > .rounded-full:first-child {
+  display: none;
+}
+[data-ordenador] .hoja-capa > .hoja > p:first-of-type {
+  text-align: left;
+  font-size: 20px;
+}
+/* Los avisos, abajo a la izquierda: el panel va a la derecha y la ayuda del mando, debajo de él */
+[data-ordenador] .aviso {
+  right: auto;
+  left: 20px;
+  max-width: min(360px, 44vw);
+  background: #26262a;
+}
+[data-ordenador] .hoja-capa > .hoja {
+  padding-bottom: 72px;
+}
+[data-ordenador] .hoja .foco-mando {
+  scroll-margin: 64px 0;
+}

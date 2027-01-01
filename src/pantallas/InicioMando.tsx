@@ -19,7 +19,7 @@ export interface Reciente {
   reanudar: boolean
 }
 
-interface Props {
+export interface InicioMandoProps {
   recientes: Reciente[]
   consolas: { conJuegos: Consola[]; sinJuegos: Consola[] }
   foto: (c: Consola) => string | undefined
@@ -31,7 +31,7 @@ interface Props {
   alOpcionesConsola: (c: Consola) => void
 }
 
-export function InicioMando({ recientes, consolas, foto, cuantos, tiempoDe, alJugar, alOpciones, alAbrirConsola, alOpcionesConsola }: Props) {
+export function InicioMando({ recientes, consolas, foto, cuantos, tiempoDe, alJugar, alOpciones, alAbrirConsola, alOpcionesConsola }: InicioMandoProps) {
   const [marcado, setMarcado] = useState<string | null>(null)
   const actual = (recientes.find((r) => r.juego.id === marcado) ?? recientes[0])?.juego
   const ms = actual ? tiempoDe(actual.id) : 0

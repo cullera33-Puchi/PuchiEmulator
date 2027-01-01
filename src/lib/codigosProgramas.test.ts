@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { programaDc, programaGc, programaPs2, programaPsp } from './codigosProgramas'
+import { programaDc, codigoParaDolphin, programaGc, programaPs2, programaPsp } from './codigosProgramas'
 import { leerBasePs2, leerChtMemoria, leerIniDolphin, leerPnach } from './ficherosTrucos'
 import { envios, trucosPorDisco, urlTrucos } from './trucos'
 
@@ -128,5 +128,13 @@ describe('Trucos por la versión exacta del disco (v0.181.0)', () => {
     const r = envios(t, 'ps2')
     expect(r.codigos.length).toBe(3)
     expect(r.fuera.map((x) => x.nombre)).toEqual(['T3', 'T4', 'T5', 'T6'])
+  })
+})
+
+describe('los de GameCube, para Dolphin en el ordenador (v0.223.0)', () => {
+  it('llevan su tipo delante y las líneas limpias', () => {
+    expect(codigoParaDolphin('gecko:040F2E3C 60000000')).toBe('gecko:040F2E3C 60000000')
+    expect(codigoParaDolphin('040f2e3c 60000000+040F2E40 00000001')).toMatch(/^ar:040F2E3C 60000000\+040F2E40 00000001$/)
+    expect(codigoParaDolphin('no es un código')).toBeNull()
   })
 })

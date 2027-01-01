@@ -159,6 +159,66 @@ test('con el mando y nada más: traer la biblioteca, jugar, y las horas y los ju
   }
 })
 
+test('el menú encima del juego: cambiar la resolución lo abre otra vez en el mismo punto, y se cierra desde ahí', async ({ page }) => {
+  test.skip(process.platform === 'win32', 'En Windows, con Dolphin de verdad')
+  const e = await equipo(({ nube, emulacion }) => {
+    poner(join(nube, 'PuchiEmulator', 'PuchiEmulator-partidas-2027-01-01-10.00.00.puchicopia'), copia({ biblioteca: [ficha(1, 'Carrera de prueba', 'gc', 'Carrera.iso', 4000)] }))
+    poner(join(emulacion, 'GameCube', 'Carrera.iso'), isoGc())
+    conEmulador(emulacion)
+  })
+  const dolphin = join(e.emulacion, 'Emuladores', 'Dolphin-x64')
+  const args = () => (JSON.parse(readFileSync(join(dolphin, 'abierto.json'), 'utf8')) as { args: string[] }).args.join(' ')
+  // El mando que ve el programa: Select con Start
+  const combinacion = async () => {
+    const f = join(e.d, 'casa', 'AppData', 'Local', 'PuchiSincro', 'mando-prueba.txt')
+    poner(f, '768')
+    await page.waitForTimeout(150)
+    poner(f, '0')
+  }
+  try {
+    const m = await mando(page)
+    await page.goto(e.url)
+    await m.pulsar(MANDO.ABAJO)
+    await m.irA(/Traer mi biblioteca/)
+    await m.pulsar(MANDO.A)
+    await m.irA(/GameCube/)
+    await m.pulsar(MANDO.A)
+    await m.irA(/Carrera de prueba/)
+    await m.pulsar(MANDO.A)
+    await expect(page.getByText(/Jugando en Dolphin/)).toBeVisible({ timeout: 20_000 })
+    expect(args()).not.toContain('-s ')
+    await combinacion()
+    await expect(page.getByTestId('menu-ordenador')).toBeVisible()
+    await page.screenshot({ path: test.info().outputPath('menu.png') })
+    await m.irA(/^x3$/)
+    await m.pulsar(MANDO.A)
+    await m.irA(/^Seguir jugando/)
+    await m.pulsar(MANDO.A)
+    await expect.poll(args, { timeout: 15_000 }).toMatch(/InternalResolution=3.*-s .*GPRU01\.s10/)
+    await expect(page.getByTestId('menu-ordenador')).toBeHidden()
+    await combinacion()
+    await m.irA(/^Cerrar el juego/)
+    await m.pulsar(MANDO.A)
+    await expect(page.getByTestId('jugar-ordenador')).toBeHidden({ timeout: 10_000 })
+    // Sus opciones, con los trucos y las texturas, y el inicio con el juego en grande
+    await m.irA(/Carrera de prueba/)
+    await m.pulsar(MANDO.X)
+    await expect(page.getByTestId('extras-ordenador')).toContainText('Texturas en HD')
+    await m.irA(/^Texturas en HD/)
+    await page.screenshot({ path: test.info().outputPath('opciones.png') })
+    await m.pulsar(MANDO.A)
+    await expect(page.getByText(/Deja el pack/)).toBeVisible()
+    await m.pulsar(MANDO.B)
+    await m.pulsar(MANDO.B)
+    await expect(page.getByTestId('detalle-mando')).toContainText('GameCube')
+    await m.pulsar(MANDO.ARRIBA)
+    await expect(page.getByTestId('detalle-mando')).toContainText('Carrera de prueba')
+    await page.screenshot({ path: test.info().outputPath('inicio-juego.png') })
+  } finally {
+    e.cerrar()
+  }
+})
+
 test('escribir, cambiar un botón y elegir una carpeta, también con el mando', async ({ page }) => {
   const e = await equipo(({ nube, emulacion }) => {
     poner(join(nube, 'PuchiEmulator', 'PuchiEmulator-partidas-2027-01-01-10.00.00.puchicopia'), copia({ biblioteca: [ficha(1, 'Carrera de prueba', 'gc', 'Carrera.iso', 4000), ficha(3, 'Otra cosa', 'ps3', 'Otra', 10)] }))

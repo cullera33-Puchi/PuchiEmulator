@@ -506,8 +506,11 @@ export function useAjustes(): Ajustes {
 }
 
 export function aplicarTema(tema = actuales.tema): void {
-  let oscuro = tema === 'oscuro'
-  if (tema === 'auto') {
+  // En el ordenador, siempre en negro (v0.223.0): una tele OLED apaga esos puntos
+  const ordenador = import.meta.env.MODE === 'ordenador'
+  if (ordenador) document.documentElement.dataset.ordenador = ''
+  let oscuro = tema === 'oscuro' || ordenador
+  if (tema === 'auto' && !ordenador) {
     try {
       oscuro = matchMedia('(prefers-color-scheme: dark)').matches
     } catch {

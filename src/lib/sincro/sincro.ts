@@ -4,6 +4,7 @@
  */
 import { borrarSoloPartida, importarProgreso, leerEstado, leerPartida, listarJuegos, listarPartidas, listarSesiones, RANURAS_USUARIO, resumenEstados, type Estado, type Juego, type Partida } from '../almacen'
 import { normalizar } from '../biblioteca'
+import { soloOrdenador } from '../sistemas'
 import { importarCopia, prepararBiblioteca } from '../copias'
 import type { SesionJuego } from '../estadisticas'
 import { registrar } from '../registro'
@@ -112,7 +113,8 @@ const resumen = async (x: unknown) => [...new Uint8Array(await crypto.subtle.dig
 
 /** El paquete con todas las partidas de los juegos de la biblioteca. Null si no hay ninguna */
 export async function prepararLlevar(ahora = new Date()): Promise<ParaLlevar | null> {
-  const [juegos, partidas, sesiones] = await Promise.all([listarJuegos(), listarPartidas(), listarSesiones()])
+  // Los que solo se juegan en el ordenador van con la biblioteca: aquí no tienen partida
+  const [juegos, partidas, sesiones] = await Promise.all([listarJuegos().then((l) => l.filter((j) => !soloOrdenador(j.sistema))), listarPartidas(), listarSesiones()])
   const porId = new Map(partidas.map((p) => [p.id, p]))
   const h = historias()
   const sinEntender: string[] = []

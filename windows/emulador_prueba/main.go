@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"strconv"
+	"strings"
 	"time"
 )
 
@@ -21,5 +22,14 @@ func main() {
 	b, _ := json.Marshal(v)
 	os.WriteFile(filepath.Join(d, "abierto.json"), b, 0o644)
 	ms, _ := strconv.Atoi(os.Getenv("PUCHI_EMU_MS"))
-	time.Sleep(time.Duration(ms) * time.Millisecond)
+	// Hace caso a la tecla del momento: lo guarda en la ranura 10, como los de verdad
+	teclas := filepath.Join(os.Getenv("LOCALAPPDATA"), "PuchiSincro", "teclas-prueba.txt")
+	os.Remove(teclas)
+	for t := time.Now(); time.Since(t) < time.Duration(ms)*time.Millisecond; time.Sleep(20 * time.Millisecond) {
+		if b, err := os.ReadFile(teclas); err == nil && strings.Contains(string(b), "120") {
+			os.Remove(teclas)
+			os.MkdirAll(filepath.Join(d, "User", "StateSaves"), 0o755)
+			os.WriteFile(filepath.Join(d, "User", "StateSaves", "GPRU01.s10"), []byte("momento"), 0o644)
+		}
+	}
 }

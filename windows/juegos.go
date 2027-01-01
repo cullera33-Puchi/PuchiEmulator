@@ -3,7 +3,6 @@ package main
 
 import (
 	"archive/zip"
-	"bytes"
 	"errors"
 	"fmt"
 	"io"
@@ -42,9 +41,11 @@ var lleva = map[string]struct {
 	carpeta string
 	ext     []string
 }{
-	"ps2": {"PS2", []string{".iso", ".chd", ".cso", ".zso", ".gz", ".cue", ".bin"}},
-	"gc":  {"GameCube", []string{".m3u", ".rvz", ".iso", ".gcm", ".ciso", ".gcz", ".wia"}},
-	"psx": {"PS1", []string{".m3u", ".cue", ".chd", ".pbp", ".iso", ".bin"}},
+	"ps2":  {"PS2", []string{".iso", ".chd", ".cso", ".zso", ".gz", ".cue", ".bin"}},
+	"gc":   {"GameCube", []string{".m3u", ".rvz", ".iso", ".gcm", ".ciso", ".gcz", ".wia"}},
+	"wii":  {"Wii", []string{".rvz", ".wbfs", ".iso", ".ciso", ".gcz", ".wia", ".wad"}},
+	"wiiu": {"WiiU", []string{".wua", ".wux", ".wud"}},
+	"psx":  {"PS1", []string{".m3u", ".cue", ".chd", ".pbp", ".iso", ".bin"}},
 }
 
 func carpetaJuegos(c *Config) string {
@@ -126,20 +127,11 @@ func pesoDe(ruta string) int64 {
 
 // esDeOtra: el fichero, si ya está en el disco, dice que es de otra consola
 func esDeOtra(ruta, sistema string) bool {
+	if d, _ := discoDe(ruta); d != "" {
+		return d != sistema
+	}
 	x := strings.ToLower(filepath.Ext(ruta))
-	if x != ".iso" && x != ".gcm" {
-		return false
-	}
-	f, err := os.Open(ruta)
-	if err != nil {
-		return false
-	}
-	defer f.Close()
-	b := make([]byte, 32)
-	if _, err := io.ReadFull(f, b); err != nil {
-		return false
-	}
-	return bytes.Equal(b[28:32], []byte{0xc2, 0x33, 0x9f, 0x3d}) != (sistema == "gc")
+	return (sistema == "gc" || sistema == "wii") && (x == ".iso" || x == ".gcm")
 }
 
 // hallar busca el fichero de un juego: antes el que ya está en el disco, y antes el que es igual que el del iPhone

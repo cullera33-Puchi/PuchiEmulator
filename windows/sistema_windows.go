@@ -280,7 +280,7 @@ func espacioLibre(carpeta string) int64 {
 func abrirVentanaApp(url string) error {
 	for _, b := range []string{env("ProgramFiles(x86)"), env("ProgramFiles"), env("LOCALAPPDATA")} {
 		if e := filepath.Join(b, "Microsoft", "Edge", "Application", "msedge.exe"); b != "" && hay(e) {
-			return exec.Command(e, "--app="+url, "--start-fullscreen", "--disable-popup-blocking", "--force-device-scale-factor="+escalaDe(altoPantalla()), "--user-data-dir="+filepath.Join(carpetaPropia(), "app"), "--no-first-run", "--no-default-browser-check", "--autoplay-policy=no-user-gesture-required").Start()
+			return exec.Command(e, "--app="+url, "--start-fullscreen", "--disable-popup-blocking", "--disable-background-timer-throttling", "--disable-renderer-backgrounding", "--disable-backgrounding-occluded-windows", "--force-device-scale-factor="+escalaDe(altoPantalla()), "--user-data-dir="+filepath.Join(carpetaPropia(), "app"), "--no-first-run", "--no-default-browser-check", "--autoplay-policy=no-user-gesture-required").Start()
 		}
 	}
 	return abrirConWindows(url)

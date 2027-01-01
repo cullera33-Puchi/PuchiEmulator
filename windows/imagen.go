@@ -19,6 +19,12 @@ type Imagen struct {
 	Mejora string `json:"mejora,omitempty"`
 	// Panoramico: «no», «juego» (el juego ya lo da) o «forzado» (el emulador enseña más escena)
 	Panoramico string `json:"panoramico,omitempty"`
+	// Wii: el juego es de Wii y lleva su mando y el idioma de la consola
+	Wii bool `json:"-"`
+	// Texturas: con su pack en HD, si lo tiene
+	Texturas bool `json:"texturas,omitempty"`
+	// De los trucos: los ficheros que se escriben
+	deTrucos []ficheroDeJuego
 }
 
 // cambioIni: una clave de un fichero de ajustes. Crudo, sin secciones, como los de RetroArch
@@ -80,6 +86,10 @@ func argsDolphin(m Imagen) []string {
 		pon("Enhancements.PostProcessingShader", "FXAA")
 		// Catmull-Rom: la más definida de las que trae
 		pon("Enhancements.OutputResampling", "4")
+	}
+	if m.Wii {
+		// La Wii, en español y a 16:9, como estaría en casa
+		r = append(r, "-C", "SYSCONF.IPL.LNG=4", "-C", "SYSCONF.IPL.AR=True")
 	}
 	switch m.Panoramico {
 	case "no":
@@ -146,13 +156,37 @@ func ponerJuego(e *Emulador, m Imagen, b Botones) ([]string, error) {
 	var args []string
 	switch e.Clave {
 	case "dolphin":
-		args = argsDolphin(m)
+		args = append([]string{"-C", "Dolphin.Interface.PauseOnFocusLost=True"}, argsDolphin(m)...)
 	case "pcsx2":
-		cambios = cambiosPcsx2(e, m)
+		cambios = append(cambiosPcsx2(e, m), cambioIni{filepath.Join(e.Datos, "inis", "PCSX2.ini"), "UI", "PauseOnFocusLoss", "true"})
 	case "retroarch":
-		cambios = cambiosSwan(e, m)
+		// Se para al perder el foco y escucha las órdenes del menú en su puerto
+		f := filepath.Join(e.Datos, "retroarch.cfg")
+		cambios = append(cambiosSwan(e, m), cambioIni{f, "", "pause_nonactive", `"true"`}, cambioIni{f, "", "network_cmd_enable", `"true"`}, cambioIni{f, "", "network_cmd_port", `"` + puertoRetro + `"`}, cambioIni{f, "", "input_menu_toggle_btn", `"nul"`})
+	}
+	if len(m.deTrucos) > 0 {
+		switch e.Clave {
+		case "dolphin":
+			args = append(args, "-C", "Dolphin.Core.EnableCheats=True")
+		case "pcsx2":
+			cambios = append(cambios, cambioIni{filepath.Join(e.Datos, "inis", "PCSX2.ini"), "EmuCore", "EnableCheats", "true"})
+		case "retroarch":
+			cambios = append(cambios, cambioIni{filepath.Join(e.Datos, "retroarch.cfg"), "", "apply_cheats_after_load", `"true"`})
+		}
+	}
+	if m.Texturas {
+		switch e.Clave {
+		case "dolphin":
+			args = append(args, "-C", "Graphics.Settings.HiresTextures=True")
+		case "pcsx2":
+			f := filepath.Join(e.Datos, "inis", "PCSX2.ini")
+			cambios = append(cambios, cambioIni{f, "EmuCore/GS", "LoadTextureReplacements", "true"}, cambioIni{f, "EmuCore/GS", "LoadTextureReplacementsAsync", "true"})
+		}
 	}
 	tocados := ficherosDelMando(e)
+	for _, t := range m.deTrucos {
+		tocados = append(tocados, t.ruta)
+	}
 	for _, c := range cambios {
 		tocados = append(tocados, c.Fichero)
 	}
@@ -174,9 +208,15 @@ func ponerJuego(e *Emulador, m Imagen, b Botones) ([]string, error) {
 	if err := guardarJSON(sinVolver, antes); err != nil {
 		return nil, err
 	}
-	if err := ponerMando(e, b); err != nil {
+	if err := ponerMando(e, b, m.Wii); err != nil {
 		volverImagen()
 		return nil, errors.Join(errors.New("No se han podido poner los botones."), err)
+	}
+	for _, t := range m.deTrucos {
+		if err := escribir(t.ruta, []byte(t.con(string(antes[t.ruta])))); err != nil {
+			volverImagen()
+			return nil, errors.Join(errors.New("No se han podido poner los trucos."), err)
+		}
 	}
 	for _, c := range cambios {
 		if !hay(c.Fichero) {

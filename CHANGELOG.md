@@ -1,5 +1,18 @@
 # Cambios
 
+## 0.223.0 (01/01/2027)
+
+La app del ordenador, con cinco peticiones del usuario del 1/1: todo con el mismo aspecto también durante el juego, un modo consola como el de Steam para la pantalla de la Ally y una tele OLED, Wii, Wii U, y los trucos y las texturas en HD por juego.
+
+- **El menú de la app encima del juego** (`windows/menu.go`, `delante_windows.go`, `MenuDelJuego`): Select con Start, o el botón que se haya puesto para el menú, la trae delante y el emulador se para solo al perder el foco. Seguir, guardar, cargar, avance rápido, imagen, trucos, texturas, botones y cerrar. Lo que el emulador no cambia en marcha se hace guardando el momento en su ranura 10, cerrándolo y abriéndolo ahí: el guardado rápido del usuario no se toca y, si el momento no se guarda, el juego sigue como estaba. A los emuladores les llega por atajos de teclado que pone la app; a RetroArch, por su puerto de órdenes. Cemu no tiene guardados rápidos: seguir y cerrar. El juego se cierra por las buenas, para que escriba su partida, y solo se corta a los 10 segundos.
+- **Modo consola** (`InicioConsola.tsx`, estilos con `data-ordenador`): siempre en negro, el juego marcado con su captura al fondo y su nombre en grande, los juegos y las consolas en dos filas, y las hojas como un panel a la derecha.
+- **Wii** con Dolphin (`windows/wii.go`): .rvz, .wbfs, .iso y otros; la consola se reconoce por la cabecera del disco, también si está en la carpeta de GameCube. Con mando normal: el juego lo ve como el mando clásico y como el de GameCube. El mando de la Wii, aparcado por decisión del usuario.
+- **Wii U** con Cemu (`windows/wiiu.go`): .wua, y .wud y .wux con el keys.txt de la consola del usuario, que pone él.
+- **Trucos** en PlayStation 2, GameCube y PlayStation (`windows/trucos.go`): la pantalla de trucos del iPhone; la versión exacta se lee del disco y se escriben como los quiere cada emulador, solo mientras dura el juego. Un disco comprimido de PlayStation 2 se identifica tras jugarlo una vez, por el registro de PCSX2.
+- **Texturas en HD** en PlayStation 2, GameCube y Wii: se elige el pack de la carpeta Texturas, en el ordenador o en iCloud, y se pone o se quita por juego.
+- **Sincronizar por Google Drive**: un toque mientras ya se sincronizaba sola se perdía, y lo último jugado en el ordenador podía subirse tarde, porque se enviaba el paquete anterior.
+- Una prueba de la app del iPhone esperaba un texto de antes de la v0.222.0. Sin probar en la ROG Ally ni con juegos comerciales.
+
 ## 0.222.0 (01/01/2027)
 
 PuchiEmulator para la ROG Ally (Windows), pedido por el usuario el 1/1: la misma app, con los juegos en los emuladores de Windows, todo con el mando y todo sincronizado con el iPhone. Base con PlayStation 2, GameCube y PlayStation.

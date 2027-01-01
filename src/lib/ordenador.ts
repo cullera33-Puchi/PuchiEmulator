@@ -3,7 +3,8 @@
  * ordenador. Aquí solo se habla con el programa, que es quien toca los ficheros.
  */
 import { leerAjustes } from './ajustes'
-import { guardarJuego, guardarSesionJuego, leerJuego, listarSesiones } from './almacen'
+import { guardarJuego, guardarSesionJuego, leerJuego, leerTrucos, listarSesiones } from './almacen'
+import { codigoParaDolphin } from './codigosProgramas'
 import { importarCopia, prepararBiblioteca } from './copias'
 import type { Juego } from './almacen'
 import type { SesionJuego } from './estadisticas'
@@ -16,7 +17,7 @@ import { APP_VERSION } from './version'
 export const EN_ORDENADOR = import.meta.env.MODE === 'ordenador'
 
 /** Las consolas que ya se juegan en el ordenador */
-export const DEL_ORDENADOR: readonly Sistema[] = ['ps2', 'gc', 'psx']
+export const DEL_ORDENADOR: readonly Sistema[] = ['ps2', 'gc', 'psx', 'wii', 'wiiu']
 
 export type Fase = 'buscando' | 'trayendo' | 'sacando' | 'partidas' | 'elegir' | 'jugando' | 'listo' | 'cerrado' | 'fallo'
 export interface Marcha {
@@ -26,6 +27,8 @@ export interface Marcha {
   error?: string
   emulador?: string
   ms: number
+  /** El menú de la app está encima del juego */
+  menu?: boolean
   fechaAlli?: number
   fechaAqui?: number
   avisos?: string[]
@@ -56,6 +59,8 @@ export interface ImagenOrdenador {
   escala?: 1 | 2 | 3 | 4
   mejora?: 'no' | 'bordes' | 'nitida'
   panoramico?: 'no' | 'juego' | 'forzado'
+  /** Con su pack de texturas en HD */
+  texturas?: boolean
 }
 
 const CLAVE = 'puchi-clave'
@@ -88,7 +93,20 @@ const paraElPrograma = (j: Juego) => ({ id: j.id, nombre: j.nombre, sistema: j.s
 
 export const estadoPrograma = () => pedir<EstadoPrograma>('marcha')
 export const equipo = () => pedir<Equipo>('consolas')
-export const jugarAqui = (j: Juego, elegida: '' | 'iphone' | 'windows' = '', soloBajar = false) => pedir('jugar', { juego: paraElPrograma(j), elegida, soloBajar, imagen: leerAjustes().imagenOrdenador?.[j.id] ?? {}, botones: repartoEntero(leerAjustes(), j.id, j.sistema) })
+async function loElegido(j: Juego) {
+  const puestos = ((await leerTrucos(j.id).catch(() => undefined))?.trucos ?? []).filter((t) => t.activo)
+  const trucos = puestos.map((t) => (j.sistema === 'gc' ? codigoParaDolphin(t.codigo) : t.codigo)).filter((t): t is string => !!t)
+  return { imagen: leerAjustes().imagenOrdenador?.[j.id] ?? {}, botones: repartoEntero(leerAjustes(), j.id, j.sistema), trucos }
+}
+/** Qué versión es un juego, mirada en su disco, y si ya tiene texturas en HD */
+export const discoDe = (j: Juego) => pedir<{ serie: string; suma: string; texturas: boolean }>('disco', { juego: paraElPrograma(j) })
+export const packsDeTexturas = () => pedir<{ packs: { ruta: string; nombre: string; tam: number }[]; carpeta: string }>('packs')
+export const ponerPack = (j: Juego, ruta: string) => pedir('poner-pack', { juego: paraElPrograma(j), ruta })
+export const quitarPack = (j: Juego) => pedir('quitar-pack', { juego: paraElPrograma(j) })
+export const jugarAqui = async (j: Juego, elegida: '' | 'iphone' | 'windows' = '', soloBajar = false) => pedir('jugar', { juego: paraElPrograma(j), elegida, soloBajar, ...(await loElegido(j)) })
+/** Lo que se toca en el menú con el juego abierto. «reabrir»: con la imagen y los botones de ahora, en el mismo punto */
+export const enElJuego = async (j: Juego, que: 'seguir' | 'guardar' | 'cargar' | 'avance' | 'cerrar' | 'reabrir') => pedir('accion', { que, ...(await loElegido(j)) })
+export const firmaElegido = async (j: Juego) => JSON.stringify(await loElegido(j))
 export const versionNueva = () => pedir<{ version: string; hay: boolean }>('version-nueva')
 /** Baja la versión nueva, la instala y abre la app otra vez */
 export const actualizarPrograma = () => pedir('actualizar')
@@ -154,10 +172,10 @@ export async function traerBiblioteca(): Promise<{ sesiones: number; juegos: num
 }
 
 /** Deja la biblioteca de este ordenador para el iPhone, si ha cambiado desde la última vez */
-export async function llevarBiblioteca(): Promise<boolean> {
+export async function llevarBiblioteca(espera = false): Promise<boolean> {
   const b = await prepararBiblioteca(APP_VERSION)
   if (!b || b.firma === localStorage.getItem(LLEVADA)) return false
-  await pedirCrudo(`app-api/biblioteca?firma=${b.firma}`, b.fichero)
+  await pedirCrudo(`app-api/biblioteca?firma=${b.firma}${espera ? '&espera=1' : ''}`, b.fichero)
   localStorage.setItem(LLEVADA, b.firma)
   return true
 }

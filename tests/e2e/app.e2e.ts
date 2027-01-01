@@ -11458,8 +11458,8 @@ test('partidas con Windows: se llevan en un .zip, vuelven y el juego las lee; si
   const hoja = page.getByTestId('partidas-windows')
   const traer = (f: { name: string; mimeType: string; buffer: Buffer }) => page.getByTestId('selector-partidas-windows').setInputFiles(f)
   await traer(deWindows(una, 1, []))
-  await expect(hoja.getByText('El iPhone va por delante')).toBeVisible()
-  await hoja.getByRole('button', { name: 'Listo' }).click()
+  // Nada que elegir: desde la v0.222.0 se dice y ya está
+  await expect(page.getByText(/^Al día con el ordenador/)).toBeVisible()
   // Jugada en los dos desde la primera: hay que elegir, y sin elegir no cambia nada
   await traer(deWindows(una, 7, [huellas[0]]))
   await expect(hoja.getByText('Has jugado en los dos sitios: elige')).toBeVisible()

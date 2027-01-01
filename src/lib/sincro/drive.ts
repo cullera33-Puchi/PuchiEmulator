@@ -32,6 +32,13 @@ export const olvidarDrive = (): void => {
   for (const k of [VISTO, SUBIDO, CUANDO]) localStorage.removeItem(k)
 }
 
+/** FNV-1a: solo para saber si es lo mismo que se subió */
+function resumen(b: Uint8Array): number {
+  let h = 0x811c9dc5
+  for (let i = 0; i < b.length; i++) h = Math.imul(h ^ b[i], 0x01000193)
+  return h >>> 0
+}
+
 const sello = (f: FicheroDrive) => `${f.id}:${f.md5Checksum ?? f.modifiedTime}`
 
 let cadena: Promise<unknown> = Promise.resolve()
@@ -85,7 +92,7 @@ async function hacer(token: string, sinJuego: () => boolean): Promise<Sincroniza
     const b = await traerBiblioteca()
     r.juegos = b?.juegos ?? 0
     r.sesiones = b?.sesiones ?? 0
-    await llevarBiblioteca()
+    await llevarBiblioteca(true)
   }
 
   // Y lo de aquí, si ha cambiado
@@ -93,8 +100,9 @@ async function hacer(token: string, sinJuego: () => boolean): Promise<Sincroniza
   let datos: Uint8Array<ArrayBuffer>
   if (EN_ORDENADOR) {
     const p = await sacarPaquete()
-    firma = p?.nombre ?? ''
     datos = p?.datos ?? new Uint8Array()
+    // El nombre va por segundos: dos seguidos pueden llamarse igual
+    firma = p ? `${p.nombre}:${resumen(datos)}` : ''
   } else {
     const p = await prepararLlevar()
     firma = p?.firma ?? ''

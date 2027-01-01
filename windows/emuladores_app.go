@@ -20,7 +20,7 @@ import (
 )
 
 // deCada: el emulador que se pone para cada consola. Todos son de código libre: se pueden modificar
-var deCada = map[string]string{"ps2": "pcsx2", "gc": "dolphin", "psx": "retroarch"}
+var deCada = map[string]string{"ps2": "pcsx2", "gc": "dolphin", "wii": "dolphin", "wiiu": "cemu", "psx": "retroarch"}
 
 func bajarTexto(url string) (string, error) {
 	q, _ := http.NewRequest("GET", url, nil)
@@ -72,8 +72,8 @@ const retroWeb = "https://buildbot.libretro.com"
 // dondeBajar: la última versión estable, mirada en la web o el repositorio oficial
 func dondeBajar(clave string) (string, error) {
 	switch clave {
-	case "pcsx2":
-		t, err := bajarTexto("https://api.github.com/repos/PCSX2/pcsx2/releases/latest")
+	case "pcsx2", "cemu":
+		t, err := bajarTexto("https://api.github.com/repos/" + map[string]string{"pcsx2": "PCSX2/pcsx2", "cemu": "cemu-project/Cemu"}[clave] + "/releases/latest")
 		if err != nil {
 			return "", err
 		}
@@ -87,7 +87,7 @@ func dondeBajar(clave string) (string, error) {
 			return "", err
 		}
 		for _, a := range v.Assets {
-			if n := strings.ToLower(a.Name); strings.Contains(n, "windows-x64") && strings.HasSuffix(n, "qt.7z") {
+			if n := strings.ToLower(a.Name); strings.Contains(n, "windows-x64") && (strings.HasSuffix(n, "qt.7z") || (clave == "cemu" && strings.HasSuffix(n, ".zip"))) {
 				return a.URL, nil
 			}
 		}
@@ -141,7 +141,7 @@ func unaDentro(d string) string {
 
 // ponerEmulador instala el de una consola, portátil y en su carpeta, sin tocar los que ya haya
 func (p *Programa) ponerEmulador(clave string) error {
-	d := filepath.Join(carpetaJuegos(p.c), "Emuladores", map[string]string{"pcsx2": "PCSX2", "dolphin": "Dolphin", "retroarch": "RetroArch"}[clave])
+	d := filepath.Join(carpetaJuegos(p.c), "Emuladores", map[string]string{"pcsx2": "PCSX2", "dolphin": "Dolphin", "retroarch": "RetroArch", "cemu": "Cemu"}[clave])
 	e := p.emulador(clave)
 	if e == nil || e.Exe == "" {
 		if esCarpeta(d) {
@@ -269,6 +269,7 @@ func dejarListo(clave, d string) error {
 			"User/Config/GFX.ini":         "[Settings]\r\nInternalResolution = 2\r\nShaderCompilationMode = 2\r\nWaitForShadersBeforeStarting = False\r\n[Hardware]\r\nVSync = True\r\n",
 			"User/Config/GCPadNew.ini":    pad,
 			"User/Config/Logger.ini":      "[Options]\r\nVerbosity = 2\r\nWriteToFile = True\r\n[Logs]\r\nBOOT = True\r\nCORE = True\r\nVideo = True\r\nHost GPU = True\r\n",
+			"User/Config/WiimoteNew.ini":  mandoWii(),
 			"User/Config/Hotkeys.ini":     teclas,
 			"User/GameSettings/.conserva": "",
 		} {
@@ -276,6 +277,11 @@ func dejarListo(clave, d string) error {
 				return err
 			}
 		}
+	case "cemu":
+		if err := poner("portable/settings.xml", ajustesCemu); err != nil {
+			return err
+		}
+		return poner("portable/controllerProfiles/controller0.xml", mandoCemu())
 	case "retroarch":
 		return poner("retroarch.cfg", "video_fullscreen = \"true\"\r\nvideo_driver = \"vulkan\"\r\nvideo_vsync = \"true\"\r\npause_nonactive = \"false\"\r\nuser_language = \"3\"\r\nquit_press_twice = \"false\"\r\nlog_to_file = \"true\"\r\nlog_to_file_timestamp = \"false\"\r\nlibretro_log_level = \"1\"\r\n"+
 			"input_enable_hotkey_btn = \"6\"\r\ninput_menu_toggle_btn = \"7\"\r\ninput_save_state_btn = \"4\"\r\ninput_load_state_btn = \"5\"\r\ninput_toggle_fast_forward_axis = \"+5\"\r\nsort_savefiles_enable = \"false\"\r\nsort_savestates_enable = \"false\"\r\n")

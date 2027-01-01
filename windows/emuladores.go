@@ -72,7 +72,7 @@ var definiciones = []definicion{
 		},
 	},
 	{
-		clave: "dolphin", nombre: "Dolphin", exes: []string{"dolphin.exe"}, sistemas: []string{"gc"},
+		clave: "dolphin", nombre: "Dolphin", exes: []string{"dolphin.exe"}, sistemas: []string{"gc", "wii"},
 		datos: func(x string) string {
 			if portable(x, "portable.txt") {
 				return filepath.Join(x, "User")
@@ -200,7 +200,7 @@ var definiciones = []definicion{
 		copia: []string{"nand/user/save/**", "nand/system/save/**"},
 	},
 	{
-		clave: "cemu", nombre: "Cemu (Wii U)", exes: []string{"cemu.exe"},
+		clave: "cemu", nombre: "Cemu", exes: []string{"cemu.exe"}, sistemas: []string{"wiiu"},
 		datos: func(x string) string {
 			return primera(filepath.Join(x, "portable"), ifCarpeta(x, "mlc01"), filepath.Join(env("APPDATA"), "Cemu"))
 		},

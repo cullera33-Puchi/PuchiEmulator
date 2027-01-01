@@ -57,6 +57,8 @@ export function Sincronizador({ sinJuego }: { sinJuego: () => boolean }) {
   const libre = useRef(sinJuego)
   libre.current = sinJuego
 
+  const otra = useRef(false)
+  const hacerRef = useRef<((p: Promise<string>, solo: boolean) => Promise<void>) | null>(null)
   const hacer = useCallback(
     async (permiso: Promise<string>, solo: boolean) => {
       if (enMarcha) return
@@ -81,15 +83,24 @@ export function Sincronizador({ sinJuego }: { sinJuego: () => boolean }) {
         clearTimeout(espera)
         setEsperando(false)
         poner(false)
+        // Un toque mientras se sincronizaba solo no se pierde (v0.223.0): lo que había podía ser lo de antes
+        const t = otra.current ? permisoVigente() : null
+        otra.current = false
+        if (t) void hacerRef.current?.(Promise.resolve(t), false)
       }
     },
     [avisar],
   )
 
+  hacerRef.current = hacer
+
   useEffect(() => {
     const f = (e: Event) => {
       const solo = (e as CustomEvent<string>).detail === 'solo'
-      if (enMarcha) return
+      if (enMarcha) {
+        if (!solo) otra.current = true
+        return
+      }
       // La ventana de Google tiene que abrirse en este mismo toque
       void hacer(pedirPermiso({ ordenador: EN_ORDENADOR, solo }), solo)
     }

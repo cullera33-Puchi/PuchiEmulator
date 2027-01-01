@@ -542,10 +542,22 @@ function gecko(l: Linea[]): string[] | null {
  * su sección, y la app les pone delante «gecko» o «ar». Sin nada, Gecko si lleva algo que solo existe ahí y Action Replay si no.
  */
 export function programaGc(codigo: string): string[] | null {
+  const t = conTipoGc(codigo)
+  return t && (t.tipo === 'gecko' ? gecko(t.l) : actionReplay(t.l))
+}
+
+function conTipoGc(codigo: string): { tipo: 'gecko' | 'ar'; l: NonNullable<ReturnType<typeof lineasDe>> } | null {
   const m = /^\s*(gecko|ar)\s*[:+ ]/i.exec(codigo)
   const l = lineasDe(m ? codigo.slice(m[0].length) : codigo)
   if (!l) return null
-  if (m) return m[1].toLowerCase() === 'gecko' ? gecko(l) : actionReplay(l)
+  if (m) return { tipo: m[1].toLowerCase() as 'gecko' | 'ar', l }
   const soloGecko = l.some(([a, b]) => (a >>> 25 === 0x61 && b < 200) || a === 0xe0000000 || a >>> 24 === 0xe2 || a >>> 24 === 0x48 || a >>> 24 === 0xde)
-  return soloGecko ? gecko(l) : (actionReplay(l) ?? gecko(l))
+  return { tipo: soloGecko || !actionReplay(l) ? 'gecko' : 'ar', l }
+}
+
+/** El mismo código, con su tipo delante y sus líneas limpias: para Dolphin en el ordenador (v0.223.0) */
+export function codigoParaDolphin(codigo: string): string | null {
+  const t = conTipoGc(codigo)
+  const h = (n: number) => (n >>> 0).toString(16).toUpperCase().padStart(8, '0')
+  return t && `${t.tipo}:${t.l.map(([a, b]) => `${h(a)} ${h(b)}`).join('+')}`
 }
