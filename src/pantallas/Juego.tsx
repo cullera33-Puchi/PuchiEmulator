@@ -635,7 +635,7 @@ export function Juego({ id, reanudar, cargar, alSalir }: Props) {
           // PSP (v0.88.0): la resolución
           ...(juego.sistema === 'psp' ? { resolucion: etiquetaFactor(factorPsp(c.resolucionPsp)), ...(juego.texturas ? { texturas: c.texturasPsp, imagenesHd: juego.texturas.imagenes } : {}) } : {}),
           // Nintendo 3DS (v0.89.0): la resolución, las pantallas, el código del juego y si es de New 3DS
-          ...(juego.sistema === 'n3ds' ? { resolucion: etiquetaFactor(factor3ds(c.resolucion3ds)), segunda: segunda3ds(c.segunda3ds), dosOjos: c.dosOjos3ds === true, hiloDibujo: c.hiloDibujo3ds === true, pantallas: c.pantallas3ds, id: juego.serie ?? 'ninguno', formato: juego.disco?.principal.split('.').pop(), ...(juego.new3ds ? { new3ds: true } : {}) } : {}),
+          ...(juego.sistema === 'n3ds' ? { new3ds: juego.new3ds === true || new3dsElegida, resolucion: etiquetaFactor(factor3ds(c.resolucion3ds)), segunda: segunda3ds(c.segunda3ds), dosOjos: c.dosOjos3ds === true, hiloDibujo: c.hiloDibujo3ds === true, pantallas: c.pantallas3ds, id: juego.serie ?? 'ninguno', formato: juego.disco?.principal.split('.').pop(), ...(juego.new3ds ? { new3ds: true } : {}) } : {}),
           // Ajustes de emulación de PlayStation 2 (v0.59.4)
           // y los hilos con que ha abierto de verdad (v0.60.0): uno si la app no está aislada
           ...(juego.sistema === 'ps2' ? { resolucion: etiquetaFactor(factorPs2(c.resolucionPs2)), ps2: opcionesPs2(c), hilos: creada.hilosNucleo, aislada: globalThis.crossOriginIsolated === true } : {}),

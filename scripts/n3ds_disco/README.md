@@ -26,6 +26,7 @@ cd .. && python3 scripts/n3ds_disco/generar.py comunidad
 | `prueba-3ds.3ds`, `.cxi` y `.cia` | El mismo juego en los tres formatos |
 | `prueba-3ds-carga.3ds` | El mismo programa con muchos más cubos y cuentas, para medir |
 | `prueba-3ds-ojos.3ds` | `ojos.c`: los dos ojos en la misma imagen, para «Ahorrar batería» y para lo que se deja de dibujar del ojo derecho |
+| `prueba-3ds-comparte.3ds` | `ojos.c` con `VARIANTE` 3: la profundidad de una pantalla y el color de otra en la misma memoria, con distinto ancho (v0.221.0) |
 
 ## Las pantallas
 

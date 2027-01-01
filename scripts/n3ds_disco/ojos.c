@@ -2,7 +2,8 @@
 // (OJO: 0, sin efecto 3D; 1, así; 2, cada ojo en su imagen; 3, los dos en una del doble de alto), y cada PAUSA imágenes se
 // queda parado un rato con la última, que tiene que verse entera también con «Ahorrar batería». ESCENA elige qué se dibuja
 // VARIANTE (v0.214.0): 1, borra la imagen siguiente nada más copiar la última y se para (cada 61 imágenes, en la que diga
-// CUANDO; con PAUSA 0); 2, en la pausa enseña una captura de la última, como el fondo de un menú
+// CUANDO; con PAUSA 0); 2, en la pausa enseña una captura de la última, como el fondo de un menú; 3 (v0.221.0), con OJO 0, la
+// profundidad de arriba y una imagen de color con otro ancho comparten memoria, y cada una empieza con lo que dejó la otra
 #include <3ds.h>
 #include <citro3d.h>
 #include <string.h>
@@ -124,6 +125,31 @@ static void escena(C3D_RenderTarget *t, float aspecto, bool pequena) {
   }
   C3D_FogGasMode(GPU_NO_FOG, GPU_PLAIN_DENSITY, false);
 }
+#if VARIANTE == 3
+static C3D_RenderTarget *otra; static u8 *bloque;
+static void comparte(void) {
+  // otra: 256 x 320 desde el principio; la profundidad de arriba, 240 x 400 desde 64 KB más allá
+  bloque = vramAlloc(0x80000); otra = C3D_RenderTargetCreate(256, 320, GPU_RB_RGBA8, GPU_RB_DEPTH24_STENCIL8);
+  vramFree(otra->frameBuf.colorBuf); vramFree(arriba->frameBuf.depthBuf);
+  otra->frameBuf.colorBuf = bloque; arriba->frameBuf.depthBuf = bloque + 0x10000;
+  C3D_SyncMemoryFill((u32 *)bloque, 0x40C08020, (u32 *)(bloque + 0x80000), GX_FILL_TRIGGER | GX_FILL_32BIT_DEPTH, NULL, 0, NULL, 0);
+}
+static void con_lo_de_la_otra(void) {
+  // Un tramo borrado en medio, para que haya de todo: dibujado, borrado y lo de la memoria
+  C3D_FrameSplit(0); GX_MemoryFill((u32 *)(bloque + 0x58000), 0x7F301010u + foto * 0x01000000u, (u32 *)(bloque + 0x60000), GX_FILL_TRIGGER | GX_FILL_32BIT_DEPTH, NULL, 0, NULL, 0);
+  C3D_RenderTargetClear(otra, C3D_CLEAR_ALL, 0x305070FF, 0); escena(otra, 0.8f, true); // deja su color donde va la profundidad
+  C3D_RenderTargetClear(arriba, C3D_CLEAR_COLOR, 0x203040FF, 0); escena(arriba, C3D_AspectRatioTop, false);
+  C3D_Mtx m; C3D_LightEnvBind(NULL); combinador(false); C3D_TexBind(0, &tex[1]); // y el estarcido
+  C3D_DepthTest(false, GPU_ALWAYS, GPU_WRITE_COLOR); C3D_StencilTest(true, GPU_GREATER, 0x60, 0xFF, 0x00); C3D_StencilOp(GPU_STENCIL_KEEP, GPU_STENCIL_KEEP, GPU_STENCIL_KEEP);
+  Mtx_Identity(&m); Mtx_Translate(&m, 1.2f, -0.6f, -4.f, true); Mtx_Scale(&m, 1.5f, 1.1f, 0.3f); pinta(&m, 1, 1, 0.4f, 1);
+  C3D_StencilTest(false, GPU_ALWAYS, 0, 0, 0);
+  // Al revés: un cubo pequeño encima de lo que dejó la profundidad, mirado como color, y a la pantalla de abajo
+  C3D_DepthTest(false, GPU_ALWAYS, GPU_WRITE_COLOR); C3D_FrameDrawOn(otra); C3D_TexBind(0, &tex[0]);
+  Mtx_Identity(&m); Mtx_Translate(&m, -2.f, 1.f, -6.f, true); Mtx_RotateY(&m, foto * 0.03f, true); Mtx_Scale(&m, 0.4f, 0.4f, 0.4f); pinta(&m, 1, 1, 1, 1);
+  C3D_SyncDisplayTransfer((u32 *)bloque, GX_BUFFER_DIM(256, 320), (u32 *)gfxGetFramebuffer(GFX_BOTTOM, GFX_LEFT, NULL, NULL), GX_BUFFER_DIM(240, 320),
+    GX_TRANSFER_IN_FORMAT(GX_TRANSFER_FMT_RGBA8) | GX_TRANSFER_OUT_FORMAT(GX_TRANSFER_FMT_RGB8) | GX_TRANSFER_OUT_TILED(0));
+}
+#endif
 int main(void) {
   srvInit(); aptInit(); hidInit(); gfxInitDefault();
   C3D_Init(C3D_DEFAULT_CMDBUF_SIZE * 2);
@@ -145,7 +171,11 @@ int main(void) {
   derecho = C3D_RenderTargetCreate(240, 400, GPU_RB_RGBA8, prof);
   C3D_RenderTargetSetOutput(derecho, GFX_TOP, GFX_RIGHT, f);
 #endif
+#if VARIANTE != 3
   C3D_RenderTargetSetOutput(abajo, GFX_BOTTOM, GFX_LEFT, GX_TRANSFER_IN_FORMAT(GX_TRANSFER_FMT_RGBA8) | GX_TRANSFER_OUT_FORMAT(GX_TRANSFER_FMT_RGB8));
+#else
+  comparte();
+#endif
   C3D_TexInitVRAM(&texImagen, 128, 128, GPU_RGBA8); fuera = C3D_RenderTargetCreateFromTex(&texImagen, GPU_TEXFACE_2D, 0, GPU_RB_DEPTH16);
   dvlb = DVLB_ParseFile((u32 *)luz_shbin, luz_shbin_size); shaderProgramInit(&prog); shaderProgramSetVsh(&prog, &dvlb->DVLE[0]);
   uProy = shaderInstanceGetUniformLocation(prog.vertexShader, "proy"); uModelo = shaderInstanceGetUniformLocation(prog.vertexShader, "modelo"); uTinte = shaderInstanceGetUniformLocation(prog.vertexShader, "tinte");
@@ -176,6 +206,9 @@ int main(void) {
     if (foto) gfxScreenSwapBuffers(GFX_TOP, true); // la anterior, ya acabada
 #endif
     if (ESCENA == 3) { C3D_RenderTargetClear(fuera, C3D_CLEAR_ALL, 0x304060FF, 0); escena(fuera, 1, true); }
+#if VARIANTE == 3
+    con_lo_de_la_otra(); C3D_FrameEnd(0); gfxScreenSwapBuffers(GFX_BOTTOM, false); foto++; continue;
+#endif
 #if VARIANTE == 1
     if (!borrada)
 #endif

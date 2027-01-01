@@ -1,5 +1,14 @@
 [
   {
+    "version": "0.221.0",
+    "fecha": "01/01/2027",
+    "cambios": [
+      "Nintendo 3DS: Super Smash Bros. ya no tendría que pararse en los menús. El juego hacía esperar al iPhone unas 20 veces por segundo, y ahora no.",
+      "Nintendo 3DS: en combate, las imágenes llegan más a tiempo a la pantalla.",
+      "El registro dice si un juego de 3DS se ha abierto con la segunda palanca (New 3DS)."
+    ]
+  },
+  {
     "version": "0.220.0",
     "fecha": "01/01/2027",
     "cambios": [

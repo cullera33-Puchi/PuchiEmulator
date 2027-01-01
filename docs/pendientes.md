@@ -20,7 +20,7 @@ Lista viva, pedida el 31/12/2026. Lo que se confirma se quita de aquí y queda e
 | The Warriors, unos minutos (v0.219.0 o posterior) | Cuánto baja el trabajo del procesador |
 | Un juego de rol de GBA, Super Nintendo o DS (v0.206.0 o posterior) | Medir el ahorro con la imagen quieta |
 | Cerrar varios juegos de PlayStation 2 seguidos (v0.204.0 o posterior) | Que el hilo se cierre siempre |
-| Super Smash Bros. de 3DS en los menús, con un guardado rápido donde se note el tirón | Las lecturas de la pantalla |
+| Super Smash Bros. de 3DS en los menús y en un combate (v0.221.0 o posterior); si aún hay tirones, con un guardado rápido ahí | Las esperas a la tarjeta gráfica (`lecturas`, `recolocadas`, `imagenesTarde`) |
 | Un combate de Super Smash Bros. de 3DS (v0.220.0 o posterior) | El retraso del mando (`msMandoImagen`) y si se mantiene a 60 |
 | Super Mario 3D Land | Los sombreadores nuevos |
 | Persona 4 Golden andando por la calle comercial (v0.218.0 o posterior) | Si pasa de las 25 imágenes por segundo de antes |

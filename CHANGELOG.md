@@ -1,5 +1,13 @@
 # Cambios
 
+## 0.221.0 (01/01/2027)
+
+Nintendo 3DS, con el registro de Super Smash Bros. del usuario del 1/1 (v0.220.0). En combate va a 60 imágenes por segundo, con 0 a 5 perdidas cada 30 segundos, pero el juego hacía esperar a la tarjeta gráfica unas 20 veces por segundo, con paradas de hasta 0,4 segundos en los menús. Pidió arreglarlo sin esperar a sus guardados.
+
+- **La memoria que comparten dos imágenes se pasa de una a otra en la tarjeta gráfica** (`PuchiRecolocar` en `rasterizer_cache.h` y `puchi_copias.inc`). Smash usa la memoria de la pantalla de abajo (256 de ancho, en color) para la profundidad de la de arriba (512 de ancho). Azahar solo sabe cambiar el formato si el ancho es el mismo; si no, leía la imagen con el procesador y la volvía a subir, y esa lectura espera a todo lo pendiente. Ahora un sombreador saca, de cada punto del destino, su sitio en la memoria y el punto del origen que le toca. Vale para color y profundidad de 32 bits (RGBA8 y D24S8, con su estarcido). `puchi_ajuste(15, 0)` vuelve a lo de antes.
+- Comprobado con un programa propio que comparte la memoria igual (`prueba-3ds-comparte.3ds`): de 120 lecturas en 40 imágenes a ninguna, y la imagen idéntica a la de antes a x1. A más resolución cambian puntos sueltos en los bordes, por el redondeo. Las dos partidas de Smash que hay aquí dan la misma imagen, pero en ellas no se daba el caso: falta verlo con el juego.
+- El registro dice si el juego se ha abierto como New 3DS (`new3ds` en «Juego abierto») y cuántas veces se ha hecho el cambio sin esperar (`recolocadas` en «Rendimiento»).
+
 ## 0.220.0 (01/01/2027)
 
 Revisión de toda la app (sin los emuladores), pedida por el usuario el 1/1 porque él no sabe ver los fallos: tres revisiones independientes, de las copias y los datos, de la partida en marcha y de las pantallas. Un fallo serio y unos 25 menores; corregidos todos menos uno, que no compensa (el código de la app va en un solo fichero). Además, las esperas inútiles de PlayStation 2, lo último de rendimiento antes de esperar a sus registros.

@@ -29,12 +29,51 @@ void main() {
     gl_FragDepth = (c.g + c.b * 256.0 + c.a * 65536.0) / 16777215.0;
 }
 )";
+// Lo de una imagen de 32 bits puesto en otra que usa la misma memoria con otro ancho u otro formato (v0.221.0): de cada punto del
+// destino sale su palabra de la memoria, y de ella el punto del origen. Con PROFUNDIDAD, a D24S8: la profundidad y, después, un
+// dibujo por cada bit del estarcido
+constexpr std::string_view RECOLOCAR = R"(
+uniform sampler2D origen;
+uniform vec2 medidaD; // de la consola
+uniform vec2 medidaO;
+uniform vec2 escalas; // del destino y del origen
+uniform vec2 tramo;   // de qué palabra a cuál, desde el principio del destino
+uniform vec2 salto;   // las palabras que van del principio del origen al del destino, y el bit
+#ifndef PROFUNDIDAD
+layout(location = 0) out vec4 salida;
+#endif
+void main() {
+    ivec2 d = ivec2(medidaD), o = ivec2(medidaO);
+    ivec2 p = min(ivec2(gl_FragCoord.xy / escalas.x), d - 1);
+    p.y = d.y - 1 - p.y;
+    int w = ((p.y >> 3) * d.x + (p.x & ~7)) * 8 + ((p.x & 1) | (p.y & 1) << 1 | (p.x & 2) << 1 | (p.y & 2) << 2 | (p.x & 4) << 2 | (p.y & 4) << 3);
+    if (w < int(tramo.x) || w >= int(tramo.y)) discard;
+    w += int(salto.x);
+    if (w < 0 || w >= o.x * o.y) discard;
+    int cuadro = w >> 6, filas = o.x >> 3;
+    ivec2 q = ivec2(cuadro % filas, cuadro / filas) * 8 + ivec2((w & 1) | (w >> 1 & 2) | (w >> 2 & 4), (w >> 1 & 1) | (w >> 2 & 2) | (w >> 3 & 4));
+    q.y = o.y - 1 - q.y;
+    vec4 c = texelFetch(origen, ivec2((vec2(q) + 0.5) * escalas.y), 0);
+#ifdef PROFUNDIDAD
+    c = round(c * 255.0);
+    int bit = int(salto.y);
+    if (bit != 0 && (int(c.r) & bit) == 0) discard;
+    // Entre 2^24 - 1, pero sin dividir: una división de la tarjeta gráfica se puede ir en el último bit
+    float z = (c.a + c.b * 256.0 + c.g * 65536.0) * 5.9604644775390625e-8;
+    gl_FragDepth = z + z * 5.9604644775390625e-8;
+#else
+    salida = c;
+#endif
+}
+)";
 } // Anonymous namespace
 
 void BlitHelper::PuchiIniciar() {
     puchi_a_color.Create(TRIANGULO, A_COLOR);
     puchi_bit.Create(TRIANGULO, UN_BIT);
     puchi_a_profundidad.Create(TRIANGULO, A_PROFUNDIDAD);
+    puchi_recoloca[0].Create(TRIANGULO, RECOLOCAR);
+    puchi_recoloca[1].Create(TRIANGULO, "#define PROFUNDIDAD\n" + std::string{RECOLOCAR});
 }
 
 void BlitHelper::PuchiProfundidad(GLuint textura, u32 nivel, u32 ancho, u32 alto, bool estarcido) {
@@ -103,6 +142,58 @@ bool BlitHelper::PuchiConvertir(Surface& source, Surface& dest, const VideoCore:
                       copy.dst_offset.x + destino.width, copy.dst_offset.y + destino.height,
                       GL_COLOR_BUFFER_BIT, GL_NEAREST);
     return true;
+}
+
+void BlitHelper::PuchiRecolocar(Surface& source, Surface& dest, u32 desde, u32 hasta) {
+    const OpenGLState antes = OpenGLState::GetCurState();
+    GLuint origen = source.Handle(1);
+    if (source.pixel_format == VideoCore::PixelFormat::D24S8) {
+        PuchiProfundidad(origen, 0, source.GetScaledWidth(), source.GetScaledHeight(), true);
+        origen = puchi_temp.handle;
+    }
+    const bool fondo = dest.pixel_format == VideoCore::PixelFormat::D24S8;
+    const GLuint programa = puchi_recoloca[fondo ? 1 : 0].handle;
+    OpenGLState s;
+    s.draw.vertex_array = vao.handle;
+    s.draw.draw_framebuffer = draw_fbo.handle;
+    s.draw.shader_program = programa;
+    s.texture_units[0].texture_2d = origen;
+    s.texture_units[0].target = GL_TEXTURE_2D;
+    s.texture_units[0].sampler = nearest_sampler.handle;
+    s.blend.enabled = false;
+    s.depth.test_enabled = fondo;
+    s.depth.test_func = GL_ALWAYS;
+    s.depth.write_mask = GL_TRUE;
+    s.stencil.test_enabled = fondo;
+    s.stencil.test_func = GL_ALWAYS;
+    s.stencil.test_ref = 0;
+    s.stencil.test_mask = 0xFF;
+    s.stencil.write_mask = 0xFF;
+    s.stencil.action_stencil_fail = s.stencil.action_depth_fail = s.stencil.action_depth_pass = GL_REPLACE;
+    s.viewport = {0, 0, static_cast<GLsizei>(dest.GetScaledWidth()), static_cast<GLsizei>(dest.GetScaledHeight())};
+    s.Apply();
+    glFramebufferTexture2D(GL_DRAW_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, fondo ? 0 : dest.Handle(1), 0);
+    glFramebufferTexture2D(GL_DRAW_FRAMEBUFFER, GL_DEPTH_STENCIL_ATTACHMENT, GL_TEXTURE_2D, fondo ? dest.Handle(1) : 0, 0);
+    const float salto = (static_cast<float>(dest.addr) - static_cast<float>(source.addr)) / 4.f;
+    PuchiUniforme(programa, "medidaD", static_cast<float>(dest.width), static_cast<float>(dest.height));
+    PuchiUniforme(programa, "medidaO", static_cast<float>(source.width), static_cast<float>(source.height));
+    PuchiUniforme(programa, "escalas", dest.res_scale.Veces(), source.res_scale.Veces());
+    PuchiUniforme(programa, "tramo", static_cast<float>((desde - dest.addr) / 4), static_cast<float>((hasta - dest.addr) / 4));
+    PuchiUniforme(programa, "salto", salto, 0.f);
+    glDrawArrays(GL_TRIANGLES, 0, 3);
+    if (fondo) {
+        s.depth.write_mask = GL_FALSE;
+        for (u32 bit = 1; bit < 256; bit <<= 1) {
+            s.stencil.test_ref = static_cast<GLint>(bit);
+            s.stencil.write_mask = bit;
+            s.Apply();
+            PuchiUniforme(programa, "salto", salto, static_cast<float>(bit));
+            glDrawArrays(GL_TRIANGLES, 0, 3);
+        }
+    }
+    glFramebufferTexture2D(GL_DRAW_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, 0, 0);
+    glFramebufferTexture2D(GL_DRAW_FRAMEBUFFER, GL_DEPTH_STENCIL_ATTACHMENT, GL_TEXTURE_2D, 0, 0);
+    antes.Apply();
 }
 
 void BlitHelper::PuchiSombra(GLuint color, GLuint fbo, u32 ancho, u32 alto) {

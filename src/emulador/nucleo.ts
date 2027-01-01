@@ -555,7 +555,7 @@ const VERSION_3DS = typeof __VERSION_NUCLEO_3DS__ === 'string' ? __VERSION_NUCLE
 const MEDIDAS_3DS = ['regiones', 'vivas', 'bloques', 'instrucciones', 'invalidadas', 'modulos', 'kb', 'msTraducir', 'entradas', 'interpretados', 'vaciados', 'pasos', 'vectores', 'rechazados', 'mTraducido', 'mInterprete', 'salidas', 'rehechas', 'vueltas', 'deAntes', 'deAntesUsadas'] as const
 const CAUSAS_3DS = ['msTraducir', 'regiones', 'vueltas', 'invalidadas', 'vaciados', 'mTraducido', 'mInterprete'] as const
 const CAUSAS_GL_3DS = ['programas', 'msSombreadores', 'lecturas', 'msLecturas', 'dibujos', 'kbVertices', 'copias', 'borrados'] as const
-const MEDIDAS_GL_3DS = ['dibujos', 'triangulos', 'kbVertices', 'programas', 'lecturas', 'tablas', 'copias', 'sinAcelerar', 'mallas', 'repetidas', 'msDibujo', 'msSombreadores', 'msLecturas', 'saltados', 'fallidos', 'sinEsperar', 'lista', 'msLista', 'pendientes', 'campo', 'sinPintar', 'compartidas', 'msSombMax', 'medidos', 'msResto', 'msProcesador', 'msTraduciendo', 'msSistema', 'msGrafica', 'msPantalla', 'msSonido', 'borrados', 'borradosJuntos', 'saltadas', 'dibujosSaltados', 'rehechas', 'ojos', 'vecesReloj'] as const
+const MEDIDAS_GL_3DS = ['dibujos', 'triangulos', 'kbVertices', 'programas', 'lecturas', 'tablas', 'copias', 'sinAcelerar', 'mallas', 'repetidas', 'msDibujo', 'msSombreadores', 'msLecturas', 'saltados', 'fallidos', 'sinEsperar', 'lista', 'msLista', 'pendientes', 'campo', 'sinPintar', 'compartidas', 'msSombMax', 'medidos', 'msResto', 'msProcesador', 'msTraduciendo', 'msSistema', 'msGrafica', 'msPantalla', 'msSonido', 'borrados', 'borradosJuntos', 'saltadas', 'dibujosSaltados', 'rehechas', 'ojos', 'vecesReloj', 'recolocadas'] as const
 
 /**
  * Neo Geo (v0.53.0): FinalBurn Neo lleva Select del mando de la consola de casa en L3 (el Select de
@@ -1443,6 +1443,8 @@ export class Nucleo {
       msLecturas: r(d('gl_msLecturas') / n),
       // Imágenes que el juego pide de vuelta, y cuáles (v0.200.0): cada una espera a la tarjeta gráfica
       ...(d('gl_lecturas') ? { lecturas: d('gl_lecturas'), leidas } : {}),
+      // Y las que ya no esperan (v0.221.0): la memoria de una imagen mirada con otro ancho o formato
+      ...(d('gl_recolocadas') ? { recolocadas: d('gl_recolocadas') } : {}),
       sinAcelerar: Math.round(d('gl_sinAcelerar') / n),
       sombreadores: d('gl_programas'),
       msSombreadores: Math.round(d('gl_msSombreadores')),
