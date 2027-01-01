@@ -16,7 +16,7 @@ import { EN_ORDENADOR } from './ordenador'
 import { useEffect, useRef } from 'react'
 import { MANDO, pulsadosMando } from '../emulador/botones'
 import { leerAjustes } from './ajustes'
-import { aceptaAbajo } from './mandoFisico'
+import { aceptaAbajo, anotarUltimoMando } from './mandoFisico'
 import { registrar } from './registro'
 import { mantenerEncendida } from './tele'
 import { ponerAyuda, ponerUso, usandoMando, type Ayuda } from './usoMando'
@@ -206,6 +206,7 @@ function escucharMandos(alPulsar: Pulsaciones, desplaza: () => HTMLElement | nul
     // Midiendo el retraso de la tele (v0.83.0) o configurando los botones, las pulsaciones son para eso
     if (document.querySelector('[data-prueba-mando]')) return
     if (dir || nuevos) {
+      anotarUltimoMando(mandos)
       alPulsar(nuevos, dir, ahora)
       ponerUso(true)
     }

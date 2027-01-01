@@ -29,7 +29,10 @@ jobs:
           go-version: '1.24'
           cache-dependency-path: windows/go.sum
       - run: npm ci
-      - run: npm run build && npm run build:ordenador
+      - run: npm run build && npm run build:ordenador && bash windows/sdl.sh
+      - name: SDL, con un mando imitado
+        if: always()
+        run: cd windows && go test -tags app -run TestSdl -v .
       - name: De punta a punta, con Edge
         run: npx playwright test -c playwright.ordenador.config.ts ordenador
         env:
@@ -40,6 +43,11 @@ jobs:
         env:
           CANAL: msedge
           REAL: '1'
+      - name: Ajustes de Ryubing y Eden
+        if: always()
+        shell: pwsh
+        timeout-minutes: 5
+        run: ./scripts/mirar_switch.ps1
       - uses: actions/upload-artifact@v4
         if: always()
         with:

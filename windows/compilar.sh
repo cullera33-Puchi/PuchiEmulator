@@ -7,6 +7,7 @@ SALIDA=$(mkdir -p "${1:-../dist/windows}" && cd "${1:-../dist/windows}" && pwd)
 export GOTOOLCHAIN=local
 VERSION=$(node -p "require('../package.json').version")
 (cd .. && npm run build:ordenador > /dev/null)
+bash sdl.sh
 gofmt -l . | { ! grep .; }
 go vet .
 GOOS=windows go vet -tags app .

@@ -24,7 +24,8 @@ func pulsarTecla(vk uint16) {
 	}
 }
 
-func traerApp()           {}
+func traerApp(bool)       {}
+func soltarApp()          {}
 func traerDelante(int)    {}
 func congelar(int, bool)  {}
 func pedirCierre(pid int) { syscall.Kill(pid, syscall.SIGTERM) }

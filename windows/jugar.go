@@ -80,6 +80,8 @@ type pedido struct {
 	Botones  Botones  `json:"botones"`
 	// Trucos puestos, como los guarda la app
 	Trucos []string `json:"trucos"`
+	// Mando: cómo llama el navegador al último que se ha tocado
+	Mando string `json:"mando"`
 }
 
 func (s *servidor) jugar(q pedido) error {
@@ -181,9 +183,10 @@ func (s *servidor) hacerJuego(q pedido, parar chan struct{}) error {
 		if otra == nil {
 			break
 		}
-		q.Imagen, q.Botones, q.Trucos, desde = otra.Imagen, otra.Botones, otra.Trucos, momento
+		q.Imagen, q.Botones, q.Trucos, q.Mando, desde = otra.Imagen, otra.Botones, otra.Trucos, otra.Mando, momento
 	}
-	traerApp()
+	dejarSdl()
+	traerApp(false)
 	apuntarDisco(e, j)
 	fin := time.Now()
 	ms := fin.Sub(inicio).Milliseconds()
@@ -216,6 +219,8 @@ func (s *servidor) hacerJuego(q pedido, parar chan struct{}) error {
 
 // abrirUnaVez abre el emulador y espera a que se cierre. Si es para abrirlo otra vez, da con qué y desde dónde
 func abrirUnaVez(e *Emulador, j *JuegoApp, ruta, desde string, q pedido) (*pedido, string, error) {
+	// Antes de elegir se mira cuáles hay, porque se puede haber conectado otro
+	q.Imagen.mando = elegirMando(q.Mando, mandosSdl(), ultimoXinput())
 	deImagen, err := ponerJuego(e, q.Imagen, q.Botones)
 	if err != nil {
 		return nil, "", err
@@ -227,6 +232,13 @@ func abrirUnaVez(e *Emulador, j *JuegoApp, ruta, desde string, q pedido) (*pedid
 	orden, err := ordenDe(e, j.Sistema, ruta, deImagen)
 	if err != nil {
 		return nil, "", err
+	}
+	anotar("Mando: %s", q.Imagen.mando)
+	if x := q.Imagen.mando.entorno(); x != nil {
+		if orden.Env == nil {
+			orden.Env = os.Environ()
+		}
+		orden.Env = append(orden.Env, x...)
 	}
 	if err := orden.Start(); err != nil {
 		return nil, "", fmt.Errorf("No se ha podido abrir %s: %v", e.Nombre, err)

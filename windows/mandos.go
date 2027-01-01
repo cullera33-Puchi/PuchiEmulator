@@ -150,11 +150,15 @@ func ficherosDelMando(e *Emulador) []string {
 		return []string{filepath.Join(e.Datos, "inis", "PCSX2.ini")}
 	case "dolphin":
 		return []string{filepath.Join(e.Datos, "Config", "GCPadNew.ini"), filepath.Join(e.Datos, "Config", "Hotkeys.ini"), filepath.Join(e.Datos, "Config", "WiimoteNew.ini")}
+	case "cemu":
+		return []string{filepath.Join(e.Datos, "controllerProfiles", "controller0.xml")}
+	case "rpcs3":
+		return []string{filepath.Join(e.Datos, "config", "input_configs", "global", "Default.yml")}
 	}
 	return nil
 }
 
-func ponerMando(e *Emulador, b Botones, wii bool) error {
+func ponerMando(e *Emulador, b Botones, m Imagen) error {
 	f := ficherosDelMando(e)
 	switch e.Clave {
 	case "pcsx2":
@@ -167,21 +171,34 @@ func ponerMando(e *Emulador, b Botones, wii bool) error {
 			return nil
 		}
 		pad, teclas := mandoPcsx2(b)
+		for _, l := range [][][2]string{pad, teclas} {
+			for i := range l {
+				l[i][1] = m.mando.pcsx2(l[i][1])
+			}
+		}
 		if err := escribir(f[0], []byte(seccionEntera(seccionEntera(string(t), "Pad1", pad), "Hotkeys", teclas))); err != nil {
 			return err
 		}
-		return cambiarIni(f[0], "InputSources", "XInput", "true")
+		si := "XInput"
+		if m.mando.Sdl {
+			si = "SDL"
+		}
+		return cambiarIni(f[0], "InputSources", si, "true")
 	case "dolphin":
 		pad, teclas := mandoDolphin(b)
-		if err := escribir(f[0], []byte(pad)); err != nil {
+		if err := escribir(f[0], []byte(m.mando.dolphin(pad))); err != nil {
 			return err
 		}
-		if wii {
-			if err := escribir(f[2], []byte(mandoWii())); err != nil {
+		if m.Wii {
+			if err := escribir(f[2], []byte(m.mando.dolphin(mandoWii()))); err != nil {
 				return err
 			}
 		}
-		return escribir(f[1], []byte(teclas))
+		return escribir(f[1], []byte(m.mando.dolphin(teclas)))
+	case "cemu":
+		return escribir(f[0], []byte(m.mando.cemu()))
+	case "rpcs3":
+		return escribir(f[0], []byte(m.mando.rpcs3()))
 	}
 	return nil
 }

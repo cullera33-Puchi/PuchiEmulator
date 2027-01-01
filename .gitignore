@@ -140,3 +140,4 @@ __pycache__/
 
 # La app que va dentro del programa de Windows: la hace «npm run build:ordenador»
 windows/app/
+windows/sdl/

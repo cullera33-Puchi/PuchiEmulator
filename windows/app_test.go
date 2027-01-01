@@ -549,7 +549,7 @@ func TestXbox(t *testing.T) {
 	bien(t, err)
 	o, err := ordenDe(e, "x360", `C:\Juego.iso`, a)
 	bien(t, err)
-	if x := strings.Join(o.Args[1:], " "); x != `--fullscreen=true --discord=false --draw_resolution_scale_x=3 --draw_resolution_scale_y=3 --postprocess_antialiasing=fxaa --postprocess_scaling_and_sharpening=fsr C:\Juego.iso` {
+	if x := strings.Join(o.Args[1:], " "); x != `--fullscreen=true --discord=false --draw_resolution_scale_x=3 --draw_resolution_scale_y=3 --postprocess_antialiasing=fxaa --postprocess_scaling_and_sharpening=fsr --hid=xinput C:\Juego.iso` {
 		t.Fatal(x)
 	}
 	volverImagen()
@@ -660,5 +660,46 @@ func TestPonerEmulador(t *testing.T) {
 	}
 	if sacarZip(hacer("b.zip", "../fuera.txt"), filepath.Join(d, "b")) == nil || hay(filepath.Join(d, "fuera.txt")) {
 		t.Fatal("nada sale de su carpeta")
+	}
+}
+
+func TestMando(t *testing.T) {
+	ps5 := Mando{Sdl: true, Nombre: "DualSense Wireless Controller", Guid: "0300aabb4c050000e60c000000006800", Vid: 0x54c, Pid: 0xce6}
+	ally := Mando{Sdl: true, Nombre: "Xbox 360 Controller", Vid: 0x45e, Pid: 0x28e}
+	hay := []Mando{ally, ps5}
+	for id, quiere := range map[string]string{
+		"DualSense Wireless Controller (STANDARD GAMEPAD Vendor: 054c Product: 0ce6)": "SDL DualSense Wireless Controller (054c:0ce6)",
+		"Xbox 360 Controller (XInput STANDARD GAMEPAD)":                               "XInput 1",
+		"": "SDL DualSense Wireless Controller (054c:0ce6)",
+	} {
+		if m := elegirMando(id, hay, 1); m.String() != quiere {
+			t.Fatal(id, m)
+		}
+	}
+	if m := elegirMando("", []Mando{ally}, -1); m.String() != "XInput 0" {
+		t.Fatal(m)
+	}
+	if x := ps5.entorno(); len(x) != 1 || x[0] != "SDL_GAMECONTROLLER_IGNORE_DEVICES_EXCEPT=0x054c/0x0ce6" || (Mando{}).entorno() != nil {
+		t.Fatal(x)
+	}
+	if x := ps5.pcsx2("XInput-0/Back & XInput-0/Y"); x != "SDL-0/Back & SDL-0/FaceNorth" {
+		t.Fatal(x)
+	}
+	if x := ps5.pcsx2("XInput-0/+LeftTrigger"); x != "SDL-0/+LeftTrigger" {
+		t.Fatal(x)
+	}
+	if x := (Mando{Indice: 2}).pcsx2("XInput-0/A"); x != "XInput-2/A" {
+		t.Fatal(x)
+	}
+	pad, _ := mandoDolphin(nil)
+	if x := ps5.dolphin(pad); !strings.Contains(x, "Device = SDL/0/DualSense Wireless Controller\r\n") || !strings.Contains(x, "Buttons/A = `Button S`") || strings.Contains(x, "XInput") {
+		t.Fatal(x)
+	}
+	// La A de la Wii U, a la derecha: el círculo
+	if x := ps5.cemu(); !strings.Contains(x, "<api>SDLController</api>") || !strings.Contains(x, "<uuid>0_"+ps5.Guid+"</uuid>") || !strings.Contains(x, "<mapping>1</mapping>\n\t\t\t\t<button>1</button>") || !strings.Contains(x, "<mapping>17</mapping>\n\t\t\t\t<button>39</button>") {
+		t.Fatal(x)
+	}
+	if x := ps5.rpcs3(); !strings.Contains(x, "Handler: SDL") || !strings.Contains(x, `Device: "DualSense Wireless Controller 1"`) || !strings.Contains(x, "Square: West") || strings.Contains(x, "XInput") {
+		t.Fatal(x)
 	}
 }

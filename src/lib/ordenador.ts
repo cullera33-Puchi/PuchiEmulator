@@ -8,7 +8,7 @@ import { codigoParaDolphin } from './codigosProgramas'
 import { importarCopia, prepararBiblioteca } from './copias'
 import type { Juego } from './almacen'
 import type { SesionJuego } from './estadisticas'
-import { repartoEntero } from './mandoFisico'
+import { repartoEntero, ultimoMando } from './mandoFisico'
 import { registrar } from './registro'
 import { nombreDesdeFichero, type Sistema } from './sistemas'
 import { APP_VERSION } from './version'
@@ -105,9 +105,9 @@ export const discoDe = (j: Juego) => pedir<{ serie: string; suma: string; textur
 export const packsDeTexturas = () => pedir<{ packs: { ruta: string; nombre: string; tam: number }[]; carpeta: string }>('packs')
 export const ponerPack = (j: Juego, ruta: string) => pedir('poner-pack', { juego: paraElPrograma(j), ruta })
 export const quitarPack = (j: Juego) => pedir('quitar-pack', { juego: paraElPrograma(j) })
-export const jugarAqui = async (j: Juego, elegida: '' | 'iphone' | 'windows' = '', soloBajar = false) => pedir('jugar', { juego: paraElPrograma(j), elegida, soloBajar, ...(await loElegido(j)) })
+export const jugarAqui = async (j: Juego, elegida: '' | 'iphone' | 'windows' = '', soloBajar = false) => pedir('jugar', { juego: paraElPrograma(j), elegida, soloBajar, mando: ultimoMando(), ...(await loElegido(j)) })
 /** Lo que se toca en el menú con el juego abierto. «reabrir»: con la imagen y los botones de ahora, en el mismo punto */
-export const enElJuego = async (j: Juego, que: 'seguir' | 'guardar' | 'cargar' | 'avance' | 'cerrar' | 'reabrir') => pedir('accion', { que, ...(await loElegido(j)) })
+export const enElJuego = async (j: Juego, que: 'seguir' | 'guardar' | 'cargar' | 'avance' | 'cerrar' | 'reabrir') => pedir('accion', { que, mando: ultimoMando(), ...(await loElegido(j)) })
 export const firmaElegido = async (j: Juego) => JSON.stringify(await loElegido(j))
 export const versionNueva = () => pedir<{ version: string; hay: boolean }>('version-nueva')
 /** Baja la versión nueva, la instala y abre la app otra vez */

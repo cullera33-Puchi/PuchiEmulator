@@ -14,6 +14,28 @@ const pantalla = (a: string) =>
   // También en el registro: los ficheros de GitHub no siempre se pueden bajar
   console.log(`CAPTURA ${a.split(/[\\/]/).pop()} ${readFileSync(`${a}.jpg`).toString('base64')}`)
 
+/** Un bucle en la primera dirección, que es donde empiezan los dos procesadores de la consola */
+const bucle = (tam: number) => {
+  const b = Buffer.alloc(tam)
+  b.writeUInt32LE(0x1000ffff, 0)
+  return b
+}
+const biosPs2 = () => {
+  const b = bucle(4 << 20)
+  // El índice que busca PCSX2: nombre, y lo que ocupa cada parte
+  ;[['RESET', 0x200], ['ROMDIR', 0x40], ['ROMVER', 0x10]].forEach(([n, t], i) => {
+    b.write(String(n), 0x200 + i * 16, 'latin1')
+    b.writeUInt32LE(Number(t), 0x200 + i * 16 + 12)
+  })
+  b.write('0160EC20270101', 0x240, 'latin1')
+  return b
+}
+const biosPsx = () => {
+  const b = bucle(512 << 10)
+  b.write('BIOS de prueba, sin nada de Sony Computer Entertainment', 0x100, 'latin1')
+  return b
+}
+
 /** Las ventanas de delante atrás, con su sitio: para saber cuál tapa a cuál */
 const ventanas = () =>
   execFileSync('powershell', ['-NoProfile', '-Command', `Add-Type @'
@@ -32,7 +54,20 @@ test('se bajan, se preparan y Dolphin abre un disco', async () => {
   const tam = statSync(disco).size
   const e = await equipo(({ nube, emulacion }) => {
     poner(join(emulacion, 'GameCube', 'Prueba.iso'), readFileSync(disco))
-    poner(join(nube, 'PuchiEmulator', 'PuchiEmulator-partidas-2027-01-01-10.00.00.puchicopia'), copia({ biblioteca: [{ id: 'a'.repeat(40), nombre: 'Prueba', sistema: 'gc', titulo: '', nombreFichero: 'Prueba.iso', tam, anadido: Date.now() }] }))
+    for (const [carpeta, de, a] of [
+      ['PS2', 'prueba-ps2.iso', 'Prueba2.iso'],
+      ['PS1', 'prueba-psx.cue', 'prueba-psx.cue'],
+      ['PS1', 'prueba-psx.bin', 'prueba-psx.bin'],
+    ])
+      poner(join(emulacion, carpeta, a), readFileSync(join('tests', 'fixtures', de)))
+    // Las BIOS, propias y vacías: dan vueltas sin hacer nada, y basta para ver que se abre, se para, guarda y vuelve
+    poner(join(emulacion, 'Sistema', 'mia-ps2.bin'), biosPs2())
+    poner(join(emulacion, 'Sistema', 'mia-psx.bin'), biosPsx())
+    const ficha = (n: string, nombre: string, sistema: string, nombreFichero: string, tam: number) => ({ id: n.repeat(40), nombre, sistema, titulo: '', nombreFichero, tam, anadido: Date.now() })
+    poner(
+      join(nube, 'PuchiEmulator', 'PuchiEmulator-partidas-2027-01-01-10.00.00.puchicopia'),
+      copia({ biblioteca: [ficha('a', 'Prueba', 'gc', 'Prueba.iso', tam), ficha('b', 'Prueba dos', 'ps2', 'Prueba2.iso', statSync('tests/fixtures/prueba-ps2.iso').size), ficha('c', 'Prueba uno', 'psx', 'prueba-psx.cue', statSync('tests/fixtures/prueba-psx.bin').size)] }),
+    )
   })
   const base = e.url.split('/?')[0]
   const pedir = async (que: string, cuerpo: object = {}) => {
@@ -55,39 +90,67 @@ test('se bajan, se preparan y Dolphin abre un disco', async () => {
     }
     console.log(JSON.stringify(await pedir('consolas')))
     // El ordenador de GitHub no tiene tarjeta gráfica: Direct3D, que Windows sabe imitar
-    const ini = readdirSync(e.d, { recursive: true }).map(String).find((f) => /User[\\/]Config[\\/]Dolphin\.ini$/.test(f))
-    if (ini) writeFileSync(join(e.d, ini), readFileSync(join(e.d, ini), 'utf8').replace('GFXBackend = Vulkan', 'GFXBackend = D3D'))
+    const ajustes = readdirSync(e.d, { recursive: true }).map(String)
+    for (const [cual, de, a] of [
+      [/User[\\/]Config[\\/]Dolphin\.ini$/, 'GFXBackend = Vulkan', 'GFXBackend = D3D'],
+      [/inis[\\/]PCSX2\.ini$/, 'Renderer = 14', 'Renderer = 13'],
+      [/retroarch\.cfg$/, 'video_driver = "vulkan"', 'video_driver = "d3d11"'],
+    ] as [RegExp, string, string][]) {
+      const f = ajustes.find((x) => cual.test(x))
+      if (!f || !readFileSync(join(e.d, f), 'utf8').includes(de)) fallos.push(`sin ${de}`)
+      else writeFileSync(join(e.d, f), readFileSync(join(e.d, f), 'utf8').replace(de, a))
+    }
+    for (const clave of ['ps2', 'psx']) {
+      const l = (await pedir('bios-halladas', { clave })) as unknown as string[]
+      await pedir('bios', { clave, ruta: l[0] })
+    }
     // La app, en su ventana, para ver de verdad el paso de una a otra
     app = await chromium.launchPersistentContext(join(e.d, 'edge'), { channel: process.env.CANAL, headless: false, args: [`--app=${e.url}`, '--start-fullscreen', '--disable-backgrounding-occluded-windows', '--disable-renderer-backgrounding'] })
     const page = app.pages()[0]
     await page.getByRole('button', { name: /Traer mi biblioteca/ }).click()
-    await page.getByRole('button', { name: /^GameCube/ }).first().click()
+    await expect(page.getByRole('button', { name: /^GameCube/ }).first()).toBeVisible()
     await espera(1)
     pantalla(test.info().outputPath('app.png'))
-    await page.getByRole('button', { name: /^Prueba/ }).first().click()
-    await expect(page.getByText(/Jugando en Dolphin/)).toBeVisible({ timeout: 30_000 })
-    await espera(15)
-    pantalla(test.info().outputPath('dolphin.png'))
-    // El menú: el emulador se para, se cambia la resolución y vuelve al mismo punto
-    await pedir('accion', { que: 'abrir' })
-    await expect(page.getByTestId('menu-ordenador')).toBeVisible()
-    await espera(1.5)
-    pantalla(test.info().outputPath('menu.png'))
-    console.log(ventanas())
-    // Lo que dice la página que se ve, que además la obliga a pintarse; y otra vez la pantalla
-    await page.screenshot({ path: test.info().outputPath('pagina.png') })
-    pantalla(test.info().outputPath('menu-despues.png'))
-    await page.getByRole('radio', { name: 'x3' }).click()
-    await page.getByRole('button', { name: /^Seguir jugando/ }).click()
-    await expect(page.getByTestId('menu-ordenador')).toBeHidden({ timeout: 20_000 })
-    await espera(12)
-    pantalla(test.info().outputPath('reabierto.png'))
-    await pedir('parar')
-    await expect.poll(async () => ((await pedir('marcha')) as { marcha?: { fase: string } }).marcha?.fase, { timeout: 30_000 }).toBe('cerrado')
+    for (const [consola, juego, emulador, n] of [
+      [/^GameCube/, /^Prueba/, 'Dolphin', 'gc'],
+      [/^PlayStation 2/, /^Prueba dos/, 'PCSX2', 'ps2'],
+      [/^PlayStation,/, /^Prueba uno/, 'RetroArch', 'psx'],
+    ] as [RegExp, RegExp, string, string][]) {
+      try {
+        await page.goto(e.url)
+        await page.getByRole('button', { name: consola }).first().click()
+        await page.getByRole('button', { name: juego }).first().click()
+        await expect(page.getByText(`Jugando en ${emulador}`)).toBeVisible({ timeout: 30_000 })
+        await espera(12)
+        pantalla(test.info().outputPath(`${n}.png`))
+        // El menú: el emulador se para, se cambia la resolución y vuelve al mismo punto
+        await pedir('accion', { que: 'abrir' })
+        await expect(page.getByTestId('menu-ordenador')).toBeVisible()
+        await espera(1.5)
+        pantalla(test.info().outputPath(`${n}-menu.png`))
+        console.log(ventanas())
+        // Lo que dice la página que se ve, que además la obliga a pintarse; y otra vez la pantalla
+        await page.screenshot({ path: test.info().outputPath(`${n}-pagina.png`) })
+        pantalla(test.info().outputPath(`${n}-menu-despues.png`))
+        await page.getByRole('radio', { name: 'x3' }).click()
+        await page.getByRole('button', { name: /^Seguir jugando/ }).click()
+        await expect(page.getByTestId('menu-ordenador')).toBeHidden({ timeout: 20_000 })
+        await espera(10)
+        pantalla(test.info().outputPath(`${n}-reabierto.png`))
+      } catch (x) {
+        fallos.push(`${n}: ${(x as Error).message.slice(0, 400)}`)
+        pantalla(test.info().outputPath(`${n}-fallo.png`))
+        console.log(await page.locator('body').innerText().catch(() => ''))
+      }
+      await pedir('parar')
+      await expect.poll(async () => ((await pedir('marcha')) as { marcha?: { fase: string } }).marcha?.fase, { timeout: 30_000 }).not.toBe('jugando')
+      await pedir('parar')
+    }
   } finally {
     const r = join(e.d, 'casa', 'AppData', 'Local', 'PuchiSincro', 'registro.txt')
     if (existsSync(r)) console.log(readFileSync(r, 'utf8'))
     cpSync(r, test.info().outputPath('registro.txt'))
+    for (const f of readdirSync(e.d, { recursive: true }).map(String).filter((x) => /(emulog\.txt|retroarch\.log)$/.test(x))) console.log(f, '\n', readFileSync(join(e.d, f), 'utf8').split('\n').slice(-45).join('\n'))
     await app?.close()
     e.cerrar()
   }

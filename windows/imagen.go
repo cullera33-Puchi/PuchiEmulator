@@ -25,6 +25,8 @@ type Imagen struct {
 	Texturas bool `json:"texturas,omitempty"`
 	// De los trucos: los ficheros que se escriben
 	deTrucos []ficheroDeJuego
+	// El mando con el que se juega
+	mando Mando
 }
 
 // cambioIni: una clave de un fichero de ajustes. Crudo, sin secciones, como los de RetroArch
@@ -165,12 +167,20 @@ func ponerJuego(e *Emulador, m Imagen, b Botones) ([]string, error) {
 		args = []string{"--config", f}
 	case "xenia":
 		args = argsXenia(m)
+		if m.mando.Sdl {
+			args = append(args, "--hid=sdl")
+		} else {
+			args = append(args, "--hid=xinput")
+		}
 	case "pcsx2":
 		cambios = append(cambiosPcsx2(e, m), cambioIni{filepath.Join(e.Datos, "inis", "PCSX2.ini"), "UI", "PauseOnFocusLoss", "true"})
 	case "retroarch":
 		// Se para al perder el foco y escucha las órdenes del menú en su puerto
 		f := filepath.Join(e.Datos, "retroarch.cfg")
 		cambios = append(cambiosSwan(e, m), cambioIni{f, "", "pause_nonactive", `"true"`}, cambioIni{f, "", "network_cmd_enable", `"true"`}, cambioIni{f, "", "network_cmd_port", `"` + puertoRetro + `"`}, cambioIni{f, "", "input_menu_toggle_btn", `"nul"`})
+		for _, x := range m.mando.retroarch() {
+			cambios = append(cambios, cambioIni{f, "", x[0], `"` + x[1] + `"`})
+		}
 	}
 	if len(m.deTrucos) > 0 {
 		switch e.Clave {
@@ -216,7 +226,7 @@ func ponerJuego(e *Emulador, m Imagen, b Botones) ([]string, error) {
 	if err := guardarJSON(sinVolver, antes); err != nil {
 		return nil, err
 	}
-	if err := ponerMando(e, b, m.Wii); err != nil {
+	if err := ponerMando(e, b, m); err != nil {
 		volverImagen()
 		return nil, errors.Join(errors.New("No se han podido poner los botones."), err)
 	}

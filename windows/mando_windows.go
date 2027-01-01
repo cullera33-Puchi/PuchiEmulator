@@ -1,0 +1,250 @@
+//go:build windows && app
+
+package main
+
+import (
+	"fmt"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"runtime"
+	"sync"
+	"time"
+	"unsafe"
+
+	"golang.org/x/sys/windows"
+)
+
+// SDL va dentro del programa, con la app. Todas sus llamadas salen del mismo hilo, que solo trabaja mientras hay un juego
+var sdl struct {
+	sync.Mutex
+	dll *windows.DLL
+	// piden: lo que se quiere del hilo
+	piden   chan chan []Mando
+	parar   chan struct{}
+	botones uint32
+}
+
+// abrirSdl deja la biblioteca en la carpeta del programa. Otra versión, otro nombre: la de antes puede estar en uso
+func abrirSdl() (*windows.DLL, error) {
+	b, err := fs.ReadFile(dentro, "app/SDL3.dll")
+	if err != nil {
+		return nil, err
+	}
+	r := filepath.Join(carpetaPropia(), fmt.Sprintf("SDL3-%s.dll", version))
+	if i, err := os.Stat(r); err != nil || i.Size() != int64(len(b)) {
+		if err := escribir(r, b); err != nil {
+			return nil, err
+		}
+	}
+	return windows.LoadDLL(r)
+}
+
+// ajeno: una dirección de la memoria de SDL, que Go no mueve
+func ajeno(p uintptr) unsafe.Pointer { return *(*unsafe.Pointer)(unsafe.Pointer(&p)) }
+
+// atado: la tabla de SDL de un mando (SDL_GamepadBinding, ocho números de 32 bits)
+func atado(u func(string, ...uintptr) uintptr, g uintptr) map[string]string {
+	var n int32
+	p := u("SDL_GetGamepadBindings", g, uintptr(unsafe.Pointer(&n)))
+	if p == 0 {
+		return nil
+	}
+	defer u("SDL_free", p)
+	r := map[string]string{}
+	for _, b := range unsafe.Slice((**[8]int32)(ajeno(p)), int(n)) {
+		// 1, un botón; 2, un eje; 3, la cruceta de los mandos que la tienen aparte
+		que := ""
+		switch b[0] {
+		case 1:
+			que = fmt.Sprintf("button:%d", b[1])
+		case 2:
+			que = fmt.Sprintf("axis:%d", b[1])
+		case 3:
+			que = fmt.Sprintf("hat:%d,direction:%s", b[1], map[int32]string{1: "up", 2: "right", 4: "down", 8: "left"}[b[2]])
+		}
+		k := ""
+		if b[4] == 1 {
+			k = fmt.Sprintf("b%d", b[5])
+		} else if b[4] == 2 {
+			k = fmt.Sprintf("a%d", b[5])
+		}
+		if que != "" && k != "" && r[k] == "" {
+			r[k] = que
+		}
+	}
+	return r
+}
+
+func hiloSdl(d *windows.DLL, piden chan chan []Mando, parar chan struct{}) {
+	runtime.LockOSThread()
+	// El hilo no se devuelve: se acaba con la función, y con él lo que SDL haya dejado en él
+	u := func(f string, a ...uintptr) uintptr {
+		p, err := d.FindProc(f)
+		if err != nil {
+			return 0
+		}
+		r, _, _ := p.Call(a...)
+		return r
+	}
+	texto := func(s string) uintptr { p, _ := windows.BytePtrFromString(s); return uintptr(unsafe.Pointer(p)) }
+	for k, v := range map[string]string{
+		// Con el juego delante, este programa está detrás
+		"SDL_JOYSTICK_ALLOW_BACKGROUND_EVENTS": "1", "SDL_JOYSTICK_THREAD": "1",
+		// Solo se mira: nada de cambiar el modo del mando, que es cosa del emulador
+		"SDL_JOYSTICK_ENHANCED_REPORTS": "0",
+	} {
+		u("SDL_SetHint", texto(k), texto(v))
+	}
+	const gamepad = 0x2000
+	u("SDL_Init", gamepad)
+	defer u("SDL_Quit")
+	abiertos := map[uint32]uintptr{}
+	lista := func() []Mando {
+		var n int32
+		p := u("SDL_GetGamepads", uintptr(unsafe.Pointer(&n)))
+		if p == 0 {
+			return nil
+		}
+		defer u("SDL_free", p)
+		r := []Mando{}
+		siguen := map[uint32]bool{}
+		for _, id := range unsafe.Slice((*uint32)(ajeno(p)), int(n)) {
+			var g [16]byte
+			u("SDL_GetGamepadGUIDForID", uintptr(unsafe.Pointer(&g)), uintptr(id))
+			m := Mando{Sdl: true, Guid: fmt.Sprintf("%x", g), Vid: int(uint16(u("SDL_GetGamepadVendorForID", uintptr(id)))), Pid: int(uint16(u("SDL_GetGamepadProductForID", uintptr(id))))}
+			if s := u("SDL_GetGamepadNameForID", uintptr(id)); s != 0 {
+				m.Nombre = windows.BytePtrToString((*byte)(ajeno(s)))
+			}
+			r = append(r, m)
+			siguen[id] = true
+			g1 := abiertos[id]
+			if g1 == 0 {
+				if g1 = u("SDL_OpenGamepad", uintptr(id)); g1 == 0 {
+					continue
+				}
+				// Los de Xbox ya se leen por XInput
+				if !m.deXbox() {
+					abiertos[id] = g1
+				}
+			}
+			r[len(r)-1].Atado = atado(u, g1)
+			if abiertos[id] == 0 {
+				u("SDL_CloseGamepad", g1)
+			}
+		}
+		for id, g := range abiertos {
+			if !siguen[id] {
+				u("SDL_CloseGamepad", g)
+				delete(abiertos, id)
+			}
+		}
+		return r
+	}
+	// De los números de SDL a los de la app
+	de := [15]int{0, 1, 2, 3, 8, -1, 9, 10, 11, 4, 5, 12, 13, 14, 15}
+	toca := time.NewTicker(25 * time.Millisecond)
+	defer toca.Stop()
+	for i := 0; ; i++ {
+		select {
+		case <-parar:
+			for _, g := range abiertos {
+				u("SDL_CloseGamepad", g)
+			}
+			return
+		case r := <-piden:
+			u("SDL_UpdateGamepads")
+			r <- lista()
+		case <-toca.C:
+			u("SDL_UpdateGamepads")
+			// Uno que se conecte a media partida
+			if i%80 == 79 {
+				lista()
+			}
+			var b uint32
+			for _, g := range abiertos {
+				for k, n := range de {
+					if n >= 0 && byte(u("SDL_GetGamepadButton", g, uintptr(k))) != 0 {
+						b |= 1 << n
+					}
+				}
+				for k, n := range map[uintptr]int{4: 6, 5: 7} {
+					if int16(u("SDL_GetGamepadAxis", g, k)) > 16000 {
+						b |= 1 << n
+					}
+				}
+			}
+			sdl.Lock()
+			sdl.botones = b
+			sdl.Unlock()
+		}
+	}
+}
+
+// mandosSdl: los que hay conectados. A partir de aquí se leen sus botones, hasta dejarSdl
+func mandosSdl() []Mando {
+	sdl.Lock()
+	if sdl.parar == nil {
+		if sdl.dll == nil {
+			d, err := abrirSdl()
+			if err != nil {
+				sdl.Unlock()
+				anotar("Sin SDL: %v", err)
+				return nil
+			}
+			sdl.dll = d
+		}
+		sdl.piden, sdl.parar = make(chan chan []Mando), make(chan struct{})
+		go hiloSdl(sdl.dll, sdl.piden, sdl.parar)
+	}
+	piden := sdl.piden
+	sdl.Unlock()
+	r := make(chan []Mando, 1)
+	select {
+	case piden <- r:
+	case <-time.After(5 * time.Second):
+		anotar("SDL no contesta")
+		return nil
+	}
+	return <-r
+}
+
+func botonesSdl() uint32 {
+	sdl.Lock()
+	defer sdl.Unlock()
+	return sdl.botones
+}
+
+func dejarSdl() {
+	sdl.Lock()
+	defer sdl.Unlock()
+	if sdl.parar != nil {
+		close(sdl.parar)
+		sdl.parar, sdl.piden, sdl.botones = nil, nil, 0
+	}
+}
+
+// ultimoXinput: de los mandos de Xbox, el que tiene algo pulsado ahora; si no, el primero que haya, o -1
+func ultimoXinput() int {
+	r := -1
+	if pLee.Find() != nil {
+		return r
+	}
+	for i := uintptr(0); i < 4; i++ {
+		var e struct {
+			paquete uint32
+			botones uint16
+			resto   [10]byte
+		}
+		if x, _, _ := pLee.Call(i, uintptr(unsafe.Pointer(&e))); x != 0 {
+			continue
+		}
+		if e.botones != 0 {
+			return int(i)
+		}
+		if r < 0 {
+			r = int(i)
+		}
+	}
+	return r
+}

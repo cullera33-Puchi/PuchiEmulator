@@ -19,7 +19,7 @@ var (
 // botonesDelMando: de todos los mandos, con los números de la app
 func botonesDelMando() uint32 {
 	if pLee.Find() != nil {
-		return 0
+		return botonesSdl()
 	}
 	// Del bit de XInput al botón de la app
 	de := [16]int{12, 13, 14, 15, 9, 8, 10, 11, 4, 5, -1, -1, 0, 1, 2, 3}
@@ -46,7 +46,7 @@ func botonesDelMando() uint32 {
 			r |= 1 << 7
 		}
 	}
-	return r
+	return r | botonesSdl()
 }
 
 // ventanas que se ven, con su programa
@@ -102,7 +102,9 @@ func delante(h uintptr) {
 	}
 }
 
-func traerApp() {
+// traerApp pone la app delante. Con el menú del juego va además por encima de todo: la ventana de un emulador a pantalla completa se
+// queda arriba aunque la app tenga el foco, y solo se vería negro
+func traerApp(encima bool) {
 	var h uintptr
 	ventanas(func(x uintptr, _ uint32, _ int) {
 		if textoDe(x, "GetClassNameW") == "Chrome_WidgetWin_1" && textoDe(x, "GetWindowTextW") == "PuchiEmulator" {
@@ -111,8 +113,28 @@ func traerApp() {
 	})
 	if h == 0 {
 		anotar("No encuentro la ventana de la app")
+		return
 	}
 	delante(h)
+	ponerEncima(h, encima)
+}
+
+// ponerEncima: o deja de estarlo. Sin moverla, sin cambiar su tamaño y sin quitar el foco a nadie
+func ponerEncima(h uintptr, si bool) {
+	donde := ^uintptr(1) // HWND_NOTOPMOST
+	if si {
+		donde = ^uintptr(0) // HWND_TOPMOST
+	}
+	dUser.NewProc("SetWindowPos").Call(h, donde, 0, 0, 0, 0, 0x1|0x2|0x10)
+}
+
+// soltarApp: la app, otra vez como cualquier ventana, para que el juego se vea
+func soltarApp() {
+	ventanas(func(x uintptr, _ uint32, _ int) {
+		if textoDe(x, "GetClassNameW") == "Chrome_WidgetWin_1" && textoDe(x, "GetWindowTextW") == "PuchiEmulator" {
+			ponerEncima(x, false)
+		}
+	})
 }
 
 func hayVentana(pid int) bool { return ventanaDe(pid) != 0 }

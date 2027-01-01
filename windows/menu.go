@@ -95,7 +95,7 @@ func abrirMenu() {
 		return
 	}
 	cambiar(func(m *Marcha) { m.Menu = true })
-	traerApp()
+	traerApp(true)
 	if sinPausa(e) {
 		// Los que no se paran solos
 		congelar(pid, true)
@@ -112,6 +112,7 @@ func volverAlJuego() {
 		if sinPausa(e) {
 			congelar(pid, false)
 		}
+		soltarApp()
 		traerDelante(pid)
 	}
 	cambiar(func(m *Marcha) { m.Menu = false })

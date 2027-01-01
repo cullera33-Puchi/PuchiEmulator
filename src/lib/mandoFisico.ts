@@ -250,6 +250,14 @@ export function mandoConectado(): string | undefined {
   }
 }
 
+let ultimo = ''
+/** Con varios conectados, el que se está usando: en el ordenador, el juego se abre con ese (v0.225.0) */
+export function anotarUltimoMando(mandos: readonly (Gamepad | null)[]): void {
+  const m = mandos.find((m) => m?.buttons.some((b) => b.pressed) || m?.axes.some((a) => Math.abs(a) > 0.5))
+  if (m) ultimo = m.id
+}
+export const ultimoMando = () => ultimo
+
 /** Guarda qué mando se ha conectado, para que sus ajustes valgan la próxima vez antes de pulsar nada */
 export function anotarModelo(id = mandoConectado()): void {
   const fisico = leerAjustes().mandoFisico
