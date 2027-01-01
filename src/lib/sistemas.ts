@@ -142,7 +142,7 @@ export const SISTEMAS: Record<Sistema, InfoSistema> = {
   wii: { nombre: 'Wii', corto: 'Wii', nucleo: 'dolphin', extension: 'iso', hombros: true, cuatroBotones: true, rebobinado: false, tactil: false, color: '#6FA8C7', soloOrdenador: true },
   wiiu: { nombre: 'Wii U', corto: 'Wii U', nucleo: 'dolphin', extension: 'iso', hombros: true, cuatroBotones: true, rebobinado: false, tactil: false, color: '#0E7C9B', soloOrdenador: true },
   x360: { nombre: 'Xbox 360', corto: 'X360', nucleo: 'dolphin', extension: 'iso', hombros: true, cuatroBotones: true, rebobinado: false, tactil: false, color: '#4E8A2E', soloOrdenador: true },
-  ps3: { nombre: 'PlayStation 3', corto: 'PS3', nucleo: 'dolphin', extension: 'iso', hombros: true, cuatroBotones: true, rebobinado: false, tactil: false, color: '#26282E', soloOrdenador: true },
+  ps3: { nombre: 'PlayStation 3', corto: 'PS3', nucleo: 'dolphin', extension: 'iso', hombros: true, cuatroBotones: true, rebobinado: false, tactil: false, color: '#26282E', soloOrdenador: true, etiquetas: { A: '○', B: '✕', X: '△', Y: '□' } },
   switch: { nombre: 'Nintendo Switch', corto: 'Switch', nucleo: 'dolphin', extension: 'iso', hombros: true, cuatroBotones: true, rebobinado: false, tactil: false, color: '#C4352B', soloOrdenador: true },
   psp: { nombre: 'PSP', corto: 'PSP', nucleo: 'ppsspp', extension: 'iso', hombros: true, cuatroBotones: true, rebobinado: false, tactil: false, color: '#17181C', psp: true, relojHilo: true, etiquetas: { A: '○', B: '✕', X: '△', Y: '□' } },
   // PS Vita (v0.94.0), con Vita3K: sin rebobinado ni estados y con el reloj del hilo. Los botones, como en la PSP

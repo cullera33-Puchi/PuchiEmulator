@@ -151,7 +151,9 @@ func ficherosDelMando(e *Emulador) []string {
 	case "dolphin":
 		return []string{filepath.Join(e.Datos, "Config", "GCPadNew.ini"), filepath.Join(e.Datos, "Config", "Hotkeys.ini"), filepath.Join(e.Datos, "Config", "WiimoteNew.ini")}
 	case "cemu":
-		return []string{filepath.Join(e.Datos, "controllerProfiles", "controller0.xml")}
+		return []string{filepath.Join(e.Datos, "controllerProfiles", "controller0.xml"), filepath.Join(e.Datos, "settings.xml")}
+	case "ryujinx":
+		return []string{filepath.Join(e.Datos, "Config.json")}
 	case "rpcs3":
 		return []string{filepath.Join(e.Datos, "config", "input_configs", "global", "Default.yml")}
 	}
@@ -196,9 +198,38 @@ func ponerMando(e *Emulador, b Botones, m Imagen) error {
 		}
 		return escribir(f[1], []byte(m.mando.dolphin(teclas)))
 	case "cemu":
-		return escribir(f[0], []byte(m.mando.cemu()))
+		if m.Escala > 1 {
+			t, err := leerSiHay(f[1])
+			if err == nil && len(t) == 0 {
+				t = []byte(ajustesCemu)
+			}
+			n := ""
+			if err == nil {
+				n, err = resolucionCemu(e, string(t), m.Escala)
+			}
+			if err == nil {
+				err = escribir(f[1], []byte(n))
+			}
+			if err != nil {
+				// Se juega como siempre, y se dice
+				anotar("Resolución de la Wii U sin poner: %v", err)
+				cambiar(func(m *Marcha) {
+					m.Avisos = append(m.Avisos, "No se ha podido subir la resolución: hace falta Internet la primera vez.")
+				})
+			}
+		}
+		return escribir(f[0], []byte(m.mando.cemu(b)))
+	case "ryujinx":
+		t, err := leerSiHay(f[0])
+		if err == nil {
+			t, err = ajustesRyubing(t, b, m)
+		}
+		if err != nil {
+			return err
+		}
+		return escribir(f[0], t)
 	case "rpcs3":
-		return escribir(f[0], []byte(m.mando.rpcs3()))
+		return escribir(f[0], []byte(m.mando.rpcs3(b)))
 	}
 	return nil
 }

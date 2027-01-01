@@ -59,7 +59,7 @@ func juegosNuevos(c *Config, tengo []JuegoApp) []Nuevo {
 					return nil
 				}
 				// Las actualizaciones y los contenidos de un juego van en la suya: no son otro
-				if s == "switch" && strings.Contains(strings.ToLower(filepath.ToSlash(p)), "/actualizaciones/") {
+				if (s == "switch" || s == "ps3") && strings.Contains(strings.ToLower(filepath.ToSlash(p)), "/actualizaciones/") {
 					return nil
 				}
 				// Fuera de su carpeta, solo si el disco lo dice
@@ -81,11 +81,17 @@ func juegosNuevos(c *Config, tengo []JuegoApp) []Nuevo {
 					continue
 				}
 				_, serie := discoDe(p)
+				if s == "ps3" && x == ".pkg" {
+					// Los de un juego en disco son sus actualizaciones
+					if serie = seriePkg(p); serie == "" || serie[0] == 'B' {
+						continue
+					}
+				}
 				r = append(r, Nuevo{Ruta: p, Nombre: filepath.Base(p), Sistema: s, Tam: pesoDe(p), Serie: serie})
 			}
 		}
 	}
-	for _, x := range carpetasPs3(c) {
+	for _, x := range carpetasDeJuegos(c) {
 		if !usados[strings.ToLower(x.Ruta)] {
 			r = append(r, x)
 		}
@@ -117,7 +123,7 @@ func identificar(ruta string) (string, error) {
 
 func datosDe(ruta string, hondo int) ([]string, error) {
 	if esCarpeta(ruta) {
-		return []string{filepath.Join(ruta, "PS3_GAME", "PARAM.SFO"), filepath.Join(ruta, "PS3_GAME", "USRDIR", "EBOOT.BIN")}, nil
+		return datosDeCarpeta(ruta), nil
 	}
 	x := strings.ToLower(filepath.Ext(ruta))
 	if (x != ".cue" && x != ".m3u") || hondo > 1 {

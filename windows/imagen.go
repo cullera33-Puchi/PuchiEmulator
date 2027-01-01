@@ -19,12 +19,18 @@ type Imagen struct {
 	Mejora string `json:"mejora,omitempty"`
 	// Panoramico: «no», «juego» (el juego ya lo da) o «forzado» (el emulador enseña más escena)
 	Panoramico string `json:"panoramico,omitempty"`
+	// Consola, en la Switch: «portatil» o «tele», que dibuja a más puntos y gasta más
+	Consola string `json:"consola,omitempty"`
+	// Emulador, si el juego se abre con otro que el de siempre de su consola: «eden», en la Switch
+	Emulador string `json:"emulador,omitempty"`
 	// Wii: el juego es de Wii y lleva su mando y el idioma de la consola
 	Wii bool `json:"-"`
 	// Texturas: con su pack en HD, si lo tiene
 	Texturas bool `json:"texturas,omitempty"`
 	// De los trucos: los ficheros que se escriben
 	deTrucos []ficheroDeJuego
+	// extras: la carpeta de actualizaciones de la Switch
+	extras string
 	// El mando con el que se juega
 	mando Mando
 }
@@ -172,12 +178,14 @@ func ponerJuego(e *Emulador, m Imagen, b Botones) ([]string, error) {
 		} else {
 			args = append(args, "--hid=xinput")
 		}
+	case "eden":
+		cambios = cambiosEden(e, b, m)
 	case "pcsx2":
 		cambios = append(cambiosPcsx2(e, m), cambioIni{filepath.Join(e.Datos, "inis", "PCSX2.ini"), "UI", "PauseOnFocusLoss", "true"})
 	case "retroarch":
 		// Se para al perder el foco y escucha las órdenes del menú en su puerto
 		f := filepath.Join(e.Datos, "retroarch.cfg")
-		cambios = append(cambiosSwan(e, m), cambioIni{f, "", "pause_nonactive", `"true"`}, cambioIni{f, "", "network_cmd_enable", `"true"`}, cambioIni{f, "", "network_cmd_port", `"` + puertoRetro + `"`}, cambioIni{f, "", "input_menu_toggle_btn", `"nul"`})
+		cambios = append(cambiosSwan(e, m), cambioIni{f, "", "pause_nonactive", `"true"`}, cambioIni{f, "", "network_cmd_enable", `"true"`}, cambioIni{f, "", "network_cmd_port", `"` + puertoRetro + `"`}, cambioIni{f, "", "input_menu_toggle_btn", `"nul"`}, cambioIni{f, "", "state_slot", `"0"`}, cambioIni{f, "", "savestate_auto_index", `"false"`})
 		for _, x := range m.mando.retroarch() {
 			cambios = append(cambios, cambioIni{f, "", x[0], `"` + x[1] + `"`})
 		}

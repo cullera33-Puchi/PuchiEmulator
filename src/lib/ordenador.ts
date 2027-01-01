@@ -46,6 +46,8 @@ export interface ConsolaOrdenador {
   listo: boolean
   falta?: 'emulador' | 'nucleo' | 'tarjeta' | 'bios'
   clave?: string
+  /** El segundo emulador de la consola, que se elige por juego */
+  otro?: 'eden'
 }
 export interface Equipo {
   consolas: ConsolaOrdenador[]
@@ -61,6 +63,10 @@ export interface ImagenOrdenador {
   escala?: 1 | 2 | 3 | 4
   mejora?: 'no' | 'bordes' | 'nitida'
   panoramico?: 'no' | 'juego' | 'forzado'
+  /** Switch: como en la mano o como en la tele, que dibuja a más puntos */
+  consola?: 'portatil' | 'tele'
+  /** Switch: con Eden en lugar de Ryubing */
+  emulador?: 'eden'
   /** Con su pack de texturas en HD */
   texturas?: boolean
 }
@@ -133,10 +139,13 @@ export async function anadirNuevo(n: JuegoNuevo): Promise<void> {
   await guardarJuego({ id, nombre: n.titulo || nombreDesdeFichero(n.nombre), sistema: n.sistema, titulo: '', nombreFichero: n.nombre, tam: n.tam, anadido: Date.now(), enNube: { fecha: Date.now() }, ...(n.serie ? { serie: n.serie } : {}) })
 }
 
-export const ponerEmulador = (sistema: Sistema) => pedir('poner', { clave: sistema })
+export const ponerEmulador = (sistema: Sistema | 'eden') => pedir('poner', { clave: sistema })
 /** Las BIOS que ha encontrado el programa en las carpetas de juegos y en iCloud */
 export const biosHalladas = (sistema: Sistema) => pedir<string[]>('bios-halladas', { clave: sistema })
 export const ponerBios = (sistema: Sistema, ruta: string) => pedir('bios', { clave: sistema, ruta })
+/** Las partidas de un juego que se guardaron al cerrarlo, de la más nueva a la más vieja */
+export const partidasAnteriores = (j: Juego) => pedir<{ nombre: string; fecha: number; tam: number }[]>('anteriores', { juego: paraElPrograma(j) })
+export const volverAPartida = (j: Juego, nombre: string) => pedir('volver-partida', { juego: paraElPrograma(j), nombre })
 /** Lo que hay en una carpeta, para elegir una sin la ventana de Windows. Sin ruta, las unidades y los sitios habituales */
 export const verCarpeta = (ruta: string) => pedir<{ ruta: string; arriba: string; carpetas: { nombre: string; ruta: string }[] }>('ver-carpeta', { ruta })
 export const usarCarpeta = (clave: 'icloud' | 'juegos', ruta: string) => pedir('usar-carpeta', { clave, ruta })

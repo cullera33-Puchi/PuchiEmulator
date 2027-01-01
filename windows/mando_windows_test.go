@@ -39,4 +39,6 @@ func TestSdl(t *testing.T) {
 		t.Fatal("sin la tabla", x)
 	}
 	dejarSdl()
+	time.Sleep(200 * time.Millisecond)
+	d.Release()
 }

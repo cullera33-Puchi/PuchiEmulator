@@ -36,7 +36,9 @@ import {
   llevarBiblioteca,
   pararJuego,
   pedirSincro,
+  partidasAnteriores,
   ponerBios,
+  volverAPartida,
   ponerEmulador,
   prepararEnvio,
   sitiosDe,
@@ -359,28 +361,43 @@ async function enviarRegistro(j?: Juego, todo = false): Promise<string> {
 /* ---- En las opciones de un juego ---- */
 
 export function OpcionesEnOrdenador({ juego, alBajar }: { juego: Juego; alBajar: () => void }) {
-  const { avisar } = useInterfaz()
+  const { avisar, confirmar, elegir } = useInterfaz()
   const sitio = useSitio(juego.id)
   const [ocupado, setOcupado] = useState(false)
   if (!DEL_ORDENADOR.includes(juego.sistema)) return null
   const hacer = (f: () => Promise<string>) => {
     setOcupado(true)
     void f()
-      .then(avisar, (e: Error) => avisar(e.message))
+      .then((t) => t && avisar(t), (e: Error) => avisar(e.message))
       .finally(() => {
         setOcupado(false)
         void mirarSitios()
       })
   }
+  const anteriores = async () => {
+    const l = await partidasAnteriores(juego)
+    if (!l.length) return 'Aún no hay ninguna: se guarda una al cerrar el juego, si ha guardado la partida'
+    const cuando = (f: number) => new Date(f).toLocaleString('es-ES', { weekday: 'short', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })
+    const i = await elegir({ titulo: 'Partidas anteriores', opciones: l.map((p, n) => `${cuando(p.fecha)}${n ? '' : ', la última'}`) })
+    if (i === null || i < 0) return ''
+    if (!(await confirmar({ titulo: `¿Volver a la del ${cuando(l[i].fecha)}?`, mensaje: 'La partida de ahora se guarda antes en esta misma lista.', aceptar: 'Volver' }))) return ''
+    await volverAPartida(juego, l[i].nombre)
+    return 'Partida puesta. La de antes queda la primera de la lista'
+  }
   return (
     <>
-      {juego.sistema !== 'wiiu' && juego.sistema !== 'switch' && <ImagenEnOrdenador juego={juego} />}
+      <ImagenEnOrdenador juego={juego} />
       <ExtrasDelJuego juego={juego} />
       <p className="cabecera-grupo mt-5">Mando</p>
-      {juego.sistema === 'x360' || juego.sistema === 'ps3' || juego.sistema === 'switch' ? (
+      {juego.sistema === 'x360' ? (
         <p className="pie-grupo">Cada botón en su sitio. Select con Start, el menú. Sin guardados rápidos: guarda dentro del juego.</p>
-      ) : juego.sistema === 'wiiu' ? (
-        <p className="pie-grupo">Cada botón en su sitio, como en el mando de la Wii U. Select con Start, el menú. Sin guardados rápidos: guarda dentro del juego. Los botones y la imagen se cambian en Cemu. Lo que pida tocar la pantalla del mando, pendiente.</p>
+      ) : SIN_RAPIDOS.includes(juego.sistema) ? (
+        <>
+          <div className="lista">
+            <BotonesMando id={juego.id} sistema={juego.sistema} />
+          </div>
+          <p className="pie-grupo">Select con Start, el menú. Sin guardados rápidos: guarda dentro del juego.{juego.sistema === 'wiiu' ? ' Lo que pida tocar la pantalla del mando, pendiente.' : ''}</p>
+        </>
       ) : juego.sistema === 'wii' ? (
         <p className="pie-grupo">Con mando normal: el juego lo ve como el mando clásico de la Wii y como el de GameCube. Los que piden apuntar o mover el mando, pendientes. {ATAJOS}</p>
       ) : (
@@ -406,10 +423,15 @@ export function OpcionesEnOrdenador({ juego, alBajar }: { juego: Juego; alBajar:
         )}
         {!sitio && <p className="fila text-zinc-500">No está en la carpeta de juegos ni en iCloud Drive</p>}
         <div className="separador" />
+        <button className="fila text-acento disabled:opacity-40 dark:text-acento-oscuro" disabled={ocupado} onClick={() => hacer(anteriores)}>
+          Partidas anteriores
+        </button>
+        <div className="separador" />
         <button className="fila text-acento disabled:opacity-40 dark:text-acento-oscuro" disabled={ocupado} onClick={() => hacer(() => enviarRegistro(juego, true))}>
           Enviar registro, guardados y capturas
         </button>
       </div>
+      <p className="pie-grupo">Al cerrar el juego se guarda en iCloud una copia de su partida, hasta quince. «Partidas anteriores» vuelve a una de ellas sin tocar las de los demás juegos.</p>
       <p className="pie-grupo">Para estudiar un problema: junta el registro, los guardados rápidos y las capturas de hoy de este juego y los deja en iCloud, para adjuntarlos en el chat desde el iPhone. En PlayStation 2, un fotograma se captura con Select e Y mientras juegas.</p>
     </>
   )
@@ -521,9 +543,21 @@ function ImagenEnOrdenador({ juego, enElJuego }: { juego: Juego; enElJuego?: boo
       <p className="cabecera-grupo mt-5">Imagen</p>
       <div className="lista" data-testid="imagen-ordenador">
         {fila('Resolución', String(suya.escala ?? 'auto'), [['auto', 'Auto'], ['1', 'x1'], ['2', 'x2'], ['3', 'x3'], ['4', 'x4']], (v) => poner({ escala: v === 'auto' ? undefined : (Number(v) as ImagenOrdenador['escala']) }))}
-        <div className="separador" />
-        {fila('Mejorar imagen', suya.mejora ?? 'auto', [['auto', 'Auto'], ['no', 'No'], ['bordes', 'Bordes'], ['nitida', 'Nítida']], (v) => poner({ mejora: v === 'auto' ? undefined : (v as ImagenOrdenador['mejora']) }))}
-        {juego.sistema !== 'x360' && juego.sistema !== 'ps3' && (
+        {juego.sistema !== 'wiiu' && <div className="separador" />}
+        {juego.sistema !== 'wiiu' && fila('Mejorar imagen', suya.mejora ?? 'auto', [['auto', 'Auto'], ['no', 'No'], ['bordes', 'Bordes'], ['nitida', 'Nítida']], (v) => poner({ mejora: v === 'auto' ? undefined : (v as ImagenOrdenador['mejora']) }))}
+        {juego.sistema === 'switch' && (
+          <>
+            <div className="separador" />
+            {fila('Consola', suya.consola ?? 'auto', [['auto', 'Auto'], ['portatil', 'En la mano'], ['tele', 'En la tele']], (v) => poner({ consola: v === 'auto' ? undefined : (v as ImagenOrdenador['consola']) }))}
+            {!enElJuego && (
+              <>
+                <div className="separador" />
+                {fila('Emulador', suya.emulador ?? 'ryubing', [['ryubing', 'Ryubing'], ['eden', 'Eden']], (v) => poner({ emulador: v === 'eden' ? 'eden' : undefined }))}
+              </>
+            )}
+          </>
+        )}
+        {!['x360', 'ps3', 'wiiu', 'switch'].includes(juego.sistema) && (
           <>
             <div className="separador" />
             {fila('Panorámico', suya.panoramico ?? 'auto', [['auto', 'Auto'], ['no', 'No'], ['juego', 'El del juego'], ['forzado', 'Forzado']], (v) => poner({ panoramico: v === 'auto' ? undefined : (v as ImagenOrdenador['panoramico']) }))}
@@ -537,7 +571,7 @@ function ImagenEnOrdenador({ juego, enElJuego }: { juego: Juego; enElJuego?: boo
 
 /* ---- Ajustes, Este ordenador ---- */
 
-const ATAJOS = 'Mientras juegas: Select con Start, el menú; con L1, guardar; con R1, cargar; y con R2, avance rápido. Igual que en el iPhone.'
+const ATAJOS = 'Con los controles de la consola o con cualquier mando por Bluetooth: se juega con el último que se ha tocado. Mientras juegas: Select con Start (Create con Options, en el de PlayStation 5), el menú; con L1, guardar; con R1, cargar; y con R2, avance rápido. Igual que en el iPhone.'
 
 /** Elegir en una lista con el mando, en lugar de en la ventana de Windows */
 function HojaElegirCarpeta({ que, alCerrar, alElegir }: { que: 'icloud' | 'juegos' | null; alCerrar: () => void; alElegir: (ruta: string) => void }) {
@@ -579,6 +613,8 @@ function HojaElegirCarpeta({ que, alCerrar, alElegir }: { que: 'icloud' | 'juego
 }
 
 const FALTA = { emulador: 'Instalar', nucleo: 'Instalar', tarjeta: 'Preparar', bios: 'Buscar la BIOS' } as const
+/** La Switch no lleva BIOS */
+const falta = (c: Equipo['consolas'][number]) => (c.sistema === 'switch' && c.falta === 'bios' ? 'Buscar las claves' : FALTA[c.falta ?? 'emulador'])
 
 export function EsteOrdenador() {
   const { avisar, elegir } = useInterfaz()
@@ -603,8 +639,12 @@ export function EsteOrdenador() {
     }
   }
   const buscarBios = async (s: Equipo['consolas'][number]['sistema']) => {
-    if (s === 'switch') return 'Abre el emulador de Switch una vez y pon, desde su menú, las claves y el firmware de tu consola'
     const l = await biosHalladas(s)
+    if (s === 'switch') {
+      if (!l.length) return 'Saca de tu consola las claves (prod.keys) y el firmware, déjalos en la carpeta de juegos, dentro de «Switch», y vuelve a tocar'
+      await ponerBios(s, '')
+      return 'Claves y firmware de Switch puestos'
+    }
     if (!l.length && s === 'ps3') return 'Descarga PS3UPDAT.PUP de la web de PlayStation (Soporte, actualización del software de PS3), déjalo en la carpeta de juegos o en iCloud Drive y vuelve a tocar'
     if (!l.length) return `No encuentro la BIOS de ${SISTEMAS[s].nombre}. Déjala en iCloud Drive o en la carpeta de juegos y vuelve a buscar`
     const nombre = (r: string) => r.split(/[\\/]/).pop()!
@@ -634,12 +674,12 @@ export function EsteOrdenador() {
       <p className="cabecera-grupo">Consolas</p>
       <div className="lista">
         {e.consolas.map((c, i) => (
-          <div key={c.sistema}>
+          <div key={c.otro ?? c.sistema}>
             {i > 0 && <div className="separador" />}
             <div className="fila justify-between gap-3">
               <span className="min-w-0">
-                <span className="block">{SISTEMAS[c.sistema].nombre}</span>
-                {c.emulador && <span className="block texto-13 text-zinc-500">{c.emulador}</span>}
+                <span className="block">{c.otro ? 'Switch, con Eden' : SISTEMAS[c.sistema].nombre}</span>
+                {c.otro ? <span className="block texto-13 text-zinc-500">Para los juegos que no vayan bien con Ryubing</span> : c.emulador && <span className="block texto-13 text-zinc-500">{c.emulador}</span>}
               </span>
               {c.listo ? (
                 <Check size={20} className="text-green-600 dark:text-green-500" aria-label="Lista" />
@@ -647,9 +687,9 @@ export function EsteOrdenador() {
                 <button
                   className="boton-texto shrink-0 disabled:opacity-40"
                   disabled={!!haciendo}
-                  onClick={() => void hacer(c.sistema, async () => (c.falta === 'bios' ? buscarBios(c.sistema) : c.falta === 'tarjeta' ? (await pedirSincro('preparar', { clave: c.clave }), 'Listo para pasar partidas con el iPhone') : (await ponerEmulador(c.sistema), `${SISTEMAS[c.sistema].nombre} instalada`)))}
+                  onClick={() => void hacer(c.otro ?? c.sistema, async () => (c.falta === 'bios' ? buscarBios(c.sistema) : c.falta === 'tarjeta' ? (await pedirSincro('preparar', { clave: c.clave }), 'Listo para pasar partidas con el iPhone') : (await ponerEmulador(c.otro ?? c.sistema), c.otro ? 'Eden instalado' : `${SISTEMAS[c.sistema].nombre} instalada`)))}
                 >
-                  {haciendo === c.sistema ? (c.falta === 'bios' ? 'Buscando…' : c.falta === 'tarjeta' ? 'Preparando…' : 'Instalando…') : FALTA[c.falta ?? 'emulador']}
+                  {haciendo === (c.otro ?? c.sistema) ? (c.falta === 'bios' ? 'Buscando…' : c.falta === 'tarjeta' ? 'Preparando…' : 'Instalando…') : falta(c)}
                 </button>
               )}
             </div>

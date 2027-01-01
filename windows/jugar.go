@@ -146,12 +146,31 @@ func (s *servidor) hacerJuego(q pedido, parar chan struct{}) error {
 	var e *Emulador
 	espera := false
 	s.hacer("Preparando la partida", func(p *Programa) {
-		if e = deSistema(p.es, p.c, j.Sistema); e == nil || e.Exe == "" {
+		e = deSistema(p.es, p.c, j.Sistema)
+		if x := q.Imagen.Emulador; x != "" {
+			if e = p.emulador(x); e == nil || e.Exe == "" || !slices.Contains(e.Sistemas, j.Sistema) {
+				err = errors.New("Este juego se abre con otro emulador, y no está. En Ajustes, Este ordenador, se instala con un toque.")
+				return
+			}
+		}
+		if e == nil || e.Exe == "" {
 			err = fmt.Errorf("Falta el emulador de %s. En Ajustes, Este ordenador, se instala con un toque.", nombreSistema[j.Sistema])
 			return
 		}
 		if err = faltaBios(e, j.Sistema); err != nil {
 			return
+		}
+		if j.Sistema == "ps3" {
+			serie := j.Serie
+			if strings.EqualFold(filepath.Ext(ruta), ".pkg") {
+				serie = seriePkg(ruta)
+				if ruta, err = ponerPkg(e, ruta); err != nil {
+					return
+				}
+			} else if esCarpeta(ruta) {
+				_, serie, _ = juegoPs3(ruta)
+			}
+			ponerPaquetesDe(p.c, e, serie)
 		}
 		espera, err = p.partidaAntes(j, q.Elegida)
 	})
@@ -170,7 +189,15 @@ func (s *servidor) hacerJuego(q pedido, parar chan struct{}) error {
 	inicio := time.Now()
 	// Cada vuelta es el emulador abierto una vez: cambiar la imagen o los botones lo cierra y lo abre en el mismo punto
 	desde := ""
+	if j.Sistema == "switch" {
+		if err := ponerExtras(e, extrasSwitch(c)); err != nil {
+			anotar("Sin poner las actualizaciones: %v", err)
+		}
+	}
 	for {
+		if j.Sistema == "switch" {
+			q.Imagen.extras = carpetaExtras(c)
+		}
 		q.Imagen.Wii = j.Sistema == "wii"
 		if q.Imagen.deTrucos, err = ficherosDeTrucos(e, identificarDisco(j, ruta), ruta, q.Trucos); err != nil {
 			// Se juega sin ellos, y se dice
@@ -184,6 +211,7 @@ func (s *servidor) hacerJuego(q pedido, parar chan struct{}) error {
 			break
 		}
 		q.Imagen, q.Botones, q.Trucos, q.Mando, desde = otra.Imagen, otra.Botones, otra.Trucos, otra.Mando, momento
+		anotar("Otra vez en el mismo punto: %s", e.Nombre)
 	}
 	dejarSdl()
 	traerApp(false)
@@ -199,6 +227,10 @@ func (s *servidor) hacerJuego(q pedido, parar chan struct{}) error {
 	// Lo que ha guardado el juego, al iPhone
 	avisos := []string{}
 	s.hacer("Guardando lo que has jugado", func(p *Programa) {
+		if _, err := p.guardarDelJuego(e, j, inicio); err != nil {
+			avisos = append(avisos, "No se ha podido guardar la copia de la partida: "+err.Error())
+			anotar("Sin copia de la partida: %v", err)
+		}
 		if carpetaPartidas(p.c) == "" {
 			return
 		}
@@ -358,10 +390,13 @@ func faltaBios(e *Emulador, sistema string) error {
 		return errors.New("Falta el firmware de PlayStation 3. Descarga PS3UPDAT.PUP de la web de PlayStation, déjalo en la carpeta de juegos y, en Ajustes, Este ordenador, toca «Buscar la BIOS».")
 	}
 	if sistema == "switch" {
-		if hay(filepath.Join(e.Datos, "system", "prod.keys")) || hay(filepath.Join(e.Datos, "keys", "prod.keys")) {
-			return nil
+		switch faltaSwitch(e) {
+		case "claves":
+			return errors.New("Faltan las claves de tu Switch (prod.keys). Déjalas en la carpeta de juegos, dentro de «Switch», y en Ajustes, Este ordenador, toca «Buscar las claves».")
+		case "firmware":
+			return errors.New("Falta el firmware de tu Switch. Déjalo en la carpeta de juegos, dentro de «Switch», y en Ajustes, Este ordenador, toca «Buscar las claves».")
 		}
-		return fmt.Errorf("A %s le faltan las claves y el firmware de tu consola. Se ponen una vez, desde su propio menú.", e.Nombre)
+		return nil
 	}
 	d := carpetaBios(e)
 	if d == "" || sistema == "gc" || sistema == "wii" {

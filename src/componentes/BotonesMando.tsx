@@ -11,6 +11,7 @@ import { cambiarAjustes, leerAjustes, useAjustes } from '../lib/ajustes'
 import { CAMBIABLES, DE_CONDUCIR, DE_NINTENDO, destinosDe, deSiempre, loFijo, modeloDe, nombreFisico, repartoBase, repartoDe, textoDestino, type Destino, type Reparto } from '../lib/mandoFisico'
 import { cambiarMandoJuego, mandoDe } from '../lib/mandoJuego'
 import { registrar } from '../lib/registro'
+import { DEL_ORDENADOR, EN_ORDENADOR } from '../lib/ordenador'
 import { CONSOLAS, CONSOLAS_APP, consolaDe, SISTEMAS, type Consola, type Sistema } from '../lib/sistemas'
 import { Glifo } from './AyudaMando'
 import { DibujoMando, useEstadoMando } from './DibujoMando'
@@ -203,8 +204,10 @@ export function BotonesMando({ id, sistema }: { id: string; sistema: Sistema }) 
 export function BotonesPorConsola() {
   const a = useAjustes()
   const [abierta, setAbierta] = useState(false)
-  const [consola, setConsola] = useState<Consola>('gba')
-  const cambiadas = CONSOLAS.filter((c) => hay(a.mandoFisico?.repartos?.[c])).length
+  // En el ordenador, las que se juegan en él y dejan cambiar los botones
+  const lista = EN_ORDENADOR ? CONSOLAS.filter((c) => c !== 'wii' && c !== 'x360' && CONSOLAS_APP[c].sistemas.some((s) => DEL_ORDENADOR.includes(s))) : CONSOLAS.filter((c) => !SISTEMAS[CONSOLAS_APP[c].sistemas[0]].soloOrdenador)
+  const [consola, setConsola] = useState<Consola>(EN_ORDENADOR ? 'ps2' : 'gba')
+  const cambiadas = lista.filter((c) => hay(a.mandoFisico?.repartos?.[c])).length
   return (
     <>
       <button className="fila justify-between" onClick={() => setAbierta(true)}>
@@ -216,7 +219,7 @@ export function BotonesPorConsola() {
       </button>
       <Hoja ancha abierta={abierta} alCerrar={() => setAbierta(false)} titulo="Qué hace cada botón">
         <div className="sin-barra -mx-4 flex gap-2 overflow-x-auto px-4 pb-1" role="radiogroup" aria-label="Consola" data-fila>
-          {CONSOLAS.map((c) => (
+          {lista.map((c) => (
             <button
               key={c}
               role="radio"

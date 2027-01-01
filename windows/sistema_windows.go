@@ -316,6 +316,9 @@ func quitarPuchiSincro() {
 	os.Remove(d)
 }
 
+// esAlly: la ROG Ally, cualquiera de sus modelos
+func esAlly() bool { return strings.Contains(strings.ToLower(datosDelEquipo()), "ally") }
+
 func datosDelEquipo() string {
 	leer := func(ruta, nombre string) string {
 		k, err := registry.OpenKey(registry.LOCAL_MACHINE, ruta, registry.QUERY_VALUE)

@@ -10,7 +10,7 @@ import (
 
 // mandoCemu: controller0.xml, el GamePad con un mando de Xbox, cada botón en su sitio. Los números son los de Cemu: a la
 // izquierda, los del GamePad; a la derecha, los de XInput (los botones, su bit; los ejes, desde el 38)
-func mandoCemu() string {
+func mandoCemu(b Botones) string {
 	m := [][2]int{
 		{1, 13}, {2, 12}, {3, 15}, {4, 14}, // A, B, X, Y
 		{5, 8}, {6, 9}, {7, 42}, {8, 43}, // L, R, ZL, ZR
@@ -20,12 +20,26 @@ func mandoCemu() string {
 		{17, 39}, {18, 45}, {19, 44}, {20, 38}, // Palanca izquierda
 		{21, 41}, {22, 47}, {23, 46}, {24, 40}, // Palanca derecha
 	}
+	// Los que reparte la app, por el número del GamePad
+	deWiiU := map[int]string{1: "A", 2: "B", 3: "X", 4: "Y", 5: "L", 6: "R", 7: "L2", 8: "R2", 9: "START", 10: "SELECT", 15: "L3", 16: "R3"}
+	enX := map[int]int{0: 12, 1: 13, 2: 14, 3: 15, 4: 8, 5: 9, 6: 42, 7: 43, 8: 5, 9: 4, 10: 6, 11: 7}
+	var l [][2]int
+	for _, x := range m {
+		if n := deWiiU[x[0]]; n != "" && len(b) > 0 {
+			i := b.uno(n, -1)
+			if i < 0 {
+				continue
+			}
+			x[1] = enX[i]
+		}
+		l = append(l, x)
+	}
 	t := "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<emulated_controller>\n\t<type>Wii U GamePad</type>\n\t<controller>\n\t\t<api>XInput</api>\n\t\t<uuid>0</uuid>\n\t\t<display_name>Controller 1</display_name>\n\t\t<rumble>0.5</rumble>\n"
 	for _, e := range []string{"axis", "rotation", "trigger"} {
 		t += "\t\t<" + e + ">\n\t\t\t<deadzone>0.15</deadzone>\n\t\t\t<range>1</range>\n\t\t</" + e + ">\n"
 	}
 	t += "\t\t<mappings>\n"
-	for _, x := range m {
+	for _, x := range l {
 		t += fmt.Sprintf("\t\t\t<entry>\n\t\t\t\t<mapping>%d</mapping>\n\t\t\t\t<button>%d</button>\n\t\t\t</entry>\n", x[0], x[1])
 	}
 	return t + "\t\t</mappings>\n\t</controller>\n</emulated_controller>\n"

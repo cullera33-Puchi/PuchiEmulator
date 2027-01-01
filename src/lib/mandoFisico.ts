@@ -92,17 +92,20 @@ export const NOMBRE_FUNCION: Record<FuncionMando, string> = {
   centrar: 'Centrar el volante',
 }
 
+/** Las que solo se juegan en el ordenador, con los dos gatillos y las palancas que se pulsan (v0.225.0) */
+const DE_HOY: Sistema[] = ['wiiu', 'x360', 'ps3', 'switch']
+
 /**
  * L1, L2, R1 y R2 por separado en el mando: PlayStation, PlayStation 2, Saturn (Z y C en L1 y R1, L y R en los
  * gatillos) y, desde la v0.91.0, la 3DS (los gatillos son ZL y ZR; antes hacían también de L y R)
  */
 export function cuatroHombros(sistema: Sistema): boolean {
   const info = SISTEMAS[sistema]
-  return !!info.psx || !!info.ps2 || !!info.saturn || !!info.n3ds
+  return !!info.psx || !!info.ps2 || !!info.saturn || !!info.n3ds || DE_HOY.includes(sistema)
 }
 
 /** El juego usa L3 y R3 (las palancas pulsadas): PlayStation con palancas y PlayStation 2 */
-export const usaL3 = (sistema: Sistema, palancas: boolean): boolean => !!SISTEMAS[sistema].ps2 || (!!SISTEMAS[sistema].psx && palancas)
+export const usaL3 = (sistema: Sistema, palancas: boolean): boolean => !!SISTEMAS[sistema].ps2 || (!!SISTEMAS[sistema].psx && palancas) || DE_HOY.includes(sistema)
 
 interface Contexto {
   jrpg: boolean
@@ -147,12 +150,13 @@ export const DE_CONDUCIR: Partial<Record<number, string>> = { 6: '□, frenar', 
 
 /** Nombre de un botón de la consola */
 export function nombreEnConsola(sistema: Sistema, b: NombreBoton, seis = false): string {
-  const fijos: Partial<Record<NombreBoton, string>> = { START: 'Start', SELECT: 'Select', C_ARRIBA: 'C arriba', C_ABAJO: 'C abajo', C_IZQUIERDA: 'C izquierda', C_DERECHA: 'C derecha' }
+  const conSignos = sistema === 'wiiu' || sistema === 'switch'
+  const fijos: Partial<Record<NombreBoton, string>> = { START: conSignos ? '+' : 'Start', SELECT: conSignos ? '−' : 'Select', C_ARRIBA: 'C arriba', C_ABAJO: 'C abajo', C_IZQUIERDA: 'C izquierda', C_DERECHA: 'C derecha' }
   const info = SISTEMAS[sistema]
   const propio = (seis ? ETIQUETAS_SEIS[b] : info.saturn ? ETIQUETAS_SATURN[b] : undefined) ?? info.etiquetas?.[b as 'A'] ?? fijos[b]
   if (propio) return propio
-  if (info.n3ds) return b === 'L2' ? 'ZL' : b === 'R2' ? 'ZR' : b
-  if (info.psx || info.ps2) return b === 'L' ? 'L1' : b === 'R' ? 'R1' : b
+  if (info.n3ds || sistema === 'wiiu' || sistema === 'switch') return b === 'L2' ? 'ZL' : b === 'R2' ? 'ZR' : b
+  if (info.psx || info.ps2 || sistema === 'ps3') return b === 'L' ? 'L1' : b === 'R' ? 'R1' : b
   return b
 }
 

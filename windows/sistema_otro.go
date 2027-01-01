@@ -75,5 +75,6 @@ func espacioLibre(string) int64 { return 0 }
 func abrirVentanaApp(url string) error { return abrirVentana(url) }
 
 func quitarPuchiSincro()                     {}
+func esAlly() bool                           { return false }
 func datosDelEquipo() string                 { return "Equipo de pruebas" }
 func oculto(n string, a ...string) *exec.Cmd { return exec.Command(n, a...) }

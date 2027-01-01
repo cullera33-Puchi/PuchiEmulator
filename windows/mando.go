@@ -28,6 +28,13 @@ var deChrome = regexp.MustCompile(`(?i)Vendor:\s*([0-9a-f]{4})\s+Product:\s*([0-
 // máquina si hay uno, porque quien conecta un mando es para jugar con él
 func elegirMando(id string, hay []Mando, xinput int) Mando {
 	x := Mando{Indice: max(xinput, 0)}
+	// Ryubing y Eden llevan también los de Xbox por SDL
+	for _, s := range hay {
+		if s.deXbox() && s.Guid != "" {
+			x.Nombre, x.Guid, x.Vid, x.Pid, x.Atado = s.Nombre, s.Guid, s.Vid, s.Pid, s.Atado
+			break
+		}
+	}
 	if m := deChrome.FindStringSubmatch(id); m != nil {
 		v, _ := strconv.ParseInt(m[1], 16, 32)
 		p, _ := strconv.ParseInt(m[2], 16, 32)
@@ -100,8 +107,8 @@ func (m Mando) dolphin(t string) string {
 // enCemu: los botones de SDL en lugar de los de XInput. Las palancas y los gatillos llevan el mismo número
 var enCemu = map[int]int{12: 0, 13: 1, 14: 2, 15: 3, 8: 9, 9: 10, 4: 6, 5: 4, 0: 11, 1: 12, 2: 13, 3: 14, 6: 7, 7: 8}
 
-func (m Mando) cemu() string {
-	t := mandoCemu()
+func (m Mando) cemu(b Botones) string {
+	t := mandoCemu(b)
 	if !m.Sdl {
 		return strings.Replace(t, "<uuid>0</uuid>", fmt.Sprintf("<uuid>%d</uuid>", m.Indice), 1)
 	}
@@ -115,12 +122,33 @@ func (m Mando) cemu() string {
 	})
 }
 
-func (m Mando) rpcs3() string {
-	if !m.Sdl {
-		return strings.Replace(mandoPs3, "XInput Pad #1", fmt.Sprintf("XInput Pad #%d", m.Indice+1), 1)
+// dePs3: los botones de la app en PlayStation 3, y cómo llama RPCS3 a los del mando
+var (
+	dePs3   = map[string]string{"B": "Cross", "A": "Circle", "Y": "Square", "X": "Triangle", "L": "L1", "R": "R1", "L2": "L2", "R2": "R2", "L3": "L3", "R3": "R3", "START": "Start", "SELECT": "Select"}
+	enRpcs3 = map[int]string{-1: `""`, 0: "A", 1: "B", 2: "X", 3: "Y", 4: "LB", 5: "RB", 6: "LT", 7: "RT", 8: "Back", 9: "Start", 10: "LS", 11: "RS"}
+)
+
+func (m Mando) rpcs3(b Botones) string {
+	t := mandoPs3
+	if m.Sdl {
+		enRpcs3 := map[string]string{"A": "South", "B": "East", "X": "West", "Y": "North"}
+		t = regexp.MustCompile(`(?m)^(    (?:Cross|Circle|Square|Triangle): )(\w)$`).ReplaceAllStringFunc(t, func(x string) string {
+			return x[:len(x)-1] + enRpcs3[x[len(x)-1:]]
+		})
 	}
-	return strings.NewReplacer("Handler: XInput", "Handler: SDL", "XInput Pad #1", strings.NewReplacer(`\`, `\\`, `"`, `\"`).Replace(m.Nombre)+" 1",
-		"Square: X", "Square: West", "Cross: A", "Cross: South", "Circle: B", "Circle: East", "Triangle: Y", "Triangle: North").Replace(mandoPs3)
+	if len(b) > 0 {
+		for de, c := range dePs3 {
+			n := enRpcs3[b.uno(de, -1)]
+			if cara := map[string]string{"A": "South", "B": "East", "X": "West", "Y": "North"}[n]; m.Sdl && cara != "" {
+				n = cara
+			}
+			t = regexp.MustCompile(`(?m)^    `+c+`: .*$`).ReplaceAllLiteralString(t, "    "+c+": "+n)
+		}
+	}
+	if !m.Sdl {
+		return strings.Replace(t, "XInput Pad #1", fmt.Sprintf("XInput Pad #%d", m.Indice+1), 1)
+	}
+	return strings.NewReplacer("Handler: XInput", "Handler: SDL", "XInput Pad #1", strings.NewReplacer(`\`, `\\`, `"`, `\"`).Replace(m.Nombre)+" 1").Replace(t)
 }
 
 // retroarch: con SDL, los números de SDL; los de XInput son los que reconoce solo

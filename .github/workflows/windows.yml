@@ -43,11 +43,6 @@ jobs:
         env:
           CANAL: msedge
           REAL: '1'
-      - name: Ajustes de Ryubing y Eden
-        if: always()
-        shell: pwsh
-        timeout-minutes: 5
-        run: ./scripts/mirar_switch.ps1
       - uses: actions/upload-artifact@v4
         if: always()
         with:

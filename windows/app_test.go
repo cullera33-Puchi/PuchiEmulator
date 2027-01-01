@@ -8,6 +8,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"encoding/xml"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -592,7 +593,7 @@ func TestPs3(t *testing.T) {
 	if liberar(leerConfig(), &j) == nil || !esCarpeta(juego) {
 		t.Fatal("una carpeta no se borra")
 	}
-	if carpetaPs3(&JuegoApp{Sistema: "ps3", Fichero: "...ps3"}) != "" {
+	if carpetaDe(&JuegoApp{Sistema: "ps3", Fichero: "...ps3"}) != "" {
 		t.Fatal("fuera de la carpeta de juegos no se mira")
 	}
 	c := filepath.Join(d, "RPCS3")
@@ -626,6 +627,9 @@ func TestSwitch(t *testing.T) {
 		t.Fatal("sin las claves no se abre")
 	}
 	poner(t, filepath.Join(d, "R", "portable", "system", "prod.keys"), []byte("x"))
+	for i := range 20 {
+		poner(t, filepath.Join(firmwareSwitch(e), fmt.Sprint(i), "00"), nil)
+	}
 	bien(t, faltaBios(e, "switch"))
 	o, err := ordenDe(e, "switch", "x.nsp", nil)
 	bien(t, err)
@@ -696,10 +700,10 @@ func TestMando(t *testing.T) {
 		t.Fatal(x)
 	}
 	// La A de la Wii U, a la derecha: el círculo
-	if x := ps5.cemu(); !strings.Contains(x, "<api>SDLController</api>") || !strings.Contains(x, "<uuid>0_"+ps5.Guid+"</uuid>") || !strings.Contains(x, "<mapping>1</mapping>\n\t\t\t\t<button>1</button>") || !strings.Contains(x, "<mapping>17</mapping>\n\t\t\t\t<button>39</button>") {
+	if x := ps5.cemu(nil); !strings.Contains(x, "<api>SDLController</api>") || !strings.Contains(x, "<uuid>0_"+ps5.Guid+"</uuid>") || !strings.Contains(x, "<mapping>1</mapping>\n\t\t\t\t<button>1</button>") || !strings.Contains(x, "<mapping>17</mapping>\n\t\t\t\t<button>39</button>") {
 		t.Fatal(x)
 	}
-	if x := ps5.rpcs3(); !strings.Contains(x, "Handler: SDL") || !strings.Contains(x, `Device: "DualSense Wireless Controller 1"`) || !strings.Contains(x, "Square: West") || strings.Contains(x, "XInput") {
+	if x := ps5.rpcs3(nil); !strings.Contains(x, "Handler: SDL") || !strings.Contains(x, `Device: "DualSense Wireless Controller 1"`) || !strings.Contains(x, "Square: West") || strings.Contains(x, "XInput") {
 		t.Fatal(x)
 	}
 }

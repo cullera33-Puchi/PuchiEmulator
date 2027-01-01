@@ -44,7 +44,7 @@ var lleva = map[string]struct {
 	"ps2":    {"PS2", []string{".iso", ".chd", ".cso", ".zso", ".gz", ".cue", ".bin"}},
 	"gc":     {"GameCube", []string{".m3u", ".rvz", ".iso", ".gcm", ".ciso", ".gcz", ".wia"}},
 	"wii":    {"Wii", []string{".rvz", ".wbfs", ".iso", ".ciso", ".gcz", ".wia", ".wad"}},
-	"ps3":    {"PS3", []string{".iso"}},
+	"ps3":    {"PS3", []string{".iso", ".pkg"}},
 	"switch": {"Switch", []string{".xci", ".nsp"}},
 	"x360":   {"Xbox360", []string{".iso", ".zar"}},
 	"wiiu":   {"WiiU", []string{".wua", ".wux", ".wud"}},
@@ -143,7 +143,7 @@ func hallar(j *JuegoApp) *Hallado {
 	if !ok {
 		return nil
 	}
-	if d := carpetaPs3(j); d != "" {
+	if d := carpetaDe(j); d != "" {
 		return &Hallado{Ruta: d, Exacto: true}
 	}
 	var r *Hallado

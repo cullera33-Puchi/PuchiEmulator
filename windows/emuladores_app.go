@@ -72,11 +72,12 @@ const retroWeb = "https://buildbot.libretro.com"
 // dondeBajar: la última versión estable, mirada en la web o el repositorio oficial
 func dondeBajar(clave string) (string, error) {
 	switch clave {
-	case "ryujinx":
-		// Sin probar de dónde baja: se usa el que ponga el usuario
-		return "", errors.New("instala Ryubing (ryujinx.app) o Eden (eden-emu.dev), con las claves y el firmware de tu consola, y vuelve aquí")
-	case "pcsx2", "cemu", "xenia", "rpcs3":
-		t, err := bajarTexto("https://api.github.com/repos/" + map[string]string{"pcsx2": "PCSX2/pcsx2", "cemu": "cemu-project/Cemu", "xenia": "xenia-canary/xenia-canary", "rpcs3": "RPCS3/rpcs3-binaries-win"}[clave] + "/releases/latest")
+	case "pcsx2", "cemu", "xenia", "rpcs3", "ryujinx", "eden":
+		u := forjaDe[clave]
+		if u == "" {
+			u = "https://api.github.com/repos/" + map[string]string{"pcsx2": "PCSX2/pcsx2", "cemu": "cemu-project/Cemu", "xenia": "xenia-canary/xenia-canary", "rpcs3": "RPCS3/rpcs3-binaries-win"}[clave]
+		}
+		t, err := bajarTexto(u + "/releases/latest")
 		if err != nil {
 			return "", err
 		}
@@ -88,6 +89,16 @@ func dondeBajar(clave string) (string, error) {
 		}
 		if err := json.Unmarshal([]byte(t), &v); err != nil {
 			return "", err
+		}
+		if forjaDe[clave] != "" {
+			var l []string
+			for _, a := range v.Assets {
+				l = append(l, a.Name)
+			}
+			if i := ficheroDe(clave, l, esAlly()); i >= 0 {
+				return v.Assets[i].URL, nil
+			}
+			break
 		}
 		for _, a := range v.Assets {
 			if n := strings.ToLower(a.Name); strings.Contains(n, "windows-x64") && (strings.HasSuffix(n, "qt.7z") || (clave == "cemu" && strings.HasSuffix(n, ".zip"))) || clave == "xenia" && strings.Contains(n, "windows") && (strings.HasSuffix(n, ".7z") || strings.HasSuffix(n, ".zip")) || clave == "rpcs3" && strings.Contains(n, "win64") && !strings.Contains(n, "clang") && strings.HasSuffix(n, ".7z") {
@@ -202,7 +213,7 @@ func unaDentro(d string) string {
 
 // ponerEmulador instala el de una consola, portátil y en su carpeta, sin tocar los que ya haya
 func (p *Programa) ponerEmulador(clave string) error {
-	d := filepath.Join(carpetaJuegos(p.c), "Emuladores", map[string]string{"pcsx2": "PCSX2", "dolphin": "Dolphin", "retroarch": "RetroArch", "cemu": "Cemu", "xenia": "Xenia", "rpcs3": "RPCS3"}[clave])
+	d := filepath.Join(carpetaJuegos(p.c), "Emuladores", map[string]string{"pcsx2": "PCSX2", "dolphin": "Dolphin", "retroarch": "RetroArch", "cemu": "Cemu", "xenia": "Xenia", "rpcs3": "RPCS3", "ryujinx": "Ryubing", "eden": "Eden"}[clave])
 	e := p.emulador(clave)
 	if e == nil || e.Exe == "" {
 		if esCarpeta(d) {
@@ -348,6 +359,10 @@ func dejarListo(clave, d string) error {
 			return err
 		}
 		return poner("portable/config/input_configs/global/Default.yml", mandoPs3)
+	case "ryujinx":
+		return poner("portable/Config.json", plantillaRyubing)
+	case "eden":
+		return poner("user/config/qt-config.ini", plantillaEden)
 	case "xenia":
 		// Con sus cosas al lado, y no en Documentos
 		return poner("portable.txt", "")
@@ -355,7 +370,7 @@ func dejarListo(clave, d string) error {
 		if err := poner("portable/settings.xml", ajustesCemu); err != nil {
 			return err
 		}
-		return poner("portable/controllerProfiles/controller0.xml", mandoCemu())
+		return poner("portable/controllerProfiles/controller0.xml", mandoCemu(nil))
 	case "retroarch":
 		return poner("retroarch.cfg", "video_fullscreen = \"true\"\r\nvideo_driver = \"vulkan\"\r\nvideo_vsync = \"true\"\r\npause_nonactive = \"false\"\r\nuser_language = \"3\"\r\nquit_press_twice = \"false\"\r\nlog_to_file = \"true\"\r\nlog_to_file_timestamp = \"false\"\r\nlibretro_log_level = \"1\"\r\n"+
 			"input_enable_hotkey_btn = \"6\"\r\ninput_menu_toggle_btn = \"7\"\r\ninput_save_state_btn = \"4\"\r\ninput_load_state_btn = \"5\"\r\ninput_toggle_fast_forward_axis = \"+5\"\r\nsort_savefiles_enable = \"false\"\r\nsort_savestates_enable = \"false\"\r\n")

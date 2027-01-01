@@ -126,6 +126,8 @@ type Consola struct {
 	// Falta: «emulador», «nucleo», «tarjeta» o «bios»
 	Falta string `json:"falta,omitempty"`
 	Clave string `json:"clave,omitempty"`
+	// Otro: el segundo emulador de una consola, que se elige por juego
+	Otro string `json:"otro,omitempty"`
 }
 
 func (s *servidor) accionApp(que string, cuerpo []byte) (res any, err error) {
@@ -137,6 +139,7 @@ func (s *servidor) accionApp(que string, cuerpo []byte) (res any, err error) {
 		Todo    bool       `json:"todo"`
 		Texto   string     `json:"texto"`
 		Ruta    string     `json:"ruta"`
+		Nombre  string     `json:"nombre"`
 		Que     string     `json:"que"`
 	}
 	if len(cuerpo) > 0 {
@@ -224,9 +227,18 @@ func (s *servidor) accionApp(que string, cuerpo []byte) (res any, err error) {
 		case "consolas":
 			defer s.cambios.Add(-1)
 			l := []Consola{}
-			for _, x := range []string{"ps2", "gc", "wii", "wiiu", "x360", "ps3", "switch", "psx"} {
+			for _, x := range []string{"ps2", "gc", "wii", "wiiu", "x360", "ps3", "switch", "eden", "psx"} {
 				k := Consola{Sistema: x}
-				switch e := deSistema(p.es, p.c, x); {
+				e := deSistema(p.es, p.c, x)
+				if x == "switch" && p.emulador("ryujinx") != nil {
+					e = p.emulador("ryujinx")
+				}
+				if x == "eden" {
+					// El otro de la Switch, para los juegos que no vayan bien con el primero
+					x, e = "switch", p.emulador("eden")
+					k = Consola{Sistema: x, Otro: "eden"}
+				}
+				switch {
 				case e == nil || e.Exe == "":
 					k.Falta = "emulador"
 				case e.Clave == "retroarch" && nucleoPsx(e) == "":
@@ -244,6 +256,9 @@ func (s *servidor) accionApp(que string, cuerpo []byte) (res any, err error) {
 			res = map[string]any{"consolas": l, "icloud": carpetaICloud(p.c) != "", "juegos": carpetaJuegos(p.c), "instalado": instalado(), "version": version}
 		case "poner":
 			c, ok := deCada[q.Clave]
+			if q.Clave == "eden" {
+				c, ok = "eden", true
+			}
 			if !ok {
 				err = errors.New("No sé qué emulador poner.")
 				return
@@ -268,6 +283,15 @@ func (s *servidor) accionApp(que string, cuerpo []byte) (res any, err error) {
 			} else if d != "" {
 				err = os.RemoveAll(d)
 			}
+		case "anteriores":
+			defer s.cambios.Add(-1)
+			res = p.anteriores(&q.Juego)
+		case "volver-partida":
+			if jugando() {
+				err = errors.New("Cierra antes el juego.")
+				return
+			}
+			err, res = p.volverPartida(&q.Juego, q.Nombre, listaProcesos), hecho
 		case "bios-halladas":
 			defer s.cambios.Add(-1)
 			res = biosHalladas(p.c, q.Clave)
@@ -289,6 +313,15 @@ func (s *servidor) accionApp(que string, cuerpo []byte) (res any, err error) {
 			if q.Clave == "ps3" && e != nil && slices.Contains(biosHalladas(p.c, q.Clave), q.Ruta) {
 				if err, res = bajar(q.Ruta, func(float64) bool { return true }), hecho; err == nil {
 					err = ponerFirmware(e, q.Ruta)
+				}
+				return
+			}
+			if q.Clave == "switch" && e != nil {
+				res = hecho
+				for _, e := range p.es {
+					if e.Exe != "" && slices.Contains(e.Sistemas, "switch") {
+						err = errors.Join(err, ponerSwitch(p.c, e))
+					}
 				}
 				return
 			}
@@ -393,6 +426,10 @@ func biosHalladas(c *Config, sistema string) []string {
 		marca string
 	}{"ps2": {4 << 20, "ROMDIR"}, "psx": {512 << 10, "Sony Computer Entertainment"}, "ps3": {-1, ""}}[sistema]
 	r := []string{}
+	if sistema == "switch" {
+		claves, firmware := deSwitchHallado(c)
+		return append(append(r, claves...), firmware...)
+	}
 	if que.tam == 0 {
 		return r
 	}

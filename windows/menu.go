@@ -131,8 +131,23 @@ func mandar(e *Emulador, tecla uint16) error {
 		return err
 	}
 	defer c.Close()
-	_, err = c.Write([]byte(map[uint16]string{tGuardar: "SAVE_STATE", tCargar: "LOAD_STATE", tAvance: "FAST_FORWARD", tMomento: "SAVE_STATE_SLOT 10"}[tecla] + "\n"))
-	return err
+	manda := func(x string) { c.Write([]byte(x + "\n")) }
+	if tecla == tMomento {
+		// No sabe guardar en una ranura que se le diga: se va hasta la 10, se guarda y se vuelve. Hace una orden de cada clase por imagen
+		for range 10 {
+			manda("STATE_SLOT_PLUS")
+			time.Sleep(50 * time.Millisecond)
+		}
+		manda("SAVE_STATE")
+		time.Sleep(50 * time.Millisecond)
+		for range 10 {
+			manda("STATE_SLOT_MINUS")
+			time.Sleep(50 * time.Millisecond)
+		}
+		return nil
+	}
+	manda(map[uint16]string{tGuardar: "SAVE_STATE", tCargar: "LOAD_STATE", tAvance: "FAST_FORWARD"}[tecla])
+	return nil
 }
 
 // accion del menú

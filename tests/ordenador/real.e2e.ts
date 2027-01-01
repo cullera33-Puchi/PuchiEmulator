@@ -1,6 +1,6 @@
 /** Solo en el Windows de GitHub (REAL=1): los emuladores bajados de su web y un disco de prueba propio en Dolphin */
 import { chromium, expect, test } from '@playwright/test'
-import { execFileSync } from 'node:child_process'
+import { execFileSync, spawn } from 'node:child_process'
 import { cpSync, existsSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { compilar, copia, equipo, poner } from './equipo'
@@ -47,6 +47,9 @@ public class V { [DllImport("user32.dll")] static extern IntPtr GetTopWindow(Int
 public static string Todas() { var o=new StringBuilder(); var f=GetForegroundWindow(); for (var h=GetTopWindow(IntPtr.Zero); h!=IntPtr.Zero; h=GetWindow(h,2)) { if(!IsWindowVisible(h)) continue; var t=new StringBuilder(200); var k=new StringBuilder(200); R r; GetWindowText(h,t,200); GetClassName(h,k,200); GetWindowRect(h,out r); if (r.c-r.a<50) continue; o.AppendLine((h==f?"* ":"  ")+k+" | "+t+" | "+r.a+","+r.b+","+r.c+","+r.d); } return o.ToString(); } }
 '@; [V]::Todas()`]).toString()
 
+/** Los emuladores que se han vuelto a abrir en un momento guardado, según el registro del programa */
+const reabiertas = (d: string) => [...readFileSync(join(d, 'casa', 'AppData', 'Local', 'PuchiSincro', 'registro.txt'), 'utf8').matchAll(/Otra vez en el mismo punto: (\S+)/g)].map((m) => m[1])
+
 const espera = (s: number) => new Promise((r) => setTimeout(r, s * 1000))
 
 test('se bajan, se preparan y Dolphin abre un disco', async () => {
@@ -79,7 +82,7 @@ test('se bajan, se preparan y Dolphin abre un disco', async () => {
   const fallos: string[] = []
   let app: Awaited<ReturnType<typeof chromium.launchPersistentContext>> | undefined
   try {
-    for (const clave of ['gc', 'ps2', 'psx', 'wiiu', 'x360', 'ps3']) {
+    for (const clave of ['gc', 'ps2', 'psx', 'wiiu', 'x360', 'ps3', 'switch', 'eden']) {
       const t0 = Date.now()
       try {
         await pedir('poner', { clave })
@@ -94,6 +97,7 @@ test('se bajan, se preparan y Dolphin abre un disco', async () => {
     for (const [cual, de, a] of [
       [/User[\\/]Config[\\/]Dolphin\.ini$/, 'GFXBackend = Vulkan', 'GFXBackend = D3D'],
       [/inis[\\/]PCSX2\.ini$/, 'Renderer = 14', 'Renderer = 13'],
+      [/inis[\\/]PCSX2\.ini$/, '[Filenames]', '[SPU2/Output]\r\nBackend = Null\r\n\r\n[Filenames]'],
       [/retroarch\.cfg$/, 'video_driver = "vulkan"', 'video_driver = "d3d11"'],
     ] as [RegExp, string, string][]) {
       const f = ajustes.find((x) => cual.test(x))
@@ -104,6 +108,39 @@ test('se bajan, se preparan y Dolphin abre un disco', async () => {
       const l = (await pedir('bios-halladas', { clave })) as unknown as string[]
       await pedir('bios', { clave, ruta: l[0] })
     }
+    // Los de Switch, con los ajustes que les pone la app: sin claves no hay juego, pero se ve si los aceptan
+    for (const [exe, suyo] of [
+      [/Ryubing[\\/].*Ryujinx\.exe$/i, /Ryubing[\\/]portable[\\/]Config\.json/],
+      [/Eden[\\/].*eden\.exe$/i, /Eden[\\/]user[\\/]config[\\/]qt-config\.ini$/],
+    ] as [RegExp, RegExp][]) {
+      const x = ajustes.find((f) => exe.test(f))
+      if (!x) {
+        fallos.push(`no está ${exe}`)
+        continue
+      }
+      const p = spawn(join(e.d, x), { cwd: join(e.d, x, '..') })
+      await espera(20)
+      pantalla(test.info().outputPath(`${suyo.source.slice(0, 4).toLowerCase()}.png`))
+      p.kill()
+      await espera(1)
+      for (const f of readdirSync(e.d, { recursive: true }).map(String).filter((f) => suyo.test(f) || /Logs[\\/]Ryujinx.*\.log$/.test(f))) console.log(f, '\n', readFileSync(join(e.d, f), 'utf8').slice(-2500))
+    }
+    // El firmware de PlayStation 3, que Sony da en su web, puesto como lo pone la app
+    try {
+      const web = await (await fetch('https://www.playstation.com/en-us/support/hardware/ps3/system-software/', { headers: { 'User-Agent': 'Mozilla/5.0' } })).text()
+      const u = /https?:[^"'\s]+PS3UPDAT\.PUP/.exec(web)?.[0]
+      console.log('firmware', u)
+      if (u) {
+        writeFileSync(join(e.d, 'Emulacion', 'PS3UPDAT.PUP'), Buffer.from(await (await fetch(u.replace(/&amp;/g, '&'))).arrayBuffer()))
+        const t0 = Date.now()
+        const l = (await pedir('bios-halladas', { clave: 'ps3' })) as unknown as string[]
+        await pedir('bios', { clave: 'ps3', ruta: l[0] })
+        console.log('firmware puesto en', Math.round((Date.now() - t0) / 1000), 's')
+      }
+    } catch (x) {
+      fallos.push(`ps3: ${(x as Error).message}`)
+    }
+    console.log(JSON.stringify(await pedir('consolas')))
     // La app, en su ventana, para ver de verdad el paso de una a otra
     app = await chromium.launchPersistentContext(join(e.d, 'edge'), { channel: process.env.CANAL, headless: false, args: [`--app=${e.url}`, '--start-fullscreen', '--disable-backgrounding-occluded-windows', '--disable-renderer-backgrounding'] })
     const page = app.pages()[0]
@@ -137,6 +174,7 @@ test('se bajan, se preparan y Dolphin abre un disco', async () => {
         await expect(page.getByTestId('menu-ordenador')).toBeHidden({ timeout: 20_000 })
         await espera(10)
         pantalla(test.info().outputPath(`${n}-reabierto.png`))
+        if (!reabiertas(e.d).includes(emulador)) fallos.push(`${n}: no ha vuelto al mismo punto`)
       } catch (x) {
         fallos.push(`${n}: ${(x as Error).message.slice(0, 400)}`)
         pantalla(test.info().outputPath(`${n}-fallo.png`))
