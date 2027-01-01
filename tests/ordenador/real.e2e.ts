@@ -14,6 +14,17 @@ const pantalla = (a: string) =>
   // También en el registro: los ficheros de GitHub no siempre se pueden bajar
   console.log(`CAPTURA ${a.split(/[\\/]/).pop()} ${readFileSync(`${a}.jpg`).toString('base64')}`)
 
+/** Las ventanas de delante atrás, con su sitio: para saber cuál tapa a cuál */
+const ventanas = () =>
+  execFileSync('powershell', ['-NoProfile', '-Command', `Add-Type @'
+using System; using System.Text; using System.Runtime.InteropServices;
+public class V { [DllImport("user32.dll")] static extern IntPtr GetTopWindow(IntPtr h); [DllImport("user32.dll")] static extern IntPtr GetWindow(IntPtr h, uint c);
+[DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr h); [DllImport("user32.dll")] static extern int GetWindowText(IntPtr h, StringBuilder s, int n);
+[DllImport("user32.dll")] static extern int GetClassName(IntPtr h, StringBuilder s, int n); [DllImport("user32.dll")] static extern bool GetWindowRect(IntPtr h, out R r);
+[DllImport("user32.dll")] static extern IntPtr GetForegroundWindow(); public struct R { public int a,b,c,d; }
+public static string Todas() { var o=new StringBuilder(); var f=GetForegroundWindow(); for (var h=GetTopWindow(IntPtr.Zero); h!=IntPtr.Zero; h=GetWindow(h,2)) { if(!IsWindowVisible(h)) continue; var t=new StringBuilder(200); var k=new StringBuilder(200); R r; GetWindowText(h,t,200); GetClassName(h,k,200); GetWindowRect(h,out r); if (r.c-r.a<50) continue; o.AppendLine((h==f?"* ":"  ")+k+" | "+t+" | "+r.a+","+r.b+","+r.c+","+r.d); } return o.ToString(); } }
+'@; [V]::Todas()`]).toString()
+
 const espera = (s: number) => new Promise((r) => setTimeout(r, s * 1000))
 
 test('se bajan, se preparan y Dolphin abre un disco', async () => {
@@ -51,6 +62,8 @@ test('se bajan, se preparan y Dolphin abre un disco', async () => {
     const page = app.pages()[0]
     await page.getByRole('button', { name: /Traer mi biblioteca/ }).click()
     await page.getByRole('button', { name: /^GameCube/ }).first().click()
+    await espera(1)
+    pantalla(test.info().outputPath('app.png'))
     await page.getByRole('button', { name: /^Prueba/ }).first().click()
     await expect(page.getByText(/Jugando en Dolphin/)).toBeVisible({ timeout: 30_000 })
     await espera(15)
@@ -60,6 +73,10 @@ test('se bajan, se preparan y Dolphin abre un disco', async () => {
     await expect(page.getByTestId('menu-ordenador')).toBeVisible()
     await espera(1.5)
     pantalla(test.info().outputPath('menu.png'))
+    console.log(ventanas())
+    // Lo que dice la página que se ve, que además la obliga a pintarse; y otra vez la pantalla
+    await page.screenshot({ path: test.info().outputPath('pagina.png') })
+    pantalla(test.info().outputPath('menu-despues.png'))
     await page.getByRole('radio', { name: 'x3' }).click()
     await page.getByRole('button', { name: /^Seguir jugando/ }).click()
     await expect(page.getByTestId('menu-ordenador')).toBeHidden({ timeout: 20_000 })
