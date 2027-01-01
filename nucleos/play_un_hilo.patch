@@ -1303,7 +1303,7 @@ index a152ce2..18ec744 100644
  	case CMemoryMap::MEMORYMAP_TYPE_FUNCTION:
  		for(unsigned int i = 0; i < 4; i++)
 diff --git a/Source/PS2VM.cpp b/Source/PS2VM.cpp
-index 5c8ded9..44b87e8 100644
+index 5c8ded9..4c61f29 100644
 --- a/Source/PS2VM.cpp
 +++ b/Source/PS2VM.cpp
 @@ -2,6 +2,7 @@
@@ -1602,7 +1602,7 @@ index 5c8ded9..44b87e8 100644
  		if(m_ee->IsCpuIdle())
  		{
  			m_cpuUtilisation.eeIdleTicks += (m_eeExecutionTicks - executed);
-@@ -729,22 +947,137 @@ void CPS2VM::UpdateEe()
+@@ -729,22 +947,145 @@ void CPS2VM::UpdateEe()
  		}
  		m_cpuUtilisation.eeTotalTicks += executed;
  
@@ -1656,6 +1656,8 @@ index 5c8ded9..44b87e8 100644
 +	const uint32 pc = estado.nPC;
 +	const uint32 hilo = ee.m_os->PuchiHiloActual();
 +	bool movido = false;
++	//Una espera con contador los ha dejado en otros valores, y el código que llama sigue con los suyos (v0.219.0)
++	bool cambiados = false;
 +	//Antes de avanzar: el refresco de la pantalla puede despertar a otro hilo del juego y ponerlo en marcha (v0.119.0)
 +	uint128 registros[32];
 +	memcpy(registros, estado.nGPR, sizeof(registros));
@@ -1673,7 +1675,12 @@ index 5c8ded9..44b87e8 100644
 +		{
 +			//Una espera que no cambia nada (v0.155.0, EeEspera.h): la porción pasa sin ejecutarla y se vuelve a mirar en la
 +			//siguiente, sin salir de aquí. Cuando una interrupción cambie lo que mira el bucle, el código sigue donde estaba
-+			if(!ee.PuchiEsEspera()) break;
++			if(!ee.PuchiEsEspera(m_eeExecutionTicks)) break;
++			if(ee.PuchiEsperaCambia())
++			{
++				memcpy(registros, estado.nGPR, sizeof(registros));
++				cambiados = true;
++			}
 +			ee.PuchiDarPorPasada(true);
 +			PuchiPasoEe(0);
 +			ee.PuchiDarPorPasada(false);
@@ -1687,6 +1694,7 @@ index 5c8ded9..44b87e8 100644
 +		PuchiVueltaEe();
 +		m_puchiDentro = false;
 +	}
++	if(cambiados) return sale();
 +	ee.m_puchiPorcion = m_eeExecutionTicks;
 +	ee.m_puchiPedido = m_eeExecutionTicks;
 +	ee.m_puchiHecho = 0;
@@ -1744,7 +1752,7 @@ index 5c8ded9..44b87e8 100644
  void CPS2VM::UpdateIop()
  {
  #ifdef PROFILE
-@@ -753,7 +1086,32 @@ void CPS2VM::UpdateIop()
+@@ -753,7 +1094,32 @@ void CPS2VM::UpdateIop()
  
  	while(m_iopExecutionTicks > 0)
  	{
@@ -1777,7 +1785,7 @@ index 5c8ded9..44b87e8 100644
  		if(m_iop->IsCpuIdle())
  		{
  			m_cpuUtilisation.iopIdleTicks += (m_iopExecutionTicks - executed);
-@@ -773,6 +1131,7 @@ void CPS2VM::UpdateIop()
+@@ -773,6 +1139,7 @@ void CPS2VM::UpdateIop()
  
  void CPS2VM::UpdateSpu()
  {
@@ -3510,7 +3518,7 @@ index 0e8ab92..4fbc1ad 100644
  	BasicBlockPtr BlockFactory(CMIPS&, uint32, uint32) override;
  
 diff --git a/Source/ee/Ee_SubSystem.cpp b/Source/ee/Ee_SubSystem.cpp
-index ba72195..f4a4b85 100644
+index ba72195..100d114 100644
 --- a/Source/ee/Ee_SubSystem.cpp
 +++ b/Source/ee/Ee_SubSystem.cpp
 @@ -1,4 +1,5 @@
@@ -3686,13 +3694,13 @@ index ba72195..f4a4b85 100644
 +std::atomic<uint32> g_puchiEsperasPurasCuenta[3];
 +#endif
 +
-+bool CSubSystem::PuchiEsEspera()
++bool CSubSystem::PuchiEsEspera(int ciclos)
 +{
 +#ifdef __EMSCRIPTEN__
-+	const auto& estado = m_EE.m_State;
++	auto& estado = m_EE.m_State;
 +	if(!g_puchiEsperasPuras || m_puchiPide || estado.nHasException || estado.callMsEnabled || (estado.nDelayedJumpAddr != MIPS_INVALID_PC)) return false;
 +	static_assert(sizeof(estado.nGPR) == 32 * 16, "registros de 128 bits");
-+	if(!PuchiEspera::Mira(m_puchiEspera, m_ram, PS2::EE_RAM_SIZE, estado.nPC, reinterpret_cast<const uint64*>(estado.nGPR)))
++	if(!PuchiEspera::Mira(m_puchiEspera, m_ram, PS2::EE_RAM_SIZE, estado.nPC, reinterpret_cast<uint64*>(estado.nGPR), ciclos > 0 ? ciclos : 0))
 +	{
 +		g_puchiEsperasPurasCuenta[1].store(m_puchiEspera.miradas, std::memory_order_relaxed);
 +		return false;
@@ -3736,7 +3744,7 @@ index ba72195..f4a4b85 100644
  	{
 -		executed = (quota - m_EE.m_executor->Execute(quota));
 +		//Una espera que no cambia nada (v0.155.0): la porción pasa sin ejecutarla, como con el hilo de reposo
-+		if(PuchiEsEspera())
++		if(PuchiEsEspera(quota))
 +		{
 +			m_isIdle = true;
 +			return 0;
@@ -3894,7 +3902,7 @@ index ba72195..f4a4b85 100644
  	}
  	else
 diff --git a/Source/ee/Ee_SubSystem.h b/Source/ee/Ee_SubSystem.h
-index 8628a45..7a9b390 100644
+index 8628a45..f4088ee 100644
 --- a/Source/ee/Ee_SubSystem.h
 +++ b/Source/ee/Ee_SubSystem.h
 @@ -18,6 +18,7 @@
@@ -3905,7 +3913,7 @@ index 8628a45..7a9b390 100644
  
  namespace Ee
  {
-@@ -66,6 +67,18 @@ namespace Ee
+@@ -66,6 +67,19 @@ namespace Ee
  		CIPU m_ipu;
  		CTimer m_timer;
  		CPS2OS* m_os = nullptr;
@@ -3918,13 +3926,14 @@ index 8628a45..7a9b390 100644
 +		bool m_puchiSalta = false;	//lo hecho ya está contado
 +		bool PuchiPide() const { return m_puchiPide; }
 +		//PuchiEmulator (v0.155.0): si el procesador está en una espera que no cambia nada (EeEspera.h), y dar la porción por pasada
-+		bool PuchiEsEspera();
++		bool PuchiEsEspera(int ciclos);
++		bool PuchiEsperaCambia() const { return m_puchiEspera.cambia; }	//con un contador: los registros ya no son los de antes (v0.219.0)
 +		void PuchiDarPorPasada(bool pasada) { m_isIdle = pasada; }
 +		PuchiEspera::Estado m_puchiEspera;
  		CIopBios& m_iopBios;
  
  		void* operator new(size_t allocSize)
-@@ -104,6 +117,9 @@ namespace Ee
+@@ -104,6 +118,9 @@ namespace Ee
  		void ExecuteIpu();
  
  		void CheckPendingInterrupts();
@@ -3934,7 +3943,7 @@ index 8628a45..7a9b390 100644
  
  		void FlushInstructionCache();
  
-@@ -113,6 +129,18 @@ namespace Ee
+@@ -113,6 +130,18 @@ namespace Ee
  		StatusRegisterCheckerMap m_statusRegisterCheckers;
  		bool m_isIdle = false;
  
@@ -5901,7 +5910,7 @@ index e2b43c9..612cfc3 100644
  	void Reset() override;
  
 diff --git a/Source/gs/GSH_OpenGL/GSH_OpenGL.cpp b/Source/gs/GSH_OpenGL/GSH_OpenGL.cpp
-index 7eb9460..035b4d6 100644
+index 7eb9460..f80f47b 100644
 --- a/Source/gs/GSH_OpenGL/GSH_OpenGL.cpp
 +++ b/Source/gs/GSH_OpenGL/GSH_OpenGL.cpp
 @@ -7,6 +7,7 @@
@@ -11435,7 +11444,7 @@ index 7eb9460..035b4d6 100644
 +	                         (1ull << 0x1A) | (1ull << 0x1B) | (1ull << 0x34) | (1ull << 0x35) | (1ull << 0x36) | (1ull << 0x37) |
 +	                         (1ull << 0x3B) | (1ull << 0x3D);
 +	constexpr uint64 altos = 0xFFFFull | (1ull << 0x3F);	//de SCISSOR_1 a ZBUF_2
-+	return (((reg & 0x40) ? altos : bajos) >> (reg & 0x3F)) & 1;
++	return reg < 0x80 && ((((reg & 0x40) ? altos : bajos) >> (reg & 0x3F)) & 1);	//los de 0x80 en adelante no existen
 +}
 +
 +static inline bool PuchiEsDescarte(uint32 r, uint32 s)

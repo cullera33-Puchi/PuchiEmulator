@@ -1469,13 +1469,16 @@ extern uint32_t g_puchiGlDibujos, g_puchiGlFundidos, g_puchiSinPintar;
 extern unsigned puchiProgramasLista, puchiListaPendientes;
 extern double puchiMsLista;
 extern int g_puchiListaTope;
+// Los dibujos que no se hacen porque su sombreador aún se está compilando (v0.219.0)
+extern int g_puchiSaltar;
+extern uint32_t g_puchiSaltados;
 
 extern "C" __attribute__((used, export_name("puchi_medida"))) double puchi_medida(int i)
 {
 	const PuchiMedidas& m = puchiMedidas;
 	const double v[] = { (double)m.regiones, (double)m.vivas, (double)m.bloques, (double)m.instrucciones, (double)m.invalidadas, (double)m.modulos,
 		(double)m.kb, m.ms, (double)m.entradas, (double)m.interpretados, (double)m.vaciados,
-		puchiMsListas, puchiMsWebgl, puchiMsSombreadores, (double)puchiSombreadores, (double)g_puchiGlDibujos, (double)g_puchiGlFundidos, (double)g_puchiSinPintar, (double)puchiProgramasLista, puchiMsLista, (double)puchiListaPendientes };
+		puchiMsListas, puchiMsWebgl, puchiMsSombreadores, (double)puchiSombreadores, (double)g_puchiGlDibujos, (double)g_puchiGlFundidos, (double)g_puchiSinPintar, (double)puchiProgramasLista, puchiMsLista, (double)puchiListaPendientes, (double)g_puchiSaltados };
 	return i >= 0 && i < (int)std::size(v) ? v[i] : 0;
 }
 // Para comparar (v0.120.0): bit 0, los dibujos con sus atributos guardados y unidos; bit 1, sin pintar las imágenes repetidas
@@ -1488,6 +1491,8 @@ extern "C" __attribute__((used, export_name("puchi_ajuste"))) void puchi_ajuste(
 {
 	if (i == 100) // los ms que se esperan al abrir los sombreadores de la vez anterior, para las pruebas
 		g_puchiListaTope = v;
+	if (i == 101) // 0, esperar siempre a los sombreadores nuevos
+		g_puchiSaltar = v;
 	if (i >= 0 && i < (int)std::size(puchiAjustes))
 		puchiAjustes[i] = v;
 }

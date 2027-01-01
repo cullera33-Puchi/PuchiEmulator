@@ -1,5 +1,15 @@
 [
   {
+    "version": "0.219.0",
+    "fecha": "01/01/2027",
+    "cambios": [
+      "PlayStation 2: The Warriors da mucho menos trabajo al procesador del iPhone.",
+      "Juegos abiertos desde iCloud sin copiarlos: corregidos los parones de un segundo al leer el disco, como en Ratchet & Clank de PSP.",
+      "PSP: menos parones cuando el juego enseña efectos nuevos. Lo nuevo puede tardar un instante en verse.",
+      "PS Vita: los gráficos de cada juego se guardan de una vez para otra, y el botón para mandar la partida dice lo que es."
+    ]
+  },
+  {
     "version": "0.218.0",
     "fecha": "01/01/2027",
     "cambios": [

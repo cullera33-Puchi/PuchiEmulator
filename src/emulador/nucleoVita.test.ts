@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { aVita, leerConTrozos, leerListaVita, ponerListaVita, programasDeLista } from './nucleoVita'
+import { aVita, leerConTrozos, leerListaVita, NucleoVita, ponerListaVita, programasDeLista } from './nucleoVita'
 import { bit } from './botones'
 
 describe('PS Vita', () => {
@@ -77,5 +77,13 @@ describe('PS Vita', () => {
     expect(programasDeLista(leerListaVita(a)!)).toBe(3)
     ponerListaVita(b, leerListaVita(a)!)
     expect(b.ficheros.has(`${base}/v27nm-side.frag`)).toBe(true)
+
+    // Lo que se entrega se va a otro hilo con su memoria: la segunda vez tiene que estar entera (v0.219.0)
+    const nucleo = Object.assign(Object.create(NucleoVita.prototype) as NucleoVita, { m: { FS: a, _pv_medida: () => 3 }, listaLeida: [], programasLeidos: -1 })
+    const [primera] = nucleo.leerSombreadores()
+    const largo = primera.datos.length
+    structuredClone(primera.datos, { transfer: [primera.datos.buffer as ArrayBuffer] })
+    expect(primera.datos.length).toBe(0)
+    expect(nucleo.leerSombreadores()[0].datos.length).toBe(largo)
   })
 })

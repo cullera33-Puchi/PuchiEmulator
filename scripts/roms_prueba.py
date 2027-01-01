@@ -2789,7 +2789,10 @@ def ps2_elf(dibujos: int = 0, texturas: int = 0, codigo: bool = False, redondeo:
     color = PS2_PAQUETE + 16 * (1 + PS2_FONDO)
     # Con espera pura (v0.155.0), delante de todo y en un sitio fijo, la rutina del retrazado, que cuenta en 0x00200020, y la
     # función a la que llama el bucle de espera por puntero, como la de Burnout 3: apunta el menor valor que le pasan
-    pura = truco == 'espera-pura'
+    # Con contador (v0.219.0), como The Warriors: la espera cuenta las vueltas, y la función vuelve a escribir en cada una lo que
+    # ya estaba. Antes, otra que solo acaba al pasar de 2000 vueltas: si no acaba en la 2001 justa, el juego se queda parado
+    contador = truco == 'espera-contador'
+    pura = truco == 'espera-pura' or contador
     PURA_RUTINA, PURA_FUNCION = PS2_BASE + 8, PS2_BASE + 8 + 6 * 4
     programa = [
         *([('j', 'inicio'), ('nop',),
@@ -2861,11 +2864,20 @@ def ps2_elf(dibujos: int = 0, texturas: int = 0, codigo: bool = False, redondeo:
           # Con espera pura (v0.155.0), como Burnout 3: no mira el hardware, sino una cuenta que sube la rutina del retrazado,
           # en un bucle de varios bloques con una llamada por puntero. Ni Play! ni la espera de dos bloques lo reconocen
           [('lui', 't4', 0x0020), ('lw', 't5', 0x24, 't4'),
+           *([('addu', 's4', 'zero', 'zero'), ('ori', 's5', 'zero', 2000), ('sw', 'zero', 0x38, 't4'),
+              'cuenta:', ('sw', 's5', 0x3C, 't4'), ('lw', 't6', 0x38, 't4'), ('bne', 't6', 'zero', 'cuenta_mal'), ('addiu', 's4', 's4', 1),
+              ('addu', 'v0', 's4', 'zero'), ('.word', 0x02A2102B),                            # sltu v0,s5,v0
+              ('beq', 'v0', 'zero', 'cuenta'), ('nop',),
+              ('addiu', 't6', 'zero', 2001), ('beq', 's4', 't6', 'cuenta_bien'), ('nop',),
+              'cuenta_mal:', ('j', 'cuenta_mal'), ('nop',),
+              'cuenta_bien:', ('addu', 's4', 'zero', 'zero'), *_li('s5', 0xFFFFFF)] if contador else []),
            'pura:', ('lw', 't6', 0x20, 't4'), ('addu', 's3', 'zero', 'zero'),
            ('beql', 't6', 't5', 'pura_igual'), ('addiu', 's3', 'zero', 1),
            'pura_igual:', ('lw', 'v0', 0x30, 't4'), ('beq', 'v0', 'zero', 'pura_sin'), ('addu', 'a0', 's3', 'zero'),
            ('.word', 0x0040F809), ('nop',),                                                  # jalr v0
-           'pura_sin:', ('bne', 's3', 'zero', 'pura'), ('nop',),
+           'pura_sin:', *([('addu', 'v0', 's4', 'zero'), ('.word', 0x02A2102B), ('bne', 'v0', 'zero', 'cuenta_mal'),
+                           ('addiu', 's4', 's4', 1), ('sw', 's5', 0x3C, 't4')] if contador else []),
+           ('bne', 's3', 'zero', 'pura'), ('nop',),
            ('sw', 't6', 0x24, 't4')] if pura else
           ['espera:', ('lw', 't1', 0x1000, 't0'), ('andi', 't1', 't1', 8), ('beq', 't1', 'zero', 'espera'), ('nop',)]),
         ('addiu', 't1', 'zero', 8), ('sw', 't1', 0x1000, 't0'),     # borra VSINT
@@ -3069,7 +3081,7 @@ def main() -> None:
     # y los objetos pintados en capas (v0.135.0), los que leen el alfa de la
     # imagen, las imágenes pequeñas dibujadas a la vez que la pantalla y las páginas borradas a medias (v0.138.0)
     # y las sombras contadas en el alfa y la imagen suavizada por tiras de Jak and Daxter (v0.150.0)
-    for truco in ('bytes', 'memoria', 'mezclas', 'capas', 'vanas', 'esperas', 'apartes', 'mitades', 'columnas', 'huecos', 'trozos', 'montones', 'pareja', 'video', 'curva-suma', 'ipu', 'ipu-mitad', 'letras', 'solo-altos', 'alfa-fila', 'copia', 'niveles', 'niveles-juego', 'niveles-dibujados', 'alfa-nula', 'espera-pura', 'campos',
+    for truco in ('bytes', 'memoria', 'mezclas', 'capas', 'vanas', 'esperas', 'apartes', 'mitades', 'columnas', 'huecos', 'trozos', 'montones', 'pareja', 'video', 'curva-suma', 'ipu', 'ipu-mitad', 'letras', 'solo-altos', 'alfa-fila', 'copia', 'niveles', 'niveles-juego', 'niveles-dibujados', 'alfa-nula', 'espera-pura', 'espera-contador', 'campos',
                   'sombras', 'tiras', 'tira-suelta', 'descartados', 'media-z'):
         (SALIDA / f'prueba-ps2-{truco}.iso').write_bytes(ps2_iso(truco=truco))
     # Dos formatos en la misma zona de profundidad (v0.130.0, Need for Speed: Most Wanted)

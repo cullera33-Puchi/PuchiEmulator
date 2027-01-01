@@ -19,6 +19,8 @@ Lista viva, pedida el 31/12/2026. Lo que se confirma se quita de aquí y queda e
 | Qué | Para qué |
 | --- | --- |
 | Jak and Daxter o Gran Turismo 4, un rato largo (v0.217.0 o posterior) | Cuánto baja el trabajo y el calor con los núcleos nuevos |
+| Ratchet & Clank de PSP desde iCloud, unos minutos (v0.219.0 o posterior) | Si se acaban los parones de un segundo |
+| The Warriors, unos minutos (v0.219.0 o posterior) | Cuánto baja el trabajo del procesador |
 | Un juego de rol de GBA, Super Nintendo o DS (v0.206.0 o posterior) | Medir el ahorro con la imagen quieta |
 | Cerrar varios juegos de PlayStation 2 seguidos (v0.204.0 o posterior) | Que el hilo se cierre siempre |
 | Super Smash Bros. de 3DS en los menús, con un guardado rápido donde se note el tirón | Las lecturas de la pantalla |
@@ -31,6 +33,7 @@ Lista viva, pedida el 31/12/2026. Lo que se confirma se quita de aquí y queda e
 
 ## Por probar
 
+- Persona 4 Golden con la traducción corregida (`Persona4-espanol-2.puchitrad`, 01/01/2027): que pase la escena de clase del 13 de abril.
 - Copia de toda la app: si termina de guardarse en iCloud.
 - Trucos: poner y quitar uno en PlayStation 2, GameCube, PSP y Dreamcast.
 - PuchiSincro en la ROG Ally, un juego en cada sentido.
@@ -43,7 +46,6 @@ Lista viva, pedida el 31/12/2026. Lo que se confirma se quita de aquí y queda e
 ## Después
 
 - Seguir bajando el consumo de PlayStation 2 y GameCube, que es lo prioritario; después Nintendo 3DS, PSP y PS Vita (petición del 1/1).
-- Con el próximo núcleo de PlayStation 2: `PuchiSoloGuarda` no descarta los registros por encima de 0x7F y mira fuera de `m_nReg` (visto en la revisión del 1/1; sin efecto conocido).
 - Persona 4 Golden: seguir cuando el usuario juegue más. Lo siguiente en el dibujo, dejar en la tarjeta gráfica las mallas que no cambian (unos 4,6 MB por imagen en la calle comercial).
 - SingStar de PlayStation 2 con el micro del iPhone (pedido el 31/12): Play! no imita sus micros USB. Primero, que el usuario abra el juego, diga hasta dónde llega y mande el registro; si pasa de los menús, imitar los micros y pasarles el sonido del iPhone (`getUserMedia`, un solo cantante, auriculares con cable y retraso ajustable). Esfuerzo medio.
 - Leve: elegir la plataforma con el mando en la ficha de un juego de fuera, y la cola del filtro de sonido de PS Vita.

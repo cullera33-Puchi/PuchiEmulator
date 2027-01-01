@@ -2674,11 +2674,16 @@ test('PlayStation 2: un estado guardado en mitad de una orden de vídeo sigue po
   await expect.poll(() => fondo(), { timeout: 40_000 }).toBe('verde')
 })
 
-test('PlayStation 2 y GameCube se juegan desde un fichero de Archivos, sin copiarlo (v0.136.0)', async ({ page, browserName }) => {
+test('PlayStation 2, GameCube y PSP se juegan desde un fichero de Archivos, sin copiarlo (v0.136.0)', async ({ page, browserName }) => {
   test.skip(browserName === 'webkit', 'El WebKit de Linux no tiene OPFS')
-  test.setTimeout(150_000)
+  test.setTimeout(240_000)
+  // Aislada, como en el iPhone: el disco lo lee su hilo, que con estos ficheros no puede usar el acceso síncrono (v0.219.0)
   await page.goto('/')
-  for (const [fichero, consola] of [['prueba-ps2.iso', 'PlayStation 2'], ['prueba-gc.iso', 'GameCube']] as const) {
+  await page.evaluate(() => navigator.serviceWorker.ready)
+  await page.reload()
+  await expect.poll(() => page.evaluate(() => crossOriginIsolated), { timeout: 15_000 }).toBe(true)
+  const registro = () => page.evaluate(() => (JSON.parse(localStorage.getItem('puchiemulator-registro') ?? '[]') as { m: string; x?: string }[]).filter((e) => e.m === 'Rendimiento' || e.m === 'Juego abierto').slice(-2).map((e) => e.x ?? '').join('\n'))
+  for (const [fichero, consola] of [['prueba-ps2.iso', 'PlayStation 2'], ['prueba-gc.iso', 'GameCube'], ['prueba-psp.iso', 'PSP']] as const) {
     await page.getByRole('button', { name: 'Ajustes' }).click()
     await page.getByRole('button', { name: /^Almacenamiento/ }).click()
     await page.getByRole('button', { name: /^Juegos en iCloud/ }).click()
@@ -2695,6 +2700,7 @@ test('PlayStation 2 y GameCube se juegan desde un fichero de Archivos, sin copia
     await expect(page.getByTestId('pantalla')).toBeVisible()
     await page.getByRole('button', { name: 'Guardar rápido' }).click()
     await expect(page.getByText('Guardado rápido', { exact: true })).toBeVisible({ timeout: 20_000 })
+    await expect.poll(registro, { timeout: 25_000 }).toMatch(/"sinCopiar":true[\s\S]*"discoVia":"fichero"/)
     await page.getByRole('button', { name: 'Menú' }).click()
     await page.getByRole('button', { name: 'Salir a la biblioteca' }).click()
     await expect(page.getByTestId('biblioteca')).toBeVisible()
@@ -10064,6 +10070,29 @@ test('PlayStation 2: una espera de varios bloques que no cambia nada (como la de
   expect(registro).not.toContain('El emulador ha fallado')
 })
 
+test('PlayStation 2: una espera que cuenta sus vueltas (como la de The Warriors) se da por pasada con las vueltas sumadas (v0.219.0)', async ({ page, browserName }) => {
+  test.skip(browserName === 'webkit', SIN_WEBGL_HILO)
+  test.setTimeout(120_000)
+  const rendimiento = () =>
+    page.evaluate(() => (JSON.parse(localStorage.getItem('puchiemulator-registro') ?? '[]') as { m: string; x?: string }[]).filter((e) => e.m === 'Rendimiento').pop()?.x ?? '')
+  await page.goto('/')
+  await selector(page).setInputFiles(rom('prueba-ps2-espera-contador.iso'))
+  await entrar(page, 'PlayStation 2')
+  await page.getByRole('button', { name: /^prueba-ps2-espera-contador, PlayStation 2/ }).click()
+  await expect(page.getByText('Cargando…')).toBeHidden({ timeout: 60_000 })
+  // Si una espera con tope no acaba en la vuelta justa, el programa se queda parado y deja de cambiar de color
+  await expect.poll(() => tono(page), { timeout: 20_000 }).toBe('verde')
+  await expect.poll(rendimiento, { timeout: 25_000 }).toContain('"esperasPuras":')
+  const r = JSON.parse(await rendimiento())
+  expect(r.detalle.esperasPuras).toBeGreaterThan(100)
+  // Sin reconocerla, el procesador de la consola va ocupado todo el tiempo
+  expect(r.detalle.eeOcupado).toBeLessThan(30)
+  // Y sale de cada espera: el fondo cambia de color en cada imagen
+  expect(r.distintasSeg).toBeGreaterThan(20)
+  const registro = await page.evaluate(() => localStorage.getItem('puchiemulator-registro') ?? '')
+  expect(registro).not.toContain('El emulador ha fallado')
+})
+
 test('PlayStation 2: un juego que no espera a la pantalla no hace imágenes de más, y con «La mitad» hace una cada dos (v0.110.0)', async ({ page, browserName }) => {
   test.skip(browserName === 'webkit', SIN_WEBGL_HILO)
   test.setTimeout(150_000)
@@ -12853,6 +12882,9 @@ test('PS Vita (en pruebas): juego en .zip, imagen, mando con dos palancas, táct
   await expect.poll(guardado, { timeout: 15_000 }).toEqual(UNO)
   await page.getByRole('button', { name: 'Menú', exact: true }).click()
   await expect(page.getByText('Estados guardados')).toHaveCount(0)
+  // Sin estados, el botón para el chat manda la partida y lo dice (v0.219.0)
+  await page.getByRole('button', { name: 'Enviar la partida de este juego' }).click()
+  await expect(page.getByText(/^Partida lista \(/)).toBeVisible()
   // Sin traducir se nota al volver a abrir el juego, y reiniciar lo abre otra vez: sigue con el intérprete
   await page.getByRole('button', { name: /^Pantalla/ }).click()
   await page.getByRole('switch', { name: 'Traducir el código de PS Vita' }).click()

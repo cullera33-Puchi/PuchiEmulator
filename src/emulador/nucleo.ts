@@ -534,7 +534,7 @@ export const a3ds = (mascara: number): number => mascara & 0x3fff
 
 /** Lo que dan `puchi_medida` de Flycast (nucleos/flycast.patch, puchi_base.cpp) y la de PPSSPP (nucleos/psp/IRWasm.cpp), en orden */
 const MEDIDAS_DC = ['regiones', 'vivas', 'bloques', 'instrucciones', 'invalidadas', 'modulos', 'kb', 'msTraducir', 'entradas', 'interpretados', 'tramos', 'vaciados', 'escenas', 'msDibujo', 'msSonido', 'msCpu'] as const
-const MEDIDAS_PSP = ['regiones', 'vivas', 'bloques', 'instrucciones', 'invalidadas', 'modulos', 'kb', 'msTraducir', 'entradas', 'interpretados', 'vaciados', 'msListas', 'msWebgl', 'msSombreadores', 'sombreadores', 'glDibujos', 'glFundidos', 'sinPintar', 'listaSombreadores', 'msLista', 'listaPendientes'] as const
+const MEDIDAS_PSP = ['regiones', 'vivas', 'bloques', 'instrucciones', 'invalidadas', 'modulos', 'kb', 'msTraducir', 'entradas', 'interpretados', 'vaciados', 'msListas', 'msWebgl', 'msSombreadores', 'sombreadores', 'glDibujos', 'glFundidos', 'sinPintar', 'listaSombreadores', 'msLista', 'listaPendientes', 'sombSaltados'] as const
 /** Nintendo 64 (v0.118.0): el dibujo en lotes (nucleos/n64/PuchiGlN64.cpp) y las imágenes repetidas que no se vuelven a pintar (v0.139.0) */
 const MEDIDAS_N64 = ['glDibujos', 'glFundidos', 'glLotes', 'glOrdenes', 'glSubidas', 'glKb', 'msLotes', 'sinPintar'] as const
 /** PlayStation (v0.99.0): las del traductor propio (nucleos/psx/Traductor.cpp) */
@@ -1305,7 +1305,7 @@ export class Nucleo {
           // fotograma (`msFotograma`) es el procesador de la consola y el sonido. Desde la v0.120.0, los dibujos del
           // juego, los que se han unido al anterior y las imágenes repetidas que no se han vuelto a pintar. Y la primera vez, los
           // sombreadores de la vez anterior preparados al abrir, lo que se ha esperado y los que quedaban (v0.177.0)
-          { glDibujos: Math.round(d('glDibujos') / n), glFundidos: Math.round(d('glFundidos') / n), sinPintar: d('sinPintar'), msListas: r(d('msListas') / n), msWebgl: r(d('msWebgl') / n), sombreadores: d('sombreadores'), msSombreadores: Math.round(d('msSombreadores')), ...(antes ? {} : { listaSombreadores: total('listaSombreadores'), msLista: Math.round(total('msLista')), listaPendientes: total('listaPendientes') }) }
+          { glDibujos: Math.round(d('glDibujos') / n), glFundidos: Math.round(d('glFundidos') / n), sinPintar: d('sinPintar'), msListas: r(d('msListas') / n), msWebgl: r(d('msWebgl') / n), sombreadores: d('sombreadores'), msSombreadores: Math.round(d('msSombreadores')), ...(d('sombSaltados') ? { sombSaltados: d('sombSaltados') } : {}), ...(antes ? {} : { listaSombreadores: total('listaSombreadores'), msLista: Math.round(total('msLista')), listaPendientes: total('listaPendientes') }) }
         : { msProcesador: r((d('msCpu') - d('msDibujo') - d('msSonido') - d('msTraducir')) / n), msDibujo: r(d('msDibujo') / n), msSonido: r(d('msSonido') / n), escenas: r(d('escenas') / n) }),
       entradas: Math.round(d('entradas') / n),
       interpretados: Math.round(d('interpretados') / n),

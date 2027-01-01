@@ -423,12 +423,16 @@ export class NucleoVita implements NucleoMotor {
   leerSombreadores(): FicheroSombreadores[] {
     // El número de programas de la lista solo crece: sin nada nuevo no hace falta volver a leerla
     const programas = this.m._pv_medida(47) + (this.m._pv_medida(49) ? 0.5 : 0)
-    if (programas === this.programasLeidos) return this.listaLeida
+    if (programas === this.programasLeidos) return this.copiaLista()
     const datos = leerListaVita(this.m.FS)
     // La consola la escribe al acabar la imagen: si aún no lleva los últimos, se vuelve a leer la próxima vez (v0.195.0)
     if (datos && programasDeLista(datos) >= Math.floor(programas)) this.programasLeidos = programas
     this.listaLeida = datos ? [{ nombre: LISTA_SOMBREADORES, datos }] : []
-    return this.listaLeida
+    return this.copiaLista()
+  }
+  /** Lo que sale del hilo se lleva su memoria: si fuera la lista guardada, la próxima vez estaría vacía (v0.219.0) */
+  private copiaLista(): FicheroSombreadores[] {
+    return this.listaLeida.map((f) => ({ ...f, datos: f.datos.slice() }))
   }
   opcion(): void {}
   ponerMando(): void {}

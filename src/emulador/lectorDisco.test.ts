@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it } from 'vitest'
 import { readFileSync } from 'node:fs'
 import { leerConLector, LectorDisco, repartir } from './lectorDisco'
-import { leerUno, queridos } from './lectorDisco.worker'
+import { esperarPeticion, leerUno, leerUnoSinParar, queridos } from './lectorDisco.worker'
 import { C, CABECERA, SITIOS, TAMANO, TROZO } from './lectorMemoria'
 
 /** Un fichero cuyo contenido se sabe por la posición */
@@ -114,6 +114,44 @@ describe('el disco leído por adelantado (v0.133.0)', () => {
     expect(queridos(c)).toEqual([4])
     c[C.urgente] = 0
     expect(queridos(c)).toEqual([0, 1, 2, 4])
+  })
+
+  it('de iCloud, sin parar el hilo: mientras llega un trozo se atienden otras cosas, y da lo mismo (v0.219.0)', async () => {
+    const m = montar([6 * TROZO + 99])
+    let otras = 0
+    const reloj = setInterval(() => otras++, 1)
+    const leer = async (trozo: number) => {
+      await new Promise((r) => setTimeout(r, 15))
+      return Uint8Array.from({ length: Math.min(TROZO, 6 * TROZO + 99 - trozo * TROZO) }, (_, i) => byte(0, trozo * TROZO + i))
+    }
+    m.c[C.urgente] = 5
+    while (await leerUnoSinParar(m.memoria, m.c, leer));
+    clearInterval(reloj)
+    expect(otras).toBeGreaterThan(3)
+    const d = new Uint8Array(300)
+    const l = new LectorDisco(m.memoria, m.sitios, 'fichero')
+    expect(l.leer(0, 6 * TROZO - 200, d)).toBe(200)
+    expect(l.leer(0, 6 * TROZO, d)).toBe(99)
+    expect(d[98]).toBe(byte(0, 6 * TROZO + 98))
+    expect(m.c[C.esperas]).toBe(0)
+  })
+
+  it('de iCloud, espera una petición devolviendo el hilo, también sin waitAsync', async () => {
+    const { c } = montar([TROZO])
+    const suyo = Object.getOwnPropertyDescriptor(Atomics, 'waitAsync')
+    for (const con of [true, false]) {
+      if (!con) Object.defineProperty(Atomics, 'waitAsync', { value: undefined, configurable: true })
+      const visto = Atomics.load(c, C.pide)
+      setTimeout(() => {
+        Atomics.add(c, C.pide, 1)
+        Atomics.notify(c, C.pide)
+      }, 20)
+      const t = performance.now()
+      await esperarPeticion(c, visto)
+      expect(performance.now() - t).toBeGreaterThan(10)
+      expect(performance.now() - t).toBeLessThan(300)
+    }
+    if (suyo) Object.defineProperty(Atomics, 'waitAsync', suyo)
   })
 
   it('en WORKERFS, el disco pasa por él y lo demás, como siempre', () => {

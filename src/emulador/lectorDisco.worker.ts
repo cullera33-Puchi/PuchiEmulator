@@ -1,14 +1,10 @@
 /**
  * El hilo que lee el disco por adelantado (v0.133.0; `lectorDisco.ts`). No atiende mensajes una vez en marcha: duerme en
  * la memoria compartida hasta que la consola pide algo, con plazo, para que se pueda parar (en Safari, un hilo dormido sin
- * plazo no muere).
+ * plazo no muere). Con un juego de iCloud sin copiar no duerme nunca: lee y espera sin parar el hilo (v0.219.0).
  */
 import { tomarCandado } from './candado'
 import { ADELANTE, C, CABECERA, EN_USO, LISTO, LLEGANDO, SITIOS, TROZO, VACIO, type OrdenLector, type RespuestaLector } from './lectorMemoria'
-
-declare class FileReaderSync {
-  readAsArrayBuffer(b: Blob): ArrayBuffer
-}
 
 interface Acceso {
   read(b: Uint8Array, o: { at: number }): number
@@ -38,21 +34,25 @@ export function queridos(c: Int32Array): number[] {
   return lista.slice(0, SITIOS - 2)
 }
 
-/** Lee el que más falta hace. False si ya están todos */
-export function leerUno(memoria: SharedArrayBuffer, c: Int32Array, leer: LeerTrozoDisco): boolean {
+/** Coge sitio para el que más falta hace. Null si ya están todos */
+function apartar(c: Int32Array): { trozo: number; sitio: number } | 'otra vez' | null {
   const lista = queridos(c)
   const falta = lista.find((t) => {
     for (let i = 0; i < SITIOS; i++) if (Atomics.load(c, C.trozo + i) === t && Atomics.load(c, C.estado + i) !== VACIO) return false
     return true
   })
-  if (falta === undefined) return false
+  if (falta === undefined) return null
   const i = sitioLibre(c, lista)
-  if (i < 0) return false
+  if (i < 0) return null
   const antes = Atomics.load(c, C.estado + i)
-  if (Atomics.compareExchange(c, C.estado + i, antes, LLEGANDO) !== antes) return true
+  if (Atomics.compareExchange(c, C.estado + i, antes, LLEGANDO) !== antes) return 'otra vez'
   Atomics.store(c, C.trozo + i, falta)
-  const t0 = performance.now()
-  Atomics.store(c, C.bytes + i, leer(falta, new Uint8Array(memoria, CABECERA + i * TROZO, TROZO)))
+  return { trozo: falta, sitio: i }
+}
+
+/** Ya está en la memoria: lo que ha tardado y a despertar a la consola */
+function entregar(c: Int32Array, i: number, bytes: number, t0: number): void {
+  Atomics.store(c, C.bytes + i, bytes)
   const ms = Math.round(performance.now() - t0)
   if (ms > Atomics.load(c, C.msLeer)) Atomics.store(c, C.msLeer, ms)
   Atomics.add(c, C.leidos, 1)
@@ -63,7 +63,36 @@ export function leerUno(memoria: SharedArrayBuffer, c: Int32Array, leer: LeerTro
   Atomics.store(c, C.estado + i, LISTO)
   Atomics.add(c, C.listo, 1)
   Atomics.notify(c, C.listo)
+}
+
+const sitioDe = (memoria: SharedArrayBuffer, i: number) => new Uint8Array(memoria, CABECERA + i * TROZO, TROZO)
+
+/** Lee el que más falta hace. False si ya están todos */
+export function leerUno(memoria: SharedArrayBuffer, c: Int32Array, leer: LeerTrozoDisco): boolean {
+  const a = apartar(c)
+  if (!a || a === 'otra vez') return !!a
+  const t0 = performance.now()
+  entregar(c, a.sitio, leer(a.trozo, sitioDe(memoria, a.sitio)), t0)
   return true
+}
+
+/** Lo mismo sin parar el hilo mientras llega (v0.219.0) */
+export async function leerUnoSinParar(memoria: SharedArrayBuffer, c: Int32Array, leer: (trozo: number) => Promise<Uint8Array>): Promise<boolean> {
+  const a = apartar(c)
+  if (!a || a === 'otra vez') return !!a
+  const t0 = performance.now()
+  const datos = await leer(a.trozo)
+  sitioDe(memoria, a.sitio).set(datos)
+  entregar(c, a.sitio, datos.length, t0)
+  return true
+}
+
+type EsperaSinParar = (c: Int32Array, i: number, v: number, ms: number) => { async: boolean; value: Promise<string> | string }
+/** Espera una petición devolviendo el hilo a Safari; sin `Atomics.waitAsync`, mirando cada pocos milisegundos */
+export async function esperarPeticion(c: Int32Array, visto: number): Promise<void> {
+  const f = (Atomics as unknown as { waitAsync?: EsperaSinParar }).waitAsync
+  if (f) await f(c, C.pide, visto, 500).value
+  else for (let n = 0; n < 100 && Atomics.load(c, C.pide) === visto; n++) await new Promise((r) => setTimeout(r, 4))
 }
 
 /** Abre cada fichero con el acceso síncrono; null si alguno está cogido o no está */
@@ -96,22 +125,42 @@ if (typeof self !== 'undefined' && 'postMessage' in self)
       )
       // Safari no siempre deja leer en una memoria compartida: se lee en la suya y se copia
       const propia = new Uint8Array(TROZO)
-      const leer: LeerTrozoDisco = (trozo, destino) => {
+      const donde = (trozo: number) => {
         let k = ficheros.length - 1
         while (k > 0 && ficheros[k].base > trozo) k--
-        const { fichero, base } = ficheros[k]
-        const at = (trozo - base) * TROZO
-        const datos = accesos ? propia.subarray(0, accesos[k].read(propia, { at })) : new Uint8Array(new FileReaderSync().readAsArrayBuffer(fichero.slice(at, at + TROZO)))
+        return { k, at: (trozo - ficheros[k].base) * TROZO }
+      }
+      mandar({ listo: true, acceso: !!accesos })
+      /*
+       * Sin el acceso síncrono (un juego de iCloud que no se ha copiado), nada de FileReaderSync ni de dormir con Atomics.wait
+       * (v0.219.0). En Safari, un hilo que no vuelve a su bucle se queda con relojes caducados, y la siguiente lectura
+       * síncrona puede esperar entonces un segundo entero (WorkerDedicatedRunLoop::runInMode): las paradas de un segundo justo
+       */
+      if (!accesos) {
+        const leer = async (trozo: number) => {
+          const { k, at } = donde(trozo)
+          return new Uint8Array(await ficheros[k].fichero.slice(at, at + TROZO).arrayBuffer())
+        }
+        for (;;) {
+          const visto = Atomics.load(c, C.pide)
+          if (Atomics.load(c, C.cerrar)) break
+          if (!(await leerUnoSinParar(memoria, c, leer))) await esperarPeticion(c, visto)
+        }
+        self.close()
+        return
+      }
+      const leer: LeerTrozoDisco = (trozo, destino) => {
+        const { k, at } = donde(trozo)
+        const datos = propia.subarray(0, accesos[k].read(propia, { at }))
         destino.set(datos)
         return datos.length
       }
-      mandar({ listo: true, acceso: !!accesos })
       for (;;) {
         const visto = Atomics.load(c, C.pide)
         if (Atomics.load(c, C.cerrar)) break
         if (!leerUno(memoria, c, leer)) Atomics.wait(c, C.pide, visto, 500)
       }
-      for (const a of accesos ?? []) a.close()
+      for (const a of accesos) a.close()
       self.close()
     } catch (err) {
       Atomics.store(c, C.roto, 1)

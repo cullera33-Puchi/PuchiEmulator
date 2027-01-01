@@ -13,7 +13,12 @@
  * de reposo. La comprobación se repite en cada porción, porque entre una y otra una interrupción o una DMA pueden
  * haber cambiado la memoria que mira el bucle.
  *
- * Nada de lo que hay aquí cambia el estado de la consola. */
+ * Con un contador (v0.219.0): The Warriors espera a la tarjeta gráfica contando las vueltas, por si pasa demasiado tiempo, y
+ * en cada una llama a una función que vuelve a escribir lo que ya estaba escrito. Una escritura así no cambia nada. Y de los
+ * registros que cambian se mira si en cada vuelta suman siempre lo mismo y solo se usan para sumar y para comparar: si ninguna
+ * de esas comparaciones cambia en las vueltas que caben en la porción, el resultado es el de antes con las vueltas sumadas.
+ *
+ * Nada de lo que hay aquí cambia el estado de la consola, salvo esos contadores. */
 #pragma once
 
 #include <cstdint>
@@ -28,7 +33,7 @@ namespace PuchiEspera
 	using i64 = int64_t;
 
 	constexpr u32 MAX_INSTRUCCIONES = 384;	//una vuelta de la espera, con las funciones a las que llame
-	constexpr u32 SITIOS = 16;
+	constexpr u32 SITIOS = 64;
 	constexpr u32 FALLOS_SEGUIDOS = 4;	//tras tantos, ese sitio no se vuelve a mirar en un rato
 	constexpr u32 DESCANSO = 2048;		//porciones
 
@@ -38,6 +43,7 @@ namespace PuchiEspera
 		u64 suma = 0;
 		u32 fallos = 0;
 		u32 hasta = 0;	//porción hasta la que no se mira
+		bool igual = false;	//la última vez, con los mismos registros que la anterior
 	};
 
 	struct Estado
@@ -49,6 +55,9 @@ namespace PuchiEspera
 		u32 esperas = 0;	//porciones dadas por pasadas
 		u32 miradas = 0;	//veces que se ha ejecutado la copia
 		u32 ultima = 0;		//dónde estaba el procesador la última vez
+		//Los contadores (v0.219.0): los ciclos que han sobrado de la última vuelta y si la última vez se han cambiado registros
+		u32 resto = 0;
+		bool cambia = false;
 	};
 
 	inline u64 Suma(const u64* registros)
@@ -87,12 +96,25 @@ namespace PuchiEspera
 		return ram + f;
 	}
 
-	//Ejecuta desde `pc` con una copia de la mitad baja de los registros. true si vuelve a `pc` con los mismos registros
-	//sin nada que pueda cambiar el estado de la consola ni depender de algo que no sea la memoria del juego
-	inline bool VuelveIgual(const u8* ram, u32 tamRam, u32 pc0, const u64* registros128)
+	//Un contador y todo lo que sale de él tienen que caber en 31 bits: así sumar en 32 o en 64 da lo mismo
+	inline bool Cabe(i64 v)
+	{
+		return v >= 0 && v < 0x7FFFFFFF;
+	}
+
+	//Ejecuta una vuelta desde `pc` con una copia de la mitad baja de los registros. true si vuelve a `pc` sin nada que pueda
+	//cambiar el estado de la consola ni depender de algo que no sea la memoria del juego. `suma`, lo que cada registro crece en
+	//cada vuelta: al entrar, lo que se supone; con `medir`, sale lo que ha crecido, sin comprobar nada más. `vueltas`, para
+	//cuántas tienen que valer las comparaciones, y `instrucciones`, las de una vuelta
+	inline bool Vuelta(const u8* ram, u32 tamRam, u32 pc0, const u64* registros128, i64* suma, bool medir, u32 vueltas, u32& instrucciones)
 	{
 		u64 r[32];
-		for(u32 i = 0; i < 32; i++) r[i] = registros128[i * 2];
+		i64 d[32];
+		for(u32 i = 0; i < 32; i++)
+		{
+			r[i] = registros128[i * 2];
+			d[i] = medir ? 0 : suma[i];
+		}
 		if(r[0] != 0) return false;
 		u32 pc = pc0;
 		u32 salto = 0;
@@ -117,8 +139,59 @@ namespace PuchiEspera
 				else if(probable) anula = true;
 			};
 			auto pon = [&](u32 cual, u64 v) {
-				if(cual) r[cual] = v;
+				if(!cual) return;
+				r[cual] = v;
+				d[cual] = 0;
 			};
+			//Lo que crece en cada vuelta solo puede sumarse, copiarse y compararse con algo que no crece
+			const u32 cod = op >> 26;
+			bool hecho = false;
+			if(!medir && (d[rs] | d[rt]) && cod != 0x02 && cod != 0x03)
+			{
+				const u32 fun = op & 63;
+				const i64 a = static_cast<i64>(r[rs]), b = static_cast<i64>(r[rt]);
+				const bool inmediato = cod == 0x08 || cod == 0x09 || cod == 0x18 || cod == 0x19 || cod == 0x0A || cod == 0x0B;
+				const bool tres = cod == 0 && (fun == 0x20 || fun == 0x21 || fun == 0x2C || fun == 0x2D || fun == 0x2A || fun == 0x2B || (fun == 0x25 && (!rs || !rt)));
+				//Las demás, solo si el registro que crece es el que se escribe: en las de la forma I, rt es el destino
+				const bool escribeRt = (cod >= 0x0C && cod <= 0x0F) || (cod >= 0x20 && cod <= 0x27) || cod == 0x37;
+				if(inmediato && d[rs])
+				{
+					const bool compara = cod == 0x0A || cod == 0x0B;
+					const i64 fin = a + d[rs] * vueltas;
+					if(!Cabe(a) || !Cabe(fin)) return false;
+					if(compara)
+					{
+						if(inm < 0 || (a < inm) != (fin < inm)) return false;
+						pon(rt, a < inm);
+					}
+					else
+					{
+						if(!Cabe(a + inm) || !Cabe(fin + inm)) return false;
+						const i64 crece = d[rs];
+						pon(rt, static_cast<u64>(a + inm));
+						if(rt) d[rt] = crece;
+					}
+					hecho = true;
+				}
+				else if(tres)
+				{
+					const i64 da = d[rs], db = d[rt], fa = a + da * vueltas, fb = b + db * vueltas;
+					if(!Cabe(a) || !Cabe(b) || !Cabe(fa) || !Cabe(fb)) return false;
+					if(fun == 0x2A || fun == 0x2B)
+					{
+						if((a < b) != (fa < fb)) return false;
+						pon(rd, a < b);
+					}
+					else
+					{
+						if(!Cabe(a + b) || !Cabe(fa + fb)) return false;
+						pon(rd, static_cast<u64>(a + b));
+						if(rd) d[rd] = da + db;
+					}
+					hecho = true;
+				}
+				else if(!(d[rs] == 0 && (inmediato || escribeRt))) return false;
+			}
 			auto corto = [](u32 v) { return static_cast<u64>(static_cast<i64>(static_cast<i32>(v))); };
 			auto lee = [&](u32 bytes, u64& v) {
 				const u32 dir = static_cast<u32>(r[rs]) + static_cast<u32>(inm);
@@ -129,7 +202,7 @@ namespace PuchiEspera
 				return true;
 			};
 			u64 v = 0;
-			switch(op >> 26)
+			if(!hecho) switch(cod)
 			{
 			case 0x00:
 				switch(op & 63)
@@ -248,7 +321,20 @@ namespace PuchiEspera
 				if(!lee(8, v)) return false;
 				pon(rt, v);
 				break;
-			default: return false;	//escrituras, coprocesadores, registros de 128 bits y todo lo demás
+			//Escribir lo que ya está escrito no cambia nada (v0.219.0)
+			case 0x28:
+				if(!lee(1, v) || v != (r[rt] & 0xFF)) return false;
+				break;
+			case 0x29:
+				if(!lee(2, v) || v != (r[rt] & 0xFFFF)) return false;
+				break;
+			case 0x2B:
+				if(!lee(4, v) || v != (r[rt] & 0xFFFFFFFF)) return false;
+				break;
+			case 0x3F:
+				if(!lee(8, v) || v != r[rt]) return false;
+				break;
+			default: return false;	//las demás escrituras, coprocesadores, registros de 128 bits y todo lo demás
 			}
 			//La instrucción que va detrás de un salto no puede saltar
 			if(saltando && (salta || anula)) return false;
@@ -266,9 +352,12 @@ namespace PuchiEspera
 			else pc = anula ? sig + 4 : sig;
 			if(!saltando && pc == pc0)
 			{
+				instrucciones = n + 1;
 				for(u32 i = 0; i < 32; i++)
 				{
-					if(r[i] != registros128[i * 2]) return false;
+					const i64 crece = static_cast<i64>(r[i] - registros128[i * 2]);
+					if(medir) suma[i] = crece;
+					else if(crece != suma[i] || d[i] != suma[i]) return false;
 				}
 				return true;
 			}
@@ -276,11 +365,35 @@ namespace PuchiEspera
 		return false;
 	}
 
-	//Al empezar una porción, con el procesador en `pc` sin nada pendiente: true si es una espera y la porción puede darse
-	//por pasada. `registros128`, los 32 registros de 128 bits
-	inline bool Mira(Estado& e, const u8* ram, u32 tamRam, u32 pc, const u64* registros128)
+	//true si desde `pc` se vuelve a `pc` igual que antes. `ciclos`, los de la porción. Con contadores, `suma` lleva lo que crece
+	//cada registro en cada vuelta y `vueltas`, las que caben; sin ellos, `vueltas` es 0
+	inline bool VuelveIgual(const u8* ram, u32 tamRam, u32 pc, const u64* registros128, u32 ciclos, u32& resto, i64* suma, u32& vueltas)
+	{
+		u32 n = 0;
+		vueltas = 0;
+		if(!Vuelta(ram, tamRam, pc, registros128, suma, true, 0, n)) return false;
+		u32 cuantos = 0;
+		for(u32 i = 0; i < 32; i++)
+		{
+			if(!suma[i]) continue;
+			if(++cuantos > 4 || suma[i] > 4096 || suma[i] < -4096 || !Cabe(static_cast<i64>(registros128[i * 2]))) return false;
+		}
+		if(!cuantos) return true;
+		//Una de más: la porción puede acabar en medio de una vuelta
+		const u32 caben = (ciclos + resto) / n;
+		if(!Vuelta(ram, tamRam, pc, registros128, suma, false, caben + 1, n)) return false;
+		resto = (ciclos + resto) % n;
+		vueltas = caben;
+		return true;
+	}
+
+	//Al empezar una porción de `ciclos`, con el procesador en `pc` sin nada pendiente: true si es una espera y la porción puede
+	//darse por pasada. `registros128`, los 32 registros de 128 bits: si la espera lleva un contador, quedan como tras esas
+	//vueltas y `cambia` lo dice
+	inline bool Mira(Estado& e, const u8* ram, u32 tamRam, u32 pc, u64* registros128, u32 ciclos)
 	{
 		e.porcion++;
+		e.cambia = false;
 		const u64 suma = Suma(registros128);
 		Sitio* s = nullptr;
 		for(auto& x : e.sitios)
@@ -291,16 +404,24 @@ namespace PuchiEspera
 				break;
 			}
 		}
-		if(!s || s->suma != suma)
+		if(!s)
 		{
-			//La primera vez solo se apunta: un bucle que trabaja no vuelve con los mismos registros
-			if(!s)
-			{
-				s = &e.sitios[e.siguiente];
-				e.siguiente = (e.siguiente + 1) % SITIOS;
-			}
+			//La primera vez solo se apunta
+			s = &e.sitios[e.siguiente];
+			e.siguiente = (e.siguiente + 1) % SITIOS;
 			*s = {pc, suma, 0, 0};
 			return false;
+		}
+		//Un bucle que trabaja no vuelve con los mismos registros: lo fallado antes ya no cuenta si ahora sí
+		if(s->suma != suma)
+		{
+			s->suma = suma;
+			s->igual = false;
+		}
+		else if(!s->igual)
+		{
+			s->igual = true;
+			s->fallos = 0;
 		}
 		if(s->fallos >= FALLOS_SEGUIDOS)
 		{
@@ -308,10 +429,18 @@ namespace PuchiEspera
 			s->fallos = FALLOS_SEGUIDOS - 1;
 		}
 		e.miradas++;
-		if(!VuelveIgual(ram, tamRam, pc, registros128))
+		i64 crece[32];
+		u32 vueltas = 0;
+		if(!VuelveIgual(ram, tamRam, pc, registros128, ciclos, e.resto, crece, vueltas))
 		{
+			e.resto = 0;
 			if(++s->fallos >= FALLOS_SEGUIDOS) s->hasta = e.porcion + DESCANSO;
 			return false;
+		}
+		if(vueltas)
+		{
+			for(u32 i = 1; i < 32; i++) registros128[i * 2] += static_cast<u64>(crece[i] * static_cast<i64>(vueltas));
+			e.cambia = true;
 		}
 		s->fallos = 0;
 		e.esperas++;

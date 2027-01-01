@@ -590,6 +590,8 @@ export function Juego({ id, reanudar, cargar, alSalir }: Props) {
           reanudar: desdeAutoAlAbrir,
           ...(reabrir ? { reabierto: true } : {}),
           nucleoPreparado: preparado,
+          // De iCloud, sin copiarlo al iPhone (v0.219.0)
+          ...(juego.enNube ? { sinCopiar: true } : {}),
           // Dónde va la emulación y con qué se pinta (v0.31.0)
           hilo: creada.enHilo,
           pintor: creada.pintor,
@@ -896,13 +898,14 @@ export function Juego({ id, reanudar, cargar, alSalir }: Props) {
       const momento = await s?.momento()
       const c = await prepararEstadosPorPartes(id, APP_VERSION, undefined, undefined, captura, { momento, registro: textoRegistro('', true) })
       if (!c) {
-        avisar('Este juego no tiene estados ni partida guardada')
+        avisar(SISTEMAS[sistema].sinEstados ? 'Este juego aún no tiene partida: guarda antes dentro del juego' : 'Este juego no tiene estados ni partida guardada')
         return
       }
       registrar('info', 'Estados del juego preparados', { estados: c.estados, partidas: c.partidas, ficheros: c.ficheros.length, momento: !!momento, kb: Math.round(c.bytes / 1024), ...(captura ? { dibujo: Math.round(captura.length / 1024) } : {}) })
       const partes = c.ficheros.length > 1 ? `, ${c.ficheros.length} ficheros` : ''
       const ofrecer = () =>
-        avisar(`Estados listos (${plural(c.estados, 'estado', 'estados')}${partes}, ${tamano(c.bytes)})`, {
+        // La PS Vita no tiene estados: va la partida guardada dentro del juego (v0.219.0)
+        avisar(c.estados ? `Estados listos (${plural(c.estados, 'estado', 'estados')}${partes}, ${tamano(c.bytes)})` : `Partida lista (${tamano(c.bytes)}${partes})`, {
           texto: 'Guardar',
           fn: () =>
             void compartirFicheros(c.ficheros, { sinPermiso: true }).then((r) => {
@@ -1989,7 +1992,7 @@ export function Juego({ id, reanudar, cargar, alSalir }: Props) {
           </button>
           <div className="separador" />
           <button className="fila" disabled={enviandoEstados} onClick={() => void enviarEstados()}>
-            <Share size={20} className="text-acento dark:text-acento-oscuro" /> {enviandoEstados ? 'Preparando los estados…' : 'Enviar los estados de este juego'}
+            <Share size={20} className="text-acento dark:text-acento-oscuro" /> {sinEstados ? (enviandoEstados ? 'Preparando la partida…' : 'Enviar la partida de este juego') : enviandoEstados ? 'Preparando los estados…' : 'Enviar los estados de este juego'}
           </button>
           {sistema === 'gc' && (
             <>

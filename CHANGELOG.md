@@ -1,5 +1,18 @@
 # Cambios
 
+## 0.219.0 (01/01/2027)
+
+Con los registros del usuario del 1/1: The Warriors y Jak and Daxter (PlayStation 2), Ratchet & Clank (PSP) y Persona 4 Golden (PS Vita).
+
+- PlayStation 2: las esperas que cuentan sus vueltas también se dan por pasadas (`nucleos/ps2/ee/EeEspera.h`). The Warriors espera a la tarjeta gráfica sumando uno en cada vuelta, para rendirse si tarda demasiado, y el detector solo admitía vueltas que lo dejaran todo igual. Ahora vale si cada registro crece siempre lo mismo y lo que escribe es lo que ya había; se dan de golpe las que caben, sin pasar de las que le faltan para salir. En sus dos guardados, de 5,9 a 1,1 millones de ciclos del procesador por campo, con la misma imagen. Contado aquí, sin medir en el iPhone. Prueba nueva: `prueba-ps2-espera-contador.iso`, que acaba en la vuelta 2001 exacta.
+- PlayStation 2: un registro de la GS por encima de 0x7F ya no pasa por el camino rápido de los vértices, que miraba fuera de su tabla (visto en la revisión de la v0.218.0). Los dos núcleos, guiados otra vez por el uso.
+- PlayStation 2, GameCube y PSP jugados desde un fichero de iCloud, sin copiarlo: el hilo que lee el disco ya no se duerme del todo entre dos lecturas. En Safari, un hilo dormido tarda un segundo justo en volver a leer, y eso eran los parones de Ratchet & Clank. Lee sin parar el hilo (`leerUnoSinParar`, `esperarPeticion`). Los juegos copiados en el iPhone no lo tenían. Sin confirmar en el iPhone: sale de leer el código de WebKit.
+- PSP: con un sombreador nuevo a medio compilar, sus dibujos se dejan para después en las imágenes que el juego dibuja de continuo, en lugar de parar el juego (`PuchiSaltar` en `GLQueueRunner.cpp`, `sombSaltados` en «Rendimiento»). Lo nuevo puede tardar unas imágenes en verse. Solo donde Safari compila en paralelo.
+- PS Vita: la lista de sombreadores de cada juego no se guardaba («The object can not be cloned»), así que se volvían a preparar en cada apertura.
+- PS Vita: el botón del menú se llama «Enviar la partida de este juego» y el aviso dice «Partida lista»: no tiene estados, y «Estados listos (0 estados)» hacía pensar que no había nada que mandar.
+- «Juego abierto» en el registro dice si se juega sin copiar (`sinCopiar`).
+- Cuelgue de Persona 4 Golden tras una escena de clase: no era de la app, sino de la traducción que se hizo para el usuario. Al cambiar el texto de una escena se mueven los modelos que van detrás, y dos tablas de dentro seguían apuntando al sitio de antes. Corregidas 421 escenas en un fichero nuevo, que va por el chat.
+
 ## 0.218.0 (01/01/2027)
 
 Menos trabajo en PSP, PS Vita y Nintendo 3DS, pedido por el usuario el 1/1 («intentemos rascar en la 3ds y psp tmb, incluso la vita si hay tiempo»). La imagen no cambia. Cuentas hechas aquí, con el motor de Chrome.

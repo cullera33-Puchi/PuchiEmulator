@@ -79,7 +79,7 @@ index 74ab0bf..756600f 100644
  	// do so. Savings from avoiding memcpy can be significant.
  	uint32_t Push(const void *data, uint32_t numBytes, int alignment, GLRBuffer **buf) {
 diff --git a/Common/GPU/OpenGL/GLQueueRunner.cpp b/Common/GPU/OpenGL/GLQueueRunner.cpp
-index 7273678..9629344 100644
+index 7273678..012d61d 100644
 --- a/Common/GPU/OpenGL/GLQueueRunner.cpp
 +++ b/Common/GPU/OpenGL/GLQueueRunner.cpp
 @@ -15,6 +15,9 @@
@@ -101,7 +101,7 @@ index 7273678..9629344 100644
  	delete[] readbackBuffer_;
  	readbackBuffer_ = nullptr;
  	readbackBufferSize_ = 0;
-@@ -122,6 +127,59 @@ static std::string GetInfoLog(GLuint name, Getiv getiv, GetLog getLog) {
+@@ -122,6 +127,124 @@ static std::string GetInfoLog(GLuint name, Getiv getiv, GetLog getLog) {
  	return infoLog;
  }
  
@@ -122,8 +122,60 @@ index 7273678..9629344 100644
 +	return GLctx.puchiParalelo ? (GLctx.getProgramParameter(GL.programs[p], 0x91B1) ? 1 : 0) : -1;
 +});
 +
++/*
++ * PuchiEmulator (v0.219.0): con el juego en marcha no se espera a un sombreador nuevo. Mientras se compila, los dibujos que lo
++ * usan se saltan y los uniformes que les mandaban se guardan. Solo los del juego y en una imagen que se dibuja de continuo: en una
++ * que se dibuje una vez, el hueco se quedaría.
++ *
++ * En Safari, el primer dibujo con un programa espera a todo lo que se esté compilando, así que ninguno se estrena hasta que no
++ * queda otro en marcha (90 imágenes como mucho), y de dos en dos por imagen.
++ */
++int g_puchiSaltar = 1;	// 2, para las pruebas: como si cada uno tardara 20 imágenes
++uint32_t g_puchiImagen = 1;
++uint32_t g_puchiSaltados = 0;
++static std::vector<GLRProgram *> puchiEnMarcha;
++static uint32_t puchiMirado = 0;
++static int puchiEstrenos = 0;
++
++void GLRProgram::PuchiOlvidar() {
++	for (size_t i = 0; i < puchiEnMarcha.size(); i++)
++		if (puchiEnMarcha[i] == this) {
++			puchiEnMarcha.erase(puchiEnMarcha.begin() + i);
++			break;
++		}
++}
++
++bool GLQueueRunner::PuchiSaltar(const GLRStep &step, GLRProgram *program) {
++	const GLRFramebuffer *fb = step.render.framebuffer;
++	if (!g_puchiSaltar || !program->puchiDelJuego || !fb || fb->puchiSeguidas < 4)
++		return false;
++	if (puchiMirado != g_puchiImagen) {
++		puchiMirado = g_puchiImagen;
++		puchiEstrenos = 0;
++		// En orden: si el primero no está, los demás tampoco se usarían
++		size_t n = 0;
++		for (; n < puchiEnMarcha.size(); n++) {
++			const int listo = g_puchiSaltar == 2 ? g_puchiImagen - puchiEnMarcha[n]->puchiEnlazado > 20 : PuchiListo(puchiEnMarcha[n]->program);
++			if (listo < 0) {
++				g_puchiSaltar = 0;
++				return false;
++			}
++			if (!listo) break;
++			puchiEnMarcha[n]->puchiCompilado = true;
++		}
++		puchiEnMarcha.erase(puchiEnMarcha.begin(), puchiEnMarcha.begin() + n);
++	}
++	if (!program->puchiDesde) program->puchiDesde = g_puchiImagen;
++	const bool tarde = g_puchiImagen - program->puchiDesde > 90;
++	if (!tarde && (!puchiEnMarcha.empty() || puchiEstrenos >= 2))
++		return true;
++	puchiEstrenos++;
++	return false;
++}
++
 +void GLQueueRunner::PuchiAcabar(GLRProgram *program) {
 +	program->puchiPorAcabar = false;
++	program->PuchiOlvidar();
 +	PuchiReloj reloj(puchiMsSombreadores);
 +	GLint linkStatus = GL_FALSE;
 +	glGetProgramiv(program->program, GL_LINK_STATUS, &linkStatus);
@@ -155,13 +207,26 @@ index 7273678..9629344 100644
 +		if (uniform != -1 && init.type == 0)
 +			glUniform1i(uniform, init.value);
 +	}
++	// Lo que le han mandado mientras se compilaba
++	for (const auto &g : program->puchiGuardados) {
++		const GLint loc = g.name ? program->GetUniformLoc(g.name) : g.loc ? *g.loc : -1;
++		if (loc < 0) continue;
++		program->PuchiCambia(loc, g.count, g.v);
++		const GLuint *u = (const GLuint *)g.v;
++		const GLint *i = (const GLint *)g.v;
++		if (g.tipo == 3) glUniformMatrix4fv(loc, 1, false, g.v);
++		else if (g.tipo == 0) g.count == 1 ? glUniform1fv(loc, 1, g.v) : g.count == 2 ? glUniform2fv(loc, 1, g.v) : g.count == 3 ? glUniform3fv(loc, 1, g.v) : glUniform4fv(loc, 1, g.v);
++		else if (g.tipo == 1) g.count == 1 ? glUniform1uiv(loc, 1, u) : g.count == 2 ? glUniform2uiv(loc, 1, u) : g.count == 3 ? glUniform3uiv(loc, 1, u) : glUniform4uiv(loc, 1, u);
++		else g.count == 1 ? glUniform1iv(loc, 1, i) : g.count == 2 ? glUniform2iv(loc, 1, i) : g.count == 3 ? glUniform3iv(loc, 1, i) : glUniform4iv(loc, 1, i);
++	}
++	program->puchiGuardados = {};
 +	CHECK_GL_ERROR_IF_DEBUG();
 +}
 +
  void GLQueueRunner::RunInitSteps(const FastVec<GLRInitStep> &steps, bool dryRun) {
  	if (dryRun) {
  		// Steps that will never run (left over at shutdown): only free what they own.
-@@ -173,6 +231,7 @@ void GLQueueRunner::RunInitSteps(const FastVec<GLRInitStep> &steps, bool dryRun)
+@@ -173,6 +296,7 @@ void GLQueueRunner::RunInitSteps(const FastVec<GLRInitStep> &steps, bool dryRun)
  	glActiveTexture(GL_TEXTURE0);
  	GLuint boundTexture = (GLuint)-1;
  	bool allocatedTextures = false;
@@ -169,7 +234,7 @@ index 7273678..9629344 100644
  
  	for (size_t i = 0; i < steps.size(); i++) {
  		const GLRInitStep &step = steps[i];
-@@ -211,10 +270,8 @@ void GLQueueRunner::RunInitSteps(const FastVec<GLRInitStep> &steps, bool dryRun)
+@@ -211,10 +335,8 @@ void GLQueueRunner::RunInitSteps(const FastVec<GLRInitStep> &steps, bool dryRun)
  			GLRProgram *program = step.create_program.program;
  			program->program = glCreateProgram();
  			_assert_msg_(step.create_program.num_shaders > 0, "Can't create a program with zero shaders");
@@ -180,7 +245,7 @@ index 7273678..9629344 100644
  				glAttachShader(program->program, step.create_program.shaders[j]->shader);
  			}
  
-@@ -239,67 +296,14 @@ void GLQueueRunner::RunInitSteps(const FastVec<GLRInitStep> &steps, bool dryRun)
+@@ -239,67 +361,16 @@ void GLQueueRunner::RunInitSteps(const FastVec<GLRInitStep> &steps, bool dryRun)
  				glBindFragDataLocationIndexedEXT(program->program, 0, 1, "fragColor1");
  			}
  #endif
@@ -251,10 +316,12 @@ index 7273678..9629344 100644
 -			}
 +			program->puchiPorAcabar = true;
 +			puchiNuevos.push_back(program);
++			puchiEnMarcha.push_back(program);
++			program->puchiEnlazado = g_puchiImagen;
  			CHECK_GL_ERROR_IF_DEBUG();
  			break;
  		}
-@@ -310,34 +314,10 @@ void GLQueueRunner::RunInitSteps(const FastVec<GLRInitStep> &steps, bool dryRun)
+@@ -310,34 +381,10 @@ void GLQueueRunner::RunInitSteps(const FastVec<GLRInitStep> &steps, bool dryRun)
  			step.create_shader.shader->shader = shader;
  			const char *code = step.create_shader.code;
  			glShaderSource(shader, 1, &code, nullptr);
@@ -292,7 +359,7 @@ index 7273678..9629344 100644
  			// Before we throw away the code, attach it to the shader for debugging.
  			step.create_shader.shader->code = code;
  			delete[] step.create_shader.code;
-@@ -468,6 +448,22 @@ void GLQueueRunner::RunInitSteps(const FastVec<GLRInitStep> &steps, bool dryRun)
+@@ -468,6 +515,22 @@ void GLQueueRunner::RunInitSteps(const FastVec<GLRInitStep> &steps, bool dryRun)
  	}
  	CHECK_GL_ERROR_IF_DEBUG();
  
@@ -315,7 +382,7 @@ index 7273678..9629344 100644
  	// TODO: Use GL_KHR_no_error or a debug callback, where supported?
  	if (false && allocatedTextures) {
  		// Users may use replacements or scaling, with high render resolutions, and run out of VRAM.
-@@ -808,6 +804,22 @@ void GLQueueRunner::PerformBlit(const GLRStep &step) {
+@@ -808,6 +871,22 @@ void GLQueueRunner::PerformBlit(const GLRStep &step) {
  	}
  }
  
@@ -338,7 +405,20 @@ index 7273678..9629344 100644
  static void EnableDisableVertexArrays(uint32_t prevAttr, uint32_t newAttr) {
  	int enable = (~prevAttr) & newAttr;
  	int disable = prevAttr & (~newAttr);
-@@ -906,6 +918,60 @@ void GLQueueRunner::PerformRenderPass(const GLRStep &step, bool first, bool last
+@@ -853,6 +932,12 @@ void GLQueueRunner::PerformRenderPass(const GLRStep &step, bool first, bool last
+ 	}
+ 
+ 	GLRProgram *curProgram = nullptr;
++	// PuchiEmulator (v0.219.0): el programa puesto aún se está compilando y sus dibujos no se hacen
++	bool saltando = false;
++	if (GLRFramebuffer *fb = step.render.framebuffer; fb && fb->puchiImagen != g_puchiImagen) {
++		fb->puchiSeguidas = g_puchiImagen - fb->puchiImagen <= 4 ? fb->puchiSeguidas + 1 : 0;
++		fb->puchiImagen = g_puchiImagen;
++	}
+ 	int activeSlot = -1;
+ 
+ 	// State filtering tracking.
+@@ -906,6 +991,60 @@ void GLQueueRunner::PerformRenderPass(const GLRStep &step, bool first, bool last
  	const bool stencilTexturing = gl_extensions.ARB_stencil_texturing || (gl_extensions.IsGLES && gl_extensions.VersionGEThan(3, 1));
  
  	CHECK_GL_ERROR_IF_DEBUG();
@@ -399,7 +479,7 @@ index 7273678..9629344 100644
  	auto &commands = step.commands;
  	for (const auto &c : commands) {
  #ifdef _DEBUG
-@@ -919,46 +985,46 @@ void GLQueueRunner::PerformRenderPass(const GLRStep &step, bool first, bool last
+@@ -919,46 +1058,46 @@ void GLQueueRunner::PerformRenderPass(const GLRStep &step, bool first, bool last
  		case GLRRenderCommand::DEPTH:
  			if (c.depth.enabled) {
  				if (!depthEnabled) {
@@ -455,7 +535,7 @@ index 7273678..9629344 100644
  				stencilEnabled = false;
  			}
  			CHECK_GL_ERROR_IF_DEBUG();
-@@ -966,27 +1032,27 @@ void GLQueueRunner::PerformRenderPass(const GLRStep &step, bool first, bool last
+@@ -966,27 +1105,27 @@ void GLQueueRunner::PerformRenderPass(const GLRStep &step, bool first, bool last
  		case GLRRenderCommand::BLEND:
  			if (c.blend.enabled) {
  				if (!blendEnabled) {
@@ -488,7 +568,7 @@ index 7273678..9629344 100644
  				colorMask = c.blend.mask;
  			}
  			CHECK_GL_ERROR_IF_DEBUG();
-@@ -995,14 +1061,14 @@ void GLQueueRunner::PerformRenderPass(const GLRStep &step, bool first, bool last
+@@ -995,14 +1134,14 @@ void GLQueueRunner::PerformRenderPass(const GLRStep &step, bool first, bool last
  #ifndef USING_GLES2
  			if (c.logic.enabled) {
  				if (!logicEnabled) {
@@ -506,7 +586,7 @@ index 7273678..9629344 100644
  				logicEnabled = false;
  			}
  #endif
-@@ -1012,44 +1078,44 @@ void GLQueueRunner::PerformRenderPass(const GLRStep &step, bool first, bool last
+@@ -1012,44 +1151,44 @@ void GLQueueRunner::PerformRenderPass(const GLRStep &step, bool first, bool last
  			// Scissor test is on, and should be on after leaving this case. If we disable it,
  			// we re-enable it at the end.
  			if (c.clear.scissorW == 0) {
@@ -563,7 +643,7 @@ index 7273678..9629344 100644
  			break;
  		case GLRRenderCommand::VIEWPORT:
  		{
-@@ -1059,7 +1125,7 @@ void GLQueueRunner::PerformRenderPass(const GLRStep &step, bool first, bool last
+@@ -1059,7 +1198,7 @@ void GLQueueRunner::PerformRenderPass(const GLRStep &step, bool first, bool last
  
  			// TODO: Support FP viewports through glViewportArrays
  			if (viewport.x != c.viewport.vp.x || viewport.y != y || viewport.w != c.viewport.vp.w || viewport.h != c.viewport.vp.h) {
@@ -572,7 +652,7 @@ index 7273678..9629344 100644
  				viewport.x = c.viewport.vp.x;
  				viewport.y = y;
  				viewport.w = c.viewport.vp.w;
-@@ -1071,12 +1137,12 @@ void GLQueueRunner::PerformRenderPass(const GLRStep &step, bool first, bool last
+@@ -1071,12 +1210,12 @@ void GLQueueRunner::PerformRenderPass(const GLRStep &step, bool first, bool last
  				viewport.maxZ = c.viewport.vp.maxZ;
  #if !defined(USING_GLES2)
  				if (gl_extensions.IsGLES) {
@@ -588,7 +668,7 @@ index 7273678..9629344 100644
  #endif
  			}
  			CHECK_GL_ERROR_IF_DEBUG();
-@@ -1088,7 +1154,7 @@ void GLQueueRunner::PerformRenderPass(const GLRStep &step, bool first, bool last
+@@ -1088,7 +1227,7 @@ void GLQueueRunner::PerformRenderPass(const GLRStep &step, bool first, bool last
  			if (!curFB_)
  				y = curFBHeight_ - y - c.scissor.rc.h;
  			if (scissorRc.x != c.scissor.rc.x || scissorRc.y != y || scissorRc.w != c.scissor.rc.w || scissorRc.h != c.scissor.rc.h) {
@@ -597,7 +677,14 @@ index 7273678..9629344 100644
  				scissorRc.x = c.scissor.rc.x;
  				scissorRc.y = y;
  				scissorRc.w = c.scissor.rc.w;
-@@ -1106,11 +1172,12 @@ void GLQueueRunner::PerformRenderPass(const GLRStep &step, bool first, bool last
+@@ -1100,17 +1239,19 @@ void GLQueueRunner::PerformRenderPass(const GLRStep &step, bool first, bool last
+ 		case GLRRenderCommand::UNIFORM4F:
+ 		{
+ 			_dbg_assert_(curProgram);
++			if (saltando) { curProgram->PuchiGuardar(c.uniform4.loc, c.uniform4.name, 0, c.uniform4.count, c.uniform4.v); break; }
+ 			int loc = c.uniform4.loc ? *c.uniform4.loc : -1;
+ 			if (c.uniform4.name) {
+ 				loc = curProgram->GetUniformLoc(c.uniform4.name);
  			}
  			if (loc >= 0) {
  				_dbg_assert_(c.uniform4.count >=1 && c.uniform4.count <=4);
@@ -614,7 +701,14 @@ index 7273678..9629344 100644
  				}
  			}
  			CHECK_GL_ERROR_IF_DEBUG();
-@@ -1125,11 +1192,12 @@ void GLQueueRunner::PerformRenderPass(const GLRStep &step, bool first, bool last
+@@ -1119,17 +1260,19 @@ void GLQueueRunner::PerformRenderPass(const GLRStep &step, bool first, bool last
+ 		case GLRRenderCommand::UNIFORM4UI:
+ 		{
+ 			_dbg_assert_(curProgram);
++			if (saltando) { curProgram->PuchiGuardar(c.uniform4.loc, c.uniform4.name, 1, c.uniform4.count, c.uniform4.v); break; }
+ 			int loc = c.uniform4.loc ? *c.uniform4.loc : -1;
+ 			if (c.uniform4.name) {
+ 				loc = curProgram->GetUniformLoc(c.uniform4.name);
  			}
  			if (loc >= 0) {
  				_dbg_assert_(c.uniform4.count >=1 && c.uniform4.count <=4);
@@ -631,7 +725,14 @@ index 7273678..9629344 100644
  				}
  			}
  			CHECK_GL_ERROR_IF_DEBUG();
-@@ -1144,11 +1212,12 @@ void GLQueueRunner::PerformRenderPass(const GLRStep &step, bool first, bool last
+@@ -1138,17 +1281,19 @@ void GLQueueRunner::PerformRenderPass(const GLRStep &step, bool first, bool last
+ 		case GLRRenderCommand::UNIFORM4I:
+ 		{
+ 			_dbg_assert_(curProgram);
++			if (saltando) { curProgram->PuchiGuardar(c.uniform4.loc, c.uniform4.name, 2, c.uniform4.count, c.uniform4.v); break; }
+ 			int loc = c.uniform4.loc ? *c.uniform4.loc : -1;
+ 			if (c.uniform4.name) {
+ 				loc = curProgram->GetUniformLoc(c.uniform4.name);
  			}
  			if (loc >= 0) {
  				_dbg_assert_(c.uniform4.count >=1 && c.uniform4.count <=4);
@@ -648,7 +749,13 @@ index 7273678..9629344 100644
  				}
  			}
  			CHECK_GL_ERROR_IF_DEBUG();
-@@ -1162,7 +1231,8 @@ void GLQueueRunner::PerformRenderPass(const GLRStep &step, bool first, bool last
+@@ -1157,12 +1302,14 @@ void GLQueueRunner::PerformRenderPass(const GLRStep &step, bool first, bool last
+ 		case GLRRenderCommand::UNIFORMMATRIX:
+ 		{
+ 			_dbg_assert_(curProgram);
++			if (saltando) { curProgram->PuchiGuardar(c.uniformMatrix4.loc, c.uniformMatrix4.name, 3, 16, c.uniformMatrix4.m); break; }
+ 			int loc = c.uniformMatrix4.loc ? *c.uniformMatrix4.loc : -1;
+ 			if (c.uniformMatrix4.name) {
  				loc = curProgram->GetUniformLoc(c.uniformMatrix4.name);
  			}
  			if (loc >= 0) {
@@ -658,7 +765,7 @@ index 7273678..9629344 100644
  			}
  			CHECK_GL_ERROR_IF_DEBUG();
  			break;
-@@ -1171,16 +1241,16 @@ void GLQueueRunner::PerformRenderPass(const GLRStep &step, bool first, bool last
+@@ -1171,16 +1318,16 @@ void GLQueueRunner::PerformRenderPass(const GLRStep &step, bool first, bool last
  		{
  			GLint slot = c.texture.slot;
  			if (slot != activeSlot) {
@@ -678,7 +785,7 @@ index 7273678..9629344 100644
  				curTex[slot] = nullptr;
  			}
  			CHECK_GL_ERROR_IF_DEBUG();
-@@ -1190,31 +1260,31 @@ void GLQueueRunner::PerformRenderPass(const GLRStep &step, bool first, bool last
+@@ -1190,31 +1337,31 @@ void GLQueueRunner::PerformRenderPass(const GLRStep &step, bool first, bool last
  		{
  			GLint slot = c.bind_fb_texture.slot;
  			if (slot != activeSlot) {
@@ -716,17 +823,22 @@ index 7273678..9629344 100644
  				}
  			} else {
  				curTex[slot] = nullptr;
-@@ -1225,6 +1295,9 @@ void GLQueueRunner::PerformRenderPass(const GLRStep &step, bool first, bool last
+@@ -1225,7 +1372,13 @@ void GLQueueRunner::PerformRenderPass(const GLRStep &step, bool first, bool last
  		case GLRRenderCommand::BINDPROGRAM:
  		{
  			if (curProgram != c.program.program) {
+-				glUseProgram(c.program.program->program);
 +				vacia();
-+				if (c.program.program->puchiPorAcabar)
-+					PuchiAcabar(c.program.program);
- 				glUseProgram(c.program.program->program);
++				saltando = c.program.program->puchiPorAcabar && PuchiSaltar(step, c.program.program);
++				if (!saltando) {
++					if (c.program.program->puchiPorAcabar)
++						PuchiAcabar(c.program.program);
++					glUseProgram(c.program.program->program);
++				}
  				curProgram = c.program.program;
  
-@@ -1233,9 +1306,9 @@ void GLQueueRunner::PerformRenderPass(const GLRStep &step, bool first, bool last
+ 				for (size_t i = 0; i < ARRAY_SIZE(clipDistanceEnabled); ++i) {
+@@ -1233,9 +1386,9 @@ void GLQueueRunner::PerformRenderPass(const GLRStep &step, bool first, bool last
  						continue;
  
  					if (c.program.program->use_clip_distance[i])
@@ -738,9 +850,11 @@ index 7273678..9629344 100644
  					clipDistanceEnabled[i] = c.program.program->use_clip_distance[i];
  				}
  			}
-@@ -1245,6 +1318,34 @@ void GLQueueRunner::PerformRenderPass(const GLRStep &step, bool first, bool last
+@@ -1244,7 +1397,36 @@ void GLQueueRunner::PerformRenderPass(const GLRStep &step, bool first, bool last
+ 		}
  		case GLRRenderCommand::DRAW:
  		{
++			if (saltando) { g_puchiSaltados++; break; }
  			GLRInputLayout *layout = c.draw.inputLayout;
 +			g_puchiGlDibujos++;
 +			// Los vértices cuentan desde el principio del búfer (DrawEngineGLES): sus atributos ya están puestos en un
@@ -773,7 +887,7 @@ index 7273678..9629344 100644
  			if (attrMask != layout->semanticsMask_) {
  				EnableDisableVertexArrays(attrMask, layout->semanticsMask_);
  				attrMask = layout->semanticsMask_;
-@@ -1298,7 +1399,7 @@ void GLQueueRunner::PerformRenderPass(const GLRStep &step, bool first, bool last
+@@ -1298,7 +1480,7 @@ void GLQueueRunner::PerformRenderPass(const GLRStep &step, bool first, bool last
  		case GLRRenderCommand::GENMIPS:
  			// TODO: Should we include the texture handle in the command?
  			// Also, should this not be an init command?
@@ -782,7 +896,7 @@ index 7273678..9629344 100644
  			CHECK_GL_ERROR_IF_DEBUG();
  			break;
  		case GLRRenderCommand::TEXTURESAMPLER:
-@@ -1306,7 +1407,7 @@ void GLQueueRunner::PerformRenderPass(const GLRStep &step, bool first, bool last
+@@ -1306,7 +1488,7 @@ void GLQueueRunner::PerformRenderPass(const GLRStep &step, bool first, bool last
  			CHECK_GL_ERROR_IF_DEBUG();
  			GLint slot = c.textureSampler.slot;
  			if (slot != activeSlot) {
@@ -791,7 +905,7 @@ index 7273678..9629344 100644
  				activeSlot = slot;
  			}
  			GLRTexture *tex = curTex[slot];
-@@ -1315,21 +1416,21 @@ void GLQueueRunner::PerformRenderPass(const GLRStep &step, bool first, bool last
+@@ -1315,21 +1497,21 @@ void GLQueueRunner::PerformRenderPass(const GLRStep &step, bool first, bool last
  			}
  			CHECK_GL_ERROR_IF_DEBUG();
  			if (tex->wrapS != c.textureSampler.wrapS) {
@@ -817,7 +931,7 @@ index 7273678..9629344 100644
  				tex->minFilter = c.textureSampler.minFilter;
  			}
  			CHECK_GL_ERROR_IF_DEBUG();
-@@ -1338,7 +1439,7 @@ void GLQueueRunner::PerformRenderPass(const GLRStep &step, bool first, bool last
+@@ -1338,7 +1520,7 @@ void GLQueueRunner::PerformRenderPass(const GLRStep &step, bool first, bool last
  			// to something we never applied.
  			if (tex->anisotropy != c.textureSampler.anisotropy && c.textureSampler.anisotropy != 0.0f && caps_.anisoSupported) {
  				// Values above the device maximum are not allowed, and the minimum is 1.0.
@@ -826,7 +940,7 @@ index 7273678..9629344 100644
  				tex->anisotropy = c.textureSampler.anisotropy;
  			}
  			CHECK_GL_ERROR_IF_DEBUG();
-@@ -1348,7 +1449,7 @@ void GLQueueRunner::PerformRenderPass(const GLRStep &step, bool first, bool last
+@@ -1348,7 +1530,7 @@ void GLQueueRunner::PerformRenderPass(const GLRStep &step, bool first, bool last
  		{
  			GLint slot = c.textureLod.slot;
  			if (slot != activeSlot) {
@@ -835,7 +949,7 @@ index 7273678..9629344 100644
  				activeSlot = slot;
  			}
  			GLRTexture *tex = curTex[slot];
-@@ -1357,16 +1458,16 @@ void GLQueueRunner::PerformRenderPass(const GLRStep &step, bool first, bool last
+@@ -1357,16 +1539,16 @@ void GLQueueRunner::PerformRenderPass(const GLRStep &step, bool first, bool last
  			}
  #ifndef USING_GLES2
  			if (tex->lodBias != c.textureLod.lodBias && !gl_extensions.IsGLES) {
@@ -855,7 +969,7 @@ index 7273678..9629344 100644
  				tex->maxLod = c.textureLod.maxLod;
  			}
  			break;
-@@ -1375,7 +1476,7 @@ void GLQueueRunner::PerformRenderPass(const GLRStep &step, bool first, bool last
+@@ -1375,7 +1557,7 @@ void GLQueueRunner::PerformRenderPass(const GLRStep &step, bool first, bool last
  		{
  			GLint slot = c.texture_subimage.slot;
  			if (slot != activeSlot) {
@@ -864,7 +978,7 @@ index 7273678..9629344 100644
  				activeSlot = slot;
  			}
  			// TODO: Need bind?
-@@ -1383,11 +1484,11 @@ void GLQueueRunner::PerformRenderPass(const GLRStep &step, bool first, bool last
+@@ -1383,11 +1565,11 @@ void GLQueueRunner::PerformRenderPass(const GLRStep &step, bool first, bool last
  			if (!c.texture_subimage.data)
  				Crash();
  			_assert_(tex->target == GL_TEXTURE_2D);
@@ -878,7 +992,7 @@ index 7273678..9629344 100644
  			if (c.texture_subimage.allocType == GLRAllocType::ALIGNED) {
  				FreeAlignedMemory(c.texture_subimage.data);
  			} else if (c.texture_subimage.allocType == GLRAllocType::NEW) {
-@@ -1399,38 +1500,38 @@ void GLQueueRunner::PerformRenderPass(const GLRStep &step, bool first, bool last
+@@ -1399,38 +1581,38 @@ void GLQueueRunner::PerformRenderPass(const GLRStep &step, bool first, bool last
  		case GLRRenderCommand::RASTER:
  			if (c.raster.cullEnable) {
  				if (!cullEnabled) {
@@ -925,7 +1039,7 @@ index 7273678..9629344 100644
  				depthClampEnabled = false;
  			}
  			CHECK_GL_ERROR_IF_DEBUG();
-@@ -1441,6 +1542,9 @@ void GLQueueRunner::PerformRenderPass(const GLRStep &step, bool first, bool last
+@@ -1441,6 +1623,9 @@ void GLQueueRunner::PerformRenderPass(const GLRStep &step, bool first, bool last
  		}
  	}
  
@@ -936,18 +1050,19 @@ index 7273678..9629344 100644
  		if (attrMask & (1 << i)) {
  			glDisableVertexAttribArray(i);
 diff --git a/Common/GPU/OpenGL/GLQueueRunner.h b/Common/GPU/OpenGL/GLQueueRunner.h
-index ee98631..0806ec5 100644
+index ee98631..ef01b7f 100644
 --- a/Common/GPU/OpenGL/GLQueueRunner.h
 +++ b/Common/GPU/OpenGL/GLQueueRunner.h
-@@ -368,6 +368,7 @@ class GLQueueRunner {
+@@ -368,6 +368,8 @@ class GLQueueRunner {
  
  	// dryRun: the steps will never run (left over at shutdown), so only free what they own.
  	void RunInitSteps(const FastVec<GLRInitStep> &steps, bool dryRun);
 +	void PuchiAcabar(GLRProgram *program);
++	bool PuchiSaltar(const GLRStep &step, GLRProgram *program);
  
  	void RunSteps(const std::vector<GLRStep *> &steps, GLFrameData &frameData, bool dryRun);
  
-@@ -410,6 +411,12 @@ class GLQueueRunner {
+@@ -410,6 +412,12 @@ class GLQueueRunner {
  	GLRFramebuffer *curFB_ = nullptr;
  
  	GLuint globalVAO_ = 0;
@@ -1028,7 +1143,7 @@ index 100d1ae..d11915e 100644
  	{
  		std::unique_lock<std::mutex> lock(syncMutex_);
 diff --git a/Common/GPU/OpenGL/GLRenderManager.h b/Common/GPU/OpenGL/GLRenderManager.h
-index 2e11c70..dbc9ad6 100644
+index 2e11c70..3492ab0 100644
 --- a/Common/GPU/OpenGL/GLRenderManager.h
 +++ b/Common/GPU/OpenGL/GLRenderManager.h
 @@ -28,6 +28,8 @@ class DrawContext;
@@ -1040,12 +1155,60 @@ index 2e11c70..dbc9ad6 100644
  
  class GLRTexture {
  public:
-@@ -160,6 +162,28 @@ class GLRProgram {
+@@ -79,6 +81,10 @@ class GLRFramebuffer {
+ 	GLuint colorDepth = 0;
+ 	bool z_stencil_;
+ 
++	// PuchiEmulator (v0.219.0): imágenes seguidas en las que se ha dibujado en él (GLQueueRunner::PuchiSaltar)
++	uint32_t puchiImagen = 0;
++	int puchiSeguidas = 0;
++
+ private:
+ 	std::string tag_;
+ };
+@@ -133,6 +139,7 @@ class GLRProgram {
+ 		if (program) {
+ 			glDeleteProgram(program);
+ 		}
++		PuchiOlvidar();
+ 		delete locData_;
+ 	}
+ 	struct Semantic {
+@@ -160,6 +167,57 @@ class GLRProgram {
  	GLRProgramLocData *locData_;
  	bool use_clip_distance[8]{};
  
 +	// PuchiEmulator (v0.177.0): enlazado sin preguntar cómo ha ido (GLQueueRunner::PuchiAcabar)
 +	bool puchiPorAcabar = false;
++
++	// PuchiEmulator (v0.219.0): mientras se compila, sus dibujos se saltan y sus uniformes se guardan (GLQueueRunner::PuchiSaltar)
++	bool puchiDelJuego = false;	// de los del juego; los de PPSSPP se esperan siempre
++	bool puchiCompilado = false;
++	uint32_t puchiDesde = 0;	// la imagen en la que hizo falta
++	uint32_t puchiEnlazado = 0;	// y en la que se pidió
++	struct PuchiGuardado {
++		const GLint *loc;
++		const char *name;
++		int tipo;	// 0, decimales; 1, enteros sin signo; 2, enteros; 3, matriz
++		int count;
++		float v[16];
++	};
++	std::vector<PuchiGuardado> puchiGuardados;
++	void PuchiGuardar(const GLint *loc, const char *name, int tipo, int count, const void *v) {
++		PuchiGuardado *g = nullptr;
++		for (auto &o : puchiGuardados)
++			if (o.loc == loc && o.name == name) { g = &o; break; }
++		if (!g) {
++			puchiGuardados.emplace_back();
++			g = &puchiGuardados.back();
++		}
++		g->loc = loc;
++		g->name = name;
++		g->tipo = tipo;
++		g->count = count;
++		memcpy(g->v, v, count * 4);
++	}
++	void PuchiOlvidar();
 +
 +	// PuchiEmulator (v0.120.0): el último valor de cada uniforme. Uno igual no va a WebGL y no parte el dibujo
 +	struct PuchiUniforme {
@@ -1069,7 +1232,7 @@ index 2e11c70..dbc9ad6 100644
  	struct UniformInfo {
  		int loc_;
  	};
-@@ -207,6 +231,9 @@ class GLRInputLayout {
+@@ -207,6 +265,9 @@ class GLRInputLayout {
  	int stride;
  	int stride1 = 0;
  	int semanticsMask_ = 0;
@@ -1079,7 +1242,7 @@ index 2e11c70..dbc9ad6 100644
  };
  
  enum class GLRRunType {
-@@ -918,6 +945,9 @@ class GLRenderManager {
+@@ -918,6 +979,9 @@ class GLRenderManager {
  
  	// Bad for performance but sometimes necessary for synchronous CPU readbacks (screenshots and whatnot).
  	void FlushSync();
@@ -2580,6 +2743,18 @@ index d013b01..8c739ee 100644
  	Path shaderCachePath_;
 +	int puchiGuardados_ = 0;
  };
+diff --git a/GPU/GLES/ShaderManagerGLES.cpp b/GPU/GLES/ShaderManagerGLES.cpp
+index 22266ed..79a007a 100644
+--- a/GPU/GLES/ShaderManagerGLES.cpp
++++ b/GPU/GLES/ShaderManagerGLES.cpp
+@@ -184,6 +184,7 @@ LinkedShader::LinkedShader(GLRenderManager *render, VShaderID VSID, Shader *vs,
+ 	}
+ 
+ 	program = render->CreateProgram(shaders, semantics, queries, initialize, nullptr, flags);
++	program->puchiDelJuego = true;	// PuchiEmulator (v0.219.0)
+ 
+ 	// The rest, use the "dirty" mechanism.
+ 	dirtyUniforms = DIRTY_ALL_UNIFORMS;
 diff --git a/GPU/GPUCommon.cpp b/GPU/GPUCommon.cpp
 index 2411de9..800265d 100644
 --- a/GPU/GPUCommon.cpp
@@ -2723,7 +2898,7 @@ index 3fd90a5..48047bb 100644
  		extern GLuint g_defaultFBO;
  		g_defaultFBO = hw_render_.get_current_framebuffer();
 diff --git a/libretro/libretro.cpp b/libretro/libretro.cpp
-index 2bc9921..d547e0a 100644
+index 2bc9921..69ea786 100644
 --- a/libretro/libretro.cpp
 +++ b/libretro/libretro.cpp
 @@ -82,6 +82,13 @@
@@ -2921,7 +3096,18 @@ index 2bc9921..d547e0a 100644
     // EmuFrame() must not run while the core is torn down; retro_run()
     // restarts the thread.
     if (Libretro::useEmuThread)
-@@ -1920,10 +1983,23 @@ void retro_run(void) {
+@@ -1831,7 +1894,10 @@ static void retro_input(void) {
+ }
+ 
+ // Called every frame by retroarch.
++extern uint32_t g_puchiImagen;
++
+ void retro_run(void) {
++   g_puchiImagen++;
+    // Hold the graphics context for the frame. SwapBuffers lets go of it before handing the frame over.
+    ctx->BeginFrameAccess();
+    struct FrameAccessEnd {
+@@ -1920,10 +1986,23 @@ void retro_run(void) {
        }
     }
     else
@@ -2946,7 +3132,7 @@ index 2bc9921..d547e0a 100644
     upload_output_audio_buffer();
  }
  
-@@ -1973,6 +2049,7 @@ bool retro_serialize(void *data, size_t size) {
+@@ -1973,6 +2052,7 @@ bool retro_serialize(void *data, size_t size) {
  }
  
  bool retro_unserialize(const void *data, size_t size) {
