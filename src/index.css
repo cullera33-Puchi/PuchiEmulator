@@ -3539,3 +3539,51 @@ body:has(.ayuda-mando) .hoja {
 [data-ordenador] .hoja .foco-mando {
   scroll-margin: 64px 0;
 }
+
+/* El telón (v0.225.0): de la app al juego y de vuelta, todo negro, con el nombre abajo y su captura detrás */
+[data-ordenador] .hoja-capa.telon > .hoja {
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-end;
+  width: 100vw;
+  background: #000;
+  padding: 0 var(--lado-app, 28px) 11vh;
+}
+[data-ordenador] .hoja-capa.telon > .hoja > p:first-of-type {
+  position: relative;
+  margin: 0 0 6px;
+  padding: 0;
+  font-size: 34px;
+  font-weight: 800;
+  letter-spacing: -0.02em;
+}
+/* Mientras se juega no hay nada que pulsar aquí, y un aviso taparía lo que pone */
+body:has(.telon):not(:has([data-testid='jugar-ordenador'] button)) .ayuda-mando,
+body:has(.telon) .aviso {
+  display: none;
+}
+/* El mando dibujado necesita sitio a los lados para decir qué hace cada botón */
+[data-ordenador] .hoja-capa > .hoja:has(.esquema-mando) {
+  width: min(720px, 100vw);
+}
+[data-ordenador] .hoja-capa.telon [data-testid='jugar-ordenador'] {
+  position: relative;
+  max-width: 420px;
+}
+.fondo-telon {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  opacity: 0.35;
+  -webkit-mask-image: linear-gradient(to top, transparent 12%, #000 75%);
+  mask-image: linear-gradient(to top, transparent 12%, #000 75%);
+  animation: fondo-consola 500ms ease-out;
+}
+
+/* Con cuatro opciones, todas a la vista también con la app en grande */
+[data-ordenador] [role='alertdialog'] button {
+  height: 46px;
+  font-size: 17px;
+}

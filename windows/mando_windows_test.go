@@ -3,6 +3,7 @@
 package main
 
 import (
+	"os"
 	"testing"
 	"time"
 	"unsafe"
@@ -10,7 +11,11 @@ import (
 
 // Un mando que imita la propia SDL: se ve, se reconoce y se leen sus botones
 func TestSdl(t *testing.T) {
-	ordenador(t)
+	// Windows no deja borrar la DLL mientras siga cargada: en una carpeta aparte, que no se mira si se queda
+	casa, err := os.MkdirTemp("", "puchi-sdl")
+	bien(t, err)
+	t.Setenv("LOCALAPPDATA", casa)
+	defer os.RemoveAll(casa)
 	d, err := abrirSdl()
 	bien(t, err)
 	t0 := time.Now()

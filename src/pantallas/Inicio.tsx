@@ -31,6 +31,7 @@ import { CONSOLAS_APP, SISTEMAS, type Consola, type NombreNucleo } from '../lib/
 import { prepararMotor } from '../emulador/conexion'
 import { useVistaMando } from '../lib/vistaMando'
 import { InicioMando } from './InicioMando'
+import { BotonEnergia } from '../componentes/Ordenador'
 import { InicioConsola } from './InicioConsola'
 
 /** El ordenador tiene el suyo, pensado para una tele (v0.223.0) */
@@ -244,6 +245,7 @@ export function Inicio({ activa = true, alEstadisticas, alAbrirConsola, alAbrirT
           <button className="boton-icono" aria-label="Ajustes" onClick={alAjustes}>
             <Settings size={22} />
           </button>
+          {EN_ORDENADOR && <BotonEnergia />}
         </div>
       </div>
       {anadir.elementos}

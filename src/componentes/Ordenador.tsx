@@ -3,7 +3,8 @@ import { Trucos } from './Trucos'
 import { conPrograma } from '../lib/codigosTrucos'
 import { envios } from '../lib/trucos'
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react'
-import { Check, ChevronRight, Laptop } from 'lucide-react'
+import { Check, ChevronRight, Laptop, Power } from 'lucide-react'
+import { useFondo } from '../lib/fondoJuego'
 import { listarJuegos, modificarJuego, type Juego } from '../lib/almacen'
 import { alAbrir } from '../lib/biblioteca'
 import { importarCopia } from '../lib/copias'
@@ -37,6 +38,8 @@ import {
   pararJuego,
   pedirSincro,
   partidasAnteriores,
+  energia,
+  otraVentana,
   ponerBios,
   volverAPartida,
   ponerEmulador,
@@ -240,9 +243,13 @@ export function JugarEnOrdenador({ juego, soloBajar, alCerrar, alAcabar }: { jue
   }
   const m = marcha
   const seVa = m?.fase === 'trayendo' || m?.fase === 'sacando'
+  // De la app al juego y de vuelta, siempre por negro (v0.225.0): toda la pantalla, con su nombre, en lugar de un panel
+  const telon = !!juego && !soloBajar && !fallo && m?.fase !== 'elegir' && !m?.menu
+  const fondo = useFondo(telon ? juego.id : undefined, undefined)
   return (
     <Hoja
       abierta={!!juego}
+      clase={telon ? 'telon' : ''}
       alCerrar={() => {
         if (m?.fase === 'jugando' && !fallo) {
           if (m.menu) void hacer('seguir')
@@ -253,6 +260,7 @@ export function JugarEnOrdenador({ juego, soloBajar, alCerrar, alAcabar }: { jue
       }}
       titulo={juego?.nombre}
     >
+      {telon && fondo && <img src={fondo.url} alt="" aria-hidden className="fondo-telon" />}
       <div data-testid="jugar-ordenador">
         {fallo ? (
           <>
@@ -569,6 +577,52 @@ function ImagenEnOrdenador({ juego, enElJuego }: { juego: Juego; enElJuego?: boo
   )
 }
 
+/* ---- Apagar ---- */
+
+/** El botón de apagado del inicio (v0.225.0): la consola se apaga o se duerme con el mando, sin pasar por Windows */
+export function BotonEnergia() {
+  const { avisar, elegir, confirmar } = useInterfaz()
+  const abrir = async () => {
+    const que = (['suspender', 'apagar', 'reiniciar', 'salir'] as const)[(await elegir({ titulo: 'Este ordenador', opciones: ['Suspender', 'Apagar', 'Reiniciar', 'Salir a Windows'] })) ?? -1]
+    if (!que) return
+    if (que !== 'suspender' && que !== 'salir' && !(await confirmar({ titulo: que === 'apagar' ? '¿Apagar?' : '¿Reiniciar?', mensaje: 'Antes se guarda lo que quede por guardar.', aceptar: que === 'apagar' ? 'Apagar' : 'Reiniciar' }))) return
+    if (que === 'salir') return window.close()
+    await energia(que).catch((e: Error) => avisar(e.message))
+  }
+  return (
+    <button className="boton-icono" aria-label="Apagar" onClick={() => void abrir()}>
+      <Power size={21} />
+    </button>
+  )
+}
+
+/* ---- El tamaño de la app ---- */
+
+/** Si la pantalla cambia (de la consola a la tele), la ventana ya no tiene la altura para la que se abrió: se abre otra vez con la suya */
+export function useTamanoDePantalla() {
+  useEffect(() => {
+    if (!EN_ORDENADOR) return
+    let t = 0
+    const mirar = () => {
+      clearTimeout(t)
+      t = window.setTimeout(async () => {
+        const alto = window.innerHeight
+        if (!matchMedia('(display-mode: fullscreen)').matches || (alto > 340 && alto < 520)) return
+        if (Date.now() - Number(sessionStorage.getItem('puchi-ventana') ?? 0) < 60_000) return
+        const { marcha } = await estadoPrograma().catch(() => ({ marcha: null }))
+        if (marcha && !['cerrado', 'listo', 'fallo'].includes(marcha.fase)) return
+        sessionStorage.setItem('puchi-ventana', String(Date.now()))
+        await otraVentana().then(() => window.close(), () => undefined)
+      }, 2500)
+    }
+    window.addEventListener('resize', mirar)
+    return () => {
+      clearTimeout(t)
+      window.removeEventListener('resize', mirar)
+    }
+  }, [])
+}
+
 /* ---- Ajustes, Este ordenador ---- */
 
 const ATAJOS = 'Con los controles de la consola o con cualquier mando por Bluetooth: se juega con el último que se ha tocado. Mientras juegas: Select con Start (Create con Options, en el de PlayStation 5), el menú; con L1, guardar; con R1, cargar; y con R2, avance rápido. Igual que en el iPhone.'
@@ -697,6 +751,20 @@ export function EsteOrdenador() {
         ))}
       </div>
       <p className="pie-grupo">Los emuladores se bajan de su web oficial y quedan con el mando y la pantalla de la consola ya puestos. Los que ya tengas instalados se usan como están. La BIOS la pones tú. «Preparar» pasa su tarjeta de memoria a una carpeta, para llevar las partidas al iPhone; la de antes no se toca.</p>
+
+      <p className="cabecera-grupo mt-5">Pantalla</p>
+      <div className="lista" data-testid="tamano-app">
+        <div className="fila flex-col items-stretch gap-2 py-3">
+          <span>Tamaño de la app</span>
+          <Segmentado
+            etiqueta="Tamaño de la app"
+            valor={e.tamano}
+            opciones={[['auto', 'Auto'], ['normal', 'Normal'], ['grande', 'Grande']]}
+            alCambiar={(v) => void otraVentana(v).then(() => window.close(), (x: Error) => avisar(x.message))}
+          />
+        </div>
+      </div>
+      <p className="pie-grupo">«Auto»: normal en la pantalla de la consola y grande en una tele. Al cambiarlo, la app se cierra y se abre otra vez. No cambia los juegos.</p>
 
       <p className="cabecera-grupo mt-5">Mando</p>
       <div className="lista">

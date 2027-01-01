@@ -8,6 +8,7 @@ abre los juegos en los emuladores de Windows.
   firmado: SmartScreen avisa la primera vez.
 - `compilar.sh [carpeta]` hace la app, pasa las pruebas y deja `PuchiEmulator.exe` y `version.json`. Lo hace GitHub al publicar: no va en el
   repositorio.
+- `sdl.sh` baja SDL 3 (licencia zlib, con su suma comprobada), que lee los mandos por Bluetooth. Va dentro del ejecutable.
 - A internet salen la descarga de los emuladores, de su web, la de las versiones nuevas del programa y, desde la página, las carátulas y
   Google Drive.
 
@@ -17,12 +18,18 @@ abre los juegos en los emuladores de Windows.
 - `juegos.go`, `nuevos.go`: encontrar los juegos, traerlos de iCloud y reconocer los que no están en la biblioteca.
 - `jugar.go`: abrir un juego, las horas y la partida antes y después.
 - `emuladores_app.go`, `imagen.go`, `mandos.go`: bajar y preparar cada emulador, y sus ajustes de imagen y botones, que se devuelven al cerrar.
+- `mando.go`, `mando_windows.go`: con qué mando se juega y qué botón es cada uno en cada emulador. El de la consola, por XInput; los demás,
+  por SDL.
+- `menu.go`: el menú encima del juego. La ventana de la app va por delante de todas solo mientras está abierto.
+- `switch.go`, `ps3.go`, `wiiu.go`, `wiiu_imagen.go`, `xbox.go`, `carpetas.go`: lo propio de cada consola.
+- `partidas_juego.go`: una copia de la partida al cerrar cada juego, y volver a una de antes.
 - `actualizar.go`: la versión nueva.
 - El resto es la sincronización de partidas.
 
 ## Carpetas de iCloud Drive
 
 - `PuchiEmulator/Partidas`: «Partidas del iPhone <fecha>.zip» y «Partidas de Windows <fecha>.zip». Se conservan 10 de cada.
+- `PuchiEmulator/Copias de Windows/Por juego`: la partida de cada juego al cerrarlo, las 15 últimas.
 - `PuchiEmulator/Copias de Windows`: la copia de todos los emuladores. Se conservan 7. Lleva solo partidas: ni juegos, ni
   BIOS, ni claves.
 
@@ -38,6 +45,10 @@ abre los juegos en los emuladores de Windows.
 - Si el emulador está abierto se pregunta justo antes de cada escritura (`seguroCerrado`); si Windows no lo dice, no se escribe.
 - Dos juegos del iPhone que en Windows son la misma partida (`sitioDe`): solo va el que se jugó el último.
 - Cambiar los ajustes de un emulador (`Preparar`) solo cuando lo pide el usuario; la tarjeta de antes no se toca.
+- Nintendo Switch: las claves y el firmware los pone el usuario, de su consola. La app nunca los busca en internet ni los nombra con una
+  dirección. El firmware de PlayStation 3, solo de la web de PlayStation. El `keys.txt` de Wii U, también del usuario.
+- RPCS3 instala el firmware y los .pkg con `--headless`: con `--no-gui` no puede. RetroArch no sabe ir a una ranura por su número: se sube y se
+  baja de una en una.
 - Si cambia el formato del paquete o la huella: subir su versión en los dos lados y rehacer `testdata/del-iphone.zip` con
   `PUCHI_MUESTRAS=1 npx vitest run src/lib/sincro`.
 

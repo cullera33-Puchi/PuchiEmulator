@@ -39,10 +39,13 @@ Lista viva, pedida el 31/12/2026. Lo que se confirma se quita de aquí y queda e
 - Trucos: poner y quitar uno en PlayStation 2, GameCube, PSP y Dreamcast.
 - Google Cloud, Credenciales, cliente web de la app de libros: añadir `https://cullera33-puchi.github.io/PuchiEmulator/conectar.html` en «URI de redireccionamiento autorizados» (v0.222.0). Sin eso, «Conectar con Google Drive» da error.
 - «Sincronizar» por Google Drive, en los dos sentidos.
-- PuchiEmulator en la ROG Ally: instalarlo desde `windows/`, traer la biblioteca, y un juego de PlayStation 2, otro de GameCube y otro de PlayStation.
+- PuchiEmulator en la ROG Ally (v0.225.0 o posterior): instalarlo desde `windows/`, traer la biblioteca, y un juego de PlayStation 2, otro de GameCube y otro de PlayStation, con sus BIOS en iCloud Drive o en la carpeta de juegos.
+- En la Ally, jugar con el mando de PlayStation 5 por Bluetooth, también en el menú encima del juego (v0.225.0).
+- En la Ally, «Partidas anteriores» en un juego: volver a una de antes y a la de ahora (v0.225.0).
+- En la tele: que la app salga grande sola y que Suspender y Apagar funcionen (v0.225.0).
 - En la Ally, el menú encima del juego (Select con Start), cambiar la resolución desde él, y el modo consola en la pantalla y en la tele (v0.223.0).
 - Un juego de Wii con mando normal, otro de Wii U en .wua, un truco y un pack de texturas en la Ally (v0.223.0).
-- En la Ally, un juego de Xbox 360, otro de PlayStation 3 (antes, su firmware, de la web de PlayStation) y otro de Switch con Ryubing o Eden ya instalado (v0.224.0).
+- En la Ally, un juego de Xbox 360, otro de PlayStation 3 (antes, su firmware, de la web de PlayStation) y otro de Switch: la app instala Ryubing y Eden; las claves y el firmware de tu consola, en la carpeta «Switch» de los juegos (v0.225.0).
 - Final Fantasy IX de PlayStation: falta un `.sbi` por disco, con el mismo nombre que el disco.
 - Lista de juegos para la nota, la duración y el impacto, y carátulas de los de fuera.
 - Lista de «Fáciles sin mando» (v0.212.0): pasarla al otro proyecto, pegar la respuesta y ver si los valores cuadran.
@@ -52,9 +55,9 @@ Lista viva, pedida el 31/12/2026. Lo que se confirma se quita de aquí y queda e
 ## Después
 
 - Wii en la Ally: el mando de la Wii de verdad (apuntar, moverlo y el Nunchuk), aparcado por el usuario el 1/1/2027: la mayoría se juegan con mando normal.
-- Wii U en la Ally: la pantalla táctil del mando, cambiar los botones y la imagen desde la app, y los juegos en carpeta.
-- PlayStation 3 en la Ally: los juegos en .pkg. Xbox 360: el idioma de la consola.
-- Switch en la Ally: que la app baje Ryubing o Eden y ponga la imagen y los botones. Falta poder comprobar sus webs.
+- Wii U en la Ally: la pantalla táctil del mando.
+- Que la app se abra sola con Windows en la Ally: cuando esté estable (decisión del usuario del 1/1).
+- Xbox 360 en la Ally: el idioma de la consola.
 - Rendimiento de las consolas: en pausa hasta que lleguen los registros de arriba (decisión del usuario del 1/1).
 - Ideas de la revisión del 1/1, sin decidir: la última nota a la vista al abrir un juego que llevas semanas sin tocar, el resumen del año como imagen, «¿A qué juego ahora?» dentro de la app, listas propias, pasar los «Ratos sueltos» de un año a otro y una papelera de estados.
 - Persona 4 Golden: seguir cuando el usuario juegue más. Lo siguiente en el dibujo, dejar en la tarjeta gráfica las mallas que no cambian (unos 4,6 MB por imagen en la calle comercial).

@@ -118,12 +118,19 @@ test('se bajan, se preparan y Dolphin abre un disco', async () => {
         fallos.push(`no está ${exe}`)
         continue
       }
-      const p = spawn(join(e.d, x), { cwd: join(e.d, x, '..') })
+      // Ryubing no quiere abrirse como administrador, que es lo que es la máquina de GitHub: con los permisos de siempre
+      const ry = /Ryubing/.test(x)
+      const p = ry ? spawn('runas', ['/trustlevel:0x20000', `"${join(e.d, x)}"`], { cwd: join(e.d, x, '..'), windowsVerbatimArguments: true }) : spawn(join(e.d, x), { cwd: join(e.d, x, '..') })
       await espera(20)
       pantalla(test.info().outputPath(`${suyo.source.slice(0, 4).toLowerCase()}.png`))
       p.kill()
-      await espera(1)
-      for (const f of readdirSync(e.d, { recursive: true }).map(String).filter((f) => suyo.test(f) || /Logs[\\/]Ryujinx.*\.log$/.test(f))) console.log(f, '\n', readFileSync(join(e.d, f), 'utf8').slice(-2500))
+      if (ry) spawn('taskkill', ['/f', '/im', 'Ryujinx.exe'])
+      await espera(2)
+      for (const f of readdirSync(e.d, { recursive: true }).map(String).filter((f) => suyo.test(f) || /Logs[\\/]Ryujinx.*\.log$/.test(f))) {
+        const t = readFileSync(join(e.d, f), 'utf8')
+        // De Eden, lo que no es lo suyo de siempre: lo que le ha puesto la app y ha conservado
+        console.log(f, '\n', f.endsWith('.ini') ? [...t.matchAll(/^(.+)\\default=false\r?\n(.+)$/gm)].map((m) => m[2]).join('\n').slice(0, 3000) : t.slice(-2500))
+      }
     }
     // El firmware de PlayStation 3, que Sony da en su web, puesto como lo pone la app
     try {

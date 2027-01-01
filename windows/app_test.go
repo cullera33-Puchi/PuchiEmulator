@@ -354,7 +354,7 @@ func TestImagen(t *testing.T) {
 
 func TestEscala(t *testing.T) {
 	for alto, x := range map[int]string{0: "1.00", 1080: "2.40", 2160: "4.80"} {
-		if v := escalaDe(alto); v != x {
+		if v := escalaDe(alto, false); v != x {
 			t.Fatal(alto, v)
 		}
 	}
@@ -664,6 +664,12 @@ func TestPonerEmulador(t *testing.T) {
 	}
 	if sacarZip(hacer("b.zip", "../fuera.txt"), filepath.Join(d, "b")) == nil || hay(filepath.Join(d, "fuera.txt")) {
 		t.Fatal("nada sale de su carpeta")
+	}
+}
+
+func TestEscalaGrande(t *testing.T) {
+	if v := escalaDe(2160, true); v != "5.54" {
+		t.Fatal(v)
 	}
 }
 

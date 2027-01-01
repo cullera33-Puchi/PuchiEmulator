@@ -2,6 +2,7 @@
 package main
 
 import (
+	"cmp"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -196,6 +197,40 @@ func (s *servidor) accionApp(que string, cuerpo []byte) (res any, err error) {
 			return nil, errors.New("Cierra antes el juego.")
 		}
 		return hecho, liberar(leerConfig(), &q.Juego)
+	case "energia":
+		if !slices.Contains([]string{"suspender", "apagar", "reiniciar"}, q.Clave) {
+			return nil, errors.New("No sé hacer eso.")
+		}
+		if jugando() {
+			return nil, errors.New("Cierra antes el juego.")
+		}
+		// Detrás de lo que esté guardando
+		s.hacer("Guardando", func(p *Programa) { err = ponerEnergia(q.Clave) })
+		return hecho, err
+	case "otra-ventana":
+		if jugando() {
+			return nil, errors.New("Cierra antes el juego.")
+		}
+		if q.Clave != "" {
+			if !slices.Contains([]string{"auto", "normal", "grande"}, q.Clave) {
+				return nil, errors.New("No sé hacer eso.")
+			}
+			s.hacer("", func(p *Programa) {
+				p.c.Tamano = strings.TrimPrefix(q.Clave, "auto")
+				err = guardarJSON("ajustes.json", p.c)
+			})
+			if err != nil {
+				return nil, err
+			}
+		}
+		// Edge no cambia de tamaño con otra ventana suya abierta: se espera a que la página cierre la de antes
+		go func() {
+			time.Sleep(2500 * time.Millisecond)
+			if err := s.ventana(); err != nil {
+				anotar("Sin abrir otra ventana: %v", err)
+			}
+		}()
+		return hecho, nil
 	case "copias":
 		return copiasApp(leerConfig()), nil
 	case "version-nueva":
@@ -253,7 +288,7 @@ func (s *servidor) accionApp(que string, cuerpo []byte) (res any, err error) {
 				}
 				l = append(l, k)
 			}
-			res = map[string]any{"consolas": l, "icloud": carpetaICloud(p.c) != "", "juegos": carpetaJuegos(p.c), "instalado": instalado(), "version": version}
+			res = map[string]any{"consolas": l, "icloud": carpetaICloud(p.c) != "", "juegos": carpetaJuegos(p.c), "instalado": instalado(), "version": version, "tamano": cmp.Or(p.c.Tamano, "auto")}
 		case "poner":
 			c, ok := deCada[q.Clave]
 			if q.Clave == "eden" {

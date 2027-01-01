@@ -23,6 +23,8 @@ type Config struct {
 	SinAutomatico bool `json:"sinAutomatico,omitempty"`
 	// ConRapidos: la copia de seguridad lleva también los guardados rápidos
 	ConRapidos bool `json:"conRapidos,omitempty"`
+	// Tamano de la app: «normal» o «grande». Vacío, según la pantalla
+	Tamano string `json:"tamano,omitempty"`
 }
 
 // Conocido es un juego del iPhone y lo que se sabe de su partida en este ordenador

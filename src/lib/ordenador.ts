@@ -54,6 +54,7 @@ export interface Equipo {
   icloud: boolean
   juegos: string
   instalado: boolean
+  tamano: 'auto' | 'normal' | 'grande'
   version: string
 }
 export type SitioOrdenador = 'aqui' | 'icloud'
@@ -118,6 +119,9 @@ export const firmaElegido = async (j: Juego) => JSON.stringify(await loElegido(j
 export const versionNueva = () => pedir<{ version: string; hay: boolean }>('version-nueva')
 /** Baja la versión nueva, la instala y abre la app otra vez */
 export const actualizarPrograma = () => pedir('actualizar')
+/** La ventana de la app, otra vez con el tamaño de la pantalla de ahora. La de antes la cierra la página */
+export const otraVentana = (tamano?: Equipo['tamano']) => pedir('otra-ventana', { clave: tamano ?? '' })
+export const energia = (que: 'suspender' | 'apagar' | 'reiniciar') => pedir('energia', { clave: que })
 export const pararJuego = () => pedir('parar')
 export const liberarJuego = (j: Juego) => pedir('liberar', { juego: paraElPrograma(j) })
 /** «+» en el ordenador: los juegos que ya están en su carpeta, sin elegir ficheros */

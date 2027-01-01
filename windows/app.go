@@ -22,8 +22,13 @@ const puertoApp = 47821
 const cspApp = "default-src 'self' blob: data:; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; connect-src 'self' https: blob: data:; img-src 'self' https: blob: data:; frame-ancestors 'none'"
 
 // escalaDe: la vista con mando está pensada para los 402 puntos de alto del iPhone. Así se ve igual de grande en cualquier pantalla
-func escalaDe(alto int) string {
-	return strconv.FormatFloat(min(max(float64(alto)/450, 1), 6), 'f', 2, 64)
+// La app se piensa para 450 puntos de alto; en grande, para 390, que es lo que hace falta desde el sofá
+func escalaDe(alto int, grande bool) string {
+	de := 450.0
+	if grande {
+		de = 390
+	}
+	return strconv.FormatFloat(min(max(float64(alto)/de, 1), 6), 'f', 2, 64)
 }
 
 // servirApp da un fichero de la app. Sin clave: no lleva nada del usuario

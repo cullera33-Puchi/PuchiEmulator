@@ -2,47 +2,16 @@
  * El inicio del ordenador (v0.223.0), para la pantalla de la consola y para una tele: fondo negro del todo, la imagen del juego
  * marcado a la derecha fundida con el negro, su nombre en grande y dos filas, los juegos y las consolas.
  */
-import { useEffect, useState } from 'react'
+import { useState } from 'react'
 import { Star } from 'lucide-react'
 import { BotonLargo } from '../componentes/BotonLargo'
 import { DibujoConsola } from '../componentes/Consolas'
 import { NubeJuego } from '../componentes/NubeJuego'
-import { leerCapturas } from '../lib/capturas'
 import { duracion } from '../lib/estadisticas'
+import { useFondo } from '../lib/fondoJuego'
 import { cuando, plural } from '../lib/formato'
 import { CONSOLAS_APP, SISTEMAS, type Consola } from '../lib/sistemas'
 import type { InicioMandoProps } from './InicioMando'
-
-/** La captura de la partida, si la app la tiene; si no, la carátula, que va desenfocada */
-function useFondo(id: string | undefined, caratula: string | undefined): { url: string; captura: boolean } | null {
-  const [f, setF] = useState<{ id: string; url: string } | null>(null)
-  useEffect(() => {
-    if (!id) return
-    let vivo = true
-    let url = ''
-    // Al pasar deprisa por la fila no se lee la de cada juego
-    const t = setTimeout(
-      () =>
-        void leerCapturas(id).then(
-          (c) => {
-            const b = c?.partida ?? c?.titulo
-            if (!vivo || !b) return
-            url = URL.createObjectURL(b)
-            setF({ id, url })
-          },
-          () => undefined,
-        ),
-      120,
-    )
-    return () => {
-      vivo = false
-      clearTimeout(t)
-      if (url) URL.revokeObjectURL(url)
-    }
-  }, [id])
-  if (f && f.id === id) return { url: f.url, captura: true }
-  return caratula ? { url: caratula, captura: false } : null
-}
 
 export function InicioConsola({ recientes, consolas, foto, cuantos, tiempoDe, alJugar, alOpciones, alAbrirConsola, alOpcionesConsola }: InicioMandoProps) {
   const [marcado, setMarcado] = useState<{ juego?: string; consola?: Consola }>({})
@@ -112,7 +81,7 @@ export function InicioConsola({ recientes, consolas, foto, cuantos, tiempoDe, al
               onClick={() => alAbrirConsola(x)}
             >
               <span className="dibujo">{f ? <img decoding="sync" src={f} alt="" className="h-full w-full rounded-lg object-cover" /> : <DibujoConsola consola={x} />}</span>
-              <span className="relative w-full truncate texto-12 font-semibold">{CONSOLAS_APP[x].titulo}</span>
+              <span className="relative w-full truncate texto-12 font-semibold">{x === 'switch' ? 'Switch' : CONSOLAS_APP[x].titulo}</span>
             </BotonLargo>
           )
         })}

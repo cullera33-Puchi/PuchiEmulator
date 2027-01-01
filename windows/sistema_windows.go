@@ -280,10 +280,34 @@ func espacioLibre(carpeta string) int64 {
 func abrirVentanaApp(url string) error {
 	for _, b := range []string{env("ProgramFiles(x86)"), env("ProgramFiles"), env("LOCALAPPDATA")} {
 		if e := filepath.Join(b, "Microsoft", "Edge", "Application", "msedge.exe"); b != "" && hay(e) {
-			return exec.Command(e, "--app="+url, "--start-fullscreen", "--disable-popup-blocking", "--disable-background-timer-throttling", "--disable-renderer-backgrounding", "--disable-backgrounding-occluded-windows", "--force-device-scale-factor="+escalaDe(altoPantalla()), "--user-data-dir="+filepath.Join(carpetaPropia(), "app"), "--no-first-run", "--no-default-browser-check", "--autoplay-policy=no-user-gesture-required").Start()
+			return exec.Command(e, "--app="+url, "--start-fullscreen", "--disable-popup-blocking", "--disable-features=Translate", "--disable-background-timer-throttling", "--disable-renderer-backgrounding", "--disable-backgrounding-occluded-windows", "--force-device-scale-factor="+escalaDe(altoPantalla(), enGrande()), "--user-data-dir="+filepath.Join(carpetaPropia(), "app"), "--no-first-run", "--no-default-browser-check", "--autoplay-policy=no-user-gesture-required").Start()
 		}
 	}
 	return abrirConWindows(url)
+}
+
+// enGrande: lo elegido o, en «Auto», si la pantalla mide medio metro de alto o más, que ya es una tele
+func enGrande() bool {
+	if t := leerConfig().Tamano; t != "" {
+		return t == "grande"
+	}
+	u, g := windows.NewLazySystemDLL("user32.dll"), windows.NewLazySystemDLL("gdi32.dll")
+	dc, _, _ := u.NewProc("GetDC").Call(0)
+	if dc == 0 {
+		return false
+	}
+	defer u.NewProc("ReleaseDC").Call(0, dc)
+	const vertSize = 6
+	mm, _, _ := g.NewProc("GetDeviceCaps").Call(dc, vertSize)
+	return int32(mm) >= 500
+}
+
+// ponerEnergia suspende, apaga o reinicia
+func ponerEnergia(que string) error {
+	if que == "suspender" {
+		return oculto("rundll32.exe", "powrprof.dll,SetSuspendState", "0,0,0").Start()
+	}
+	return oculto("shutdown.exe", map[string]string{"apagar": "/s", "reiniciar": "/r"}[que], "/t", "0").Start()
 }
 
 // altoPantalla: los puntos de verdad de la pantalla principal, sin el tamaño de texto de Windows. 0 si no se sabe

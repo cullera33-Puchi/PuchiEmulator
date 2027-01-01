@@ -339,3 +339,99 @@ test('un solo botón: por Google Drive, lo del iPhone llega al ordenador y lo de
     e.cerrar()
   }
 })
+
+test('volver a una partida anterior, cambiar los botones de la Switch y suspender, con el mando (v0.225.0)', async ({ page }) => {
+  test.skip(process.platform === 'win32', 'En Windows apagaría la máquina')
+  const e = await equipo(({ nube, emulacion }) => {
+    poner(join(nube, 'PuchiEmulator', 'PuchiEmulator-partidas-2027-01-01-10.00.00.puchicopia'), copia({ biblioteca: [ficha(1, 'Carrera de prueba', 'gc', 'Carrera.iso', 4000), ficha(2, 'Aventura de prueba', 'switch', 'Aventura.nsp', 3000)] }))
+    poner(join(emulacion, 'GameCube', 'Carrera.iso'), isoGc())
+    poner(join(emulacion, 'Switch', 'Aventura.nsp'), Buffer.alloc(3000))
+    conEmulador(emulacion)
+  })
+  const gci = join(e.emulacion, 'Emuladores', 'Dolphin-x64', 'User', 'GC', 'EUR', 'Card A', '01-GFZP-prueba.gci')
+  const registro = () => readFileSync(join(e.d, 'casa', 'AppData', 'Local', 'PuchiSincro', 'registro.txt'), 'utf8')
+  try {
+    const m = await mando(page)
+    await page.goto(e.url)
+    await m.pulsar(MANDO.ABAJO)
+    await m.irA(/Traer mi biblioteca/)
+    await m.pulsar(MANDO.A)
+    // Jugar, y que el juego guarde su partida mientras tanto
+    await m.irA(/GameCube/)
+    await m.pulsar(MANDO.A)
+    await m.irA(/Carrera de prueba/)
+    await m.pulsar(MANDO.A)
+    await expect(page.getByText(/Jugando en Dolphin/)).toBeVisible({ timeout: 20_000 })
+    // El telón: todo negro y el nombre en grande
+    const capa = page.locator('.hoja-capa.telon > .hoja')
+    await expect(capa).toBeVisible()
+    expect((await capa.boundingBox())!.width).toBe(page.viewportSize()!.width)
+    await page.waitForTimeout(600)
+    await page.screenshot({ path: test.info().outputPath('telon.png') })
+    poner(gci, 'la de antes')
+    await expect(page.getByText(/Has jugado/)).toBeVisible({ timeout: 30_000 })
+    poner(gci, 'la de ahora')
+    await m.irA(/Carrera de prueba/)
+    await m.pulsar(MANDO.X)
+    await m.irA(/^Partidas anteriores/)
+    await m.pulsar(MANDO.A)
+    expect(await m.marcado()).toContain('la última')
+    await page.screenshot({ path: test.info().outputPath('anteriores.png') })
+    // La hoja no hace caso de lo que llega nada más abrirse
+    await page.waitForTimeout(500)
+    await m.pulsar(MANDO.A)
+    await page.waitForTimeout(500)
+    await m.pulsar(MANDO.ARRIBA)
+    expect(await m.marcado()).toBe('Volver')
+    await m.pulsar(MANDO.A)
+    await expect(page.getByText(/Partida puesta/)).toBeVisible()
+    expect(readFileSync(gci, 'utf8')).toBe('la de antes')
+    await m.pulsar(MANDO.B)
+    await m.pulsar(MANDO.B)
+
+    // La Switch: con qué emulador, cómo dibuja y qué hace cada botón
+    await m.irA(/Nintendo Switch/)
+    await m.pulsar(MANDO.A)
+    await m.irA(/Aventura de prueba/)
+    await m.pulsar(MANDO.X)
+    await m.irA(/^Eden$/)
+    await m.pulsar(MANDO.A)
+    await m.irA(/^En la tele$/)
+    await m.pulsar(MANDO.A)
+    await expect(page.getByRole('radio', { name: 'Eden' })).toBeChecked()
+    await m.irA(/^Qué hace cada botón/)
+    await page.screenshot({ path: test.info().outputPath('switch.png') })
+    await m.pulsar(MANDO.A)
+    await expect(page.getByText('ZL', { exact: true }).first()).toBeVisible()
+    await page.screenshot({ path: test.info().outputPath('botones-switch.png') })
+    // Lo que hace cada uno se lee entero, también en la pantalla de la consola
+    expect(await page.locator('.fila-esquema .truncate').evaluateAll((x) => x.filter((e) => e.scrollWidth > e.clientWidth + 1).map((e) => e.textContent))).toEqual([])
+    // El inicio sigue montado debajo de las demás pantallas: se mira que no lo tape nada
+    const aLaVista = () =>
+      page.locator('button[aria-label="Apagar"]').evaluate((e) => {
+        const r = e.getBoundingClientRect()
+        return e.contains(document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2))
+      })
+    for (let i = 0; i < 6 && !(await aLaVista()); i++) {
+      await m.pulsar(MANDO.B)
+      await page.waitForTimeout(350)
+    }
+
+    // En una tele se ve más grande: el inicio cabe también en 390 puntos
+    await page.setViewportSize({ width: 693, height: 390 })
+    await expect(page.getByTestId('consolas')).toBeVisible()
+    await page.waitForTimeout(300)
+    const abajo = await page.getByTestId('consolas').evaluate((x) => x.getBoundingClientRect().bottom)
+    await page.screenshot({ path: test.info().outputPath('inicio-tele.png') })
+    expect(abajo).toBeLessThanOrEqual(390)
+    await m.irA(/^Apagar/)
+    await m.pulsar(MANDO.A)
+    expect(await m.marcado()).toBe('Suspender')
+    await page.waitForTimeout(500)
+    await page.screenshot({ path: test.info().outputPath('energia.png') })
+    await m.pulsar(MANDO.A)
+    await expect.poll(registro).toContain('Energía: suspender')
+  } finally {
+    e.cerrar()
+  }
+})

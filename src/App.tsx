@@ -15,7 +15,7 @@ import { cambiarAjustes, useAjustes } from './lib/ajustes'
 import { anotarModelo } from './lib/mandoFisico'
 import { useMandoEnLaApp } from './lib/navegarMando'
 import { registrar } from './lib/registro'
-import { AnadirEnOrdenador, EmpezarEnOrdenador, JugarEnOrdenador, useOrdenador, useVersionNueva } from './componentes/Ordenador'
+import { AnadirEnOrdenador, EmpezarEnOrdenador, JugarEnOrdenador, useOrdenador, useTamanoDePantalla, useVersionNueva } from './componentes/Ordenador'
 import { useEnviarAlSalir } from './componentes/PartidasWindows'
 import { Sincronizador } from './componentes/Sincronizar'
 import { TecladoMando } from './componentes/TecladoMando'
@@ -251,6 +251,7 @@ function Pantallas() {
   const [aqui, setAqui] = useState<{ juego: TipoJuego; soloBajar?: boolean } | null>(null)
   const ponerAlDia = useOrdenador()
   useVersionNueva()
+  useTamanoDePantalla()
   const cerrarAqui = useCallback(() => setAqui(null), [])
   const jugar = (j: TipoJuego, reanudar: boolean, cargar?: Ranura) => {
     // En el ordenador, en su emulador (v0.222.0)

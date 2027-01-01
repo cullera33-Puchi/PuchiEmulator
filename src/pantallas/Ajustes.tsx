@@ -1203,6 +1203,15 @@ export function Ajustes({ alVolver }: { alVolver: () => void }) {
                 <span>Trucos</span>
                 <span className="text-zinc-500">libretro-database, CC BY-SA 4.0</span>
               </a>
+              {EN_ORDENADOR && (
+                <>
+                  <div className="separador" />
+                  <a className="fila justify-between" href="https://github.com/libsdl-org/SDL" target="_blank" rel="noreferrer">
+                    <span>Mandos por Bluetooth</span>
+                    <span className="text-zinc-500">SDL 3, zlib</span>
+                  </a>
+                </>
+              )}
             </div>
             <p className="pie-grupo">La app no incluye juegos ni BIOS. Usa copias de tus propios cartuchos.</p>
           </>

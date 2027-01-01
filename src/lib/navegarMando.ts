@@ -259,9 +259,9 @@ export function useNavegarConMando(activo: boolean, alCerrar: () => void): void 
       ponerAyuda(ayudaDeHoja(capa, el))
       recordado.set(claveDe(capa), { nombre: nombreDe(el), sitio: lista.indexOf(el) })
     }
-    /** El primero, o «Cancelar» en una confirmación (v0.51.8: que una A de más no la acepte sin verla) */
+    /** El primero, o «Cancelar» en una confirmación (v0.51.8: que una A de más no la acepte sin verla). En una lista de opciones, la primera (v0.225.0) */
     const inicial = (capa: HTMLElement, lista: HTMLElement[]) => {
-      if (capa.matches('[role="alertdialog"]')) return lista[lista.length - 1]
+      if (capa.matches('[role="alertdialog"]:not([data-varias])')) return lista[lista.length - 1]
       const antes = recordado.get(claveDe(capa))
       return (antes && (lista.find((e) => nombreDe(e) === antes.nombre) ?? lista[antes.sitio])) ?? lista[0]
     }
@@ -530,7 +530,7 @@ export function useMandoEnLaApp(activo: boolean, avisar: (texto: string) => void
     /** Lo que se marca al llegar: lo de la última vez, lo que diga la pantalla o lo primero del contenido */
     const inicial = (capa: HTMLElement): HTMLElement | null => {
       const lista = listaDe(capa)
-      if (capa.matches('[role="alertdialog"]')) return lista.at(-1) ?? null
+      if (capa.matches('[role="alertdialog"]')) return (capa.matches('[data-varias]') ? lista[0] : lista.at(-1)) ?? null
       const antes = esHoja(capa) ? enHojas.get(capa) : recordados.get(claveDe(capa))
       // En una hoja que cambia de contenido, su botón principal (v0.137.0)
       if (esHoja(capa)) return lista.find((e) => e.matches('[data-foco-inicial]')) ?? (antes && (lista.find((e) => nombreDe(e) === antes.nombre) ?? lista[antes.sitio])) ?? lista[0] ?? null
