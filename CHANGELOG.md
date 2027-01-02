@@ -1,5 +1,10 @@
 # Cambios
 
+## 0.234.0 (02/01/2027)
+
+- **Nintendo 3DS, menos trabajo del procesador.** Los juegos llevan delante de muchas funciones una instrucción que no hace nada (`NOP`), y el intérprete de Azahar la leía como otra que el traductor no sabe hacer (`MSR`, sin ningún campo que escribir). Todos los trozos que empezaban por ella se quedaban en el intérprete para siempre. En un combate de Super Smash Bros., de unos 1.620 trozos interpretados por pantalla a unos 140, que son casi todos llamadas al sistema, y un 12 % menos de saltos entre trozos traducidos. Entre un 3 y un 9 % menos de tiempo por pantalla en dos guardados, medido con el motor de Chrome y sin la tarjeta gráfica, no en el iPhone. La imagen es idéntica a la de la v0.233.0, también con el intérprete, y 4.000 programas al azar, también con esas instrucciones, dan lo mismo por los dos caminos. Probado y descartado: trozos traducidos más grandes o más pequeños, que no ganan nada.
+- **Pruebas**: emparejar el mando de la Wii en el Windows de GitHub, que no tiene Bluetooth.
+
 ## 0.233.0 (02/01/2027)
 
 «¿A qué juego ahora?» rehecho a petición del usuario, papelera de estados, el mando de la Wii de verdad en la ROG Ally y una revisión independiente a fondo, sobre todo del programa del ordenador.

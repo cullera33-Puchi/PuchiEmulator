@@ -23,6 +23,7 @@ Lista viva, pedida el 31/12/2026. Lo que se confirma se quita de aquí y queda e
 | Un juego de rol de GBA, Super Nintendo o DS (v0.206.0 o posterior) | Medir el ahorro con la imagen quieta |
 | Cerrar varios juegos de PlayStation 2 seguidos (v0.204.0 o posterior) | Que el hilo se cierre siempre |
 | Super Smash Bros. de 3DS, un guardado rápido en la pantalla de después del combate (iba a 53 el 1/1) y el registro | Las lecturas que quedan (`lecturas`, `msEsperaHilo`) y por qué se llena el hilo de dibujo con tan pocos dibujos |
+| Un combate de Super Smash Bros. de 3DS (v0.234.0 o posterior) | Cuánto baja el trabajo del procesador (`msProcesador`, `interpretados`) |
 | Super Mario 3D Land | Los sombreadores nuevos |
 | Persona 4 Golden andando por la calle comercial (v0.232.0 o posterior) | Si llega a 30 imágenes por segundo, cuando antes iba a 25 (`imagenesSeg`, `directas` cerca de 12.000, `esperas`, `msFotogramaVita`) |
 | Un juego de PSP, unos 5 minutos (v0.218.0 o posterior) | Cuánto baja el trabajo del procesador |

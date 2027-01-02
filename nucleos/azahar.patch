@@ -1102,7 +1102,7 @@ index de26f90..a5a949a 100644
              if (tags_[i] == INVALID_TAG) {
                  continue;
 diff --git a/src/core/arm/fastinterp/fastinterp_decode.cpp b/src/core/arm/fastinterp/fastinterp_decode.cpp
-index 6804f00..bcce4d1 100644
+index 6804f00..69ef4ca 100644
 --- a/src/core/arm/fastinterp/fastinterp_decode.cpp
 +++ b/src/core/arm/fastinterp/fastinterp_decode.cpp
 @@ -183,11 +183,11 @@ static u8 ComputeTicks(const DecodedInst& inst, bool is_thumb) {
@@ -1132,6 +1132,19 @@ index 6804f00..bcce4d1 100644
  
      // Compute tick costs. Delegate every real (non-fused) instruction to the canonical
      // Core::TicksForInstruction (the per-instruction model the Dynarmic JIT charges) so
+@@ -1890,6 +1896,12 @@ static void DecodeArmDataProcImm(u32 inst, DecodedInst& out) {
+     // Data processing immediate - check MSR immediate first, then DP
+     // MSR immediate: bits[27:20] = 0x32, bits[15:12] = 0xF
+     if ((inst & 0x0FB0F000) == 0x0320F000) {
++        // Sin ningún campo que escribir no es MSR sino una pista (NOP, YIELD, WFE...), y no hace nada. Como MSR no se traducía, y los
++        // juegos llevan uno delante de muchas funciones (v0.234.0)
++        if (((inst >> 16) & 0xF) == 0) {
++            out.opcode = Opcode::Nop;
++            return;
++        }
+         u32 imm = inst & 0xFF;
+         u32 rotate = ((inst >> 8) & 0xF) * 2;
+         if (rotate != 0) {
 diff --git a/src/core/arm/fastinterp/fastinterp_types.h b/src/core/arm/fastinterp/fastinterp_types.h
 index 18a6de5..43289f5 100644
 --- a/src/core/arm/fastinterp/fastinterp_types.h

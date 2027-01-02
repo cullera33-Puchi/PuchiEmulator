@@ -41,6 +41,8 @@ struct PuchiPrueba {
 
     u32 arm(int quedan) {
         const u32 cc = cond() << 28;
+        if (!a(14))
+            return cc | 0x0320F000 | a(3); // NOP, YIELD y WFE (v0.234.0): los juegos las llevan delante de muchas funciones
         const int rd = reg(), rn = reg(), rm = reg(), rs = reg();
         const int sd = a(32), sn = a(32), sm = a(32), dd = a(16), dn = a(16), dm = a(16);
         auto S = [](int x, int alto, int bajo) { return (static_cast<u32>(x) >> 1) << alto | (static_cast<u32>(x) & 1) << bajo; };

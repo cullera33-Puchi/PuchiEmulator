@@ -1,5 +1,14 @@
 [
   {
+    "version": "0.234.0",
+    "fecha": "02/01/2027",
+    "cambios": [
+      "Nintendo 3DS: el iPhone trabaja algo menos en los juegos, con la misma imagen.",
+      "Se debería notar más en los juegos que más piden al iPhone, como Super Smash Bros.",
+      "La primera vez que abras cada juego de 3DS, los primeros segundos puede ir algo justo mientras prepara lo nuevo."
+    ]
+  },
+  {
     "version": "0.233.0",
     "fecha": "02/01/2027",
     "cambios": [
