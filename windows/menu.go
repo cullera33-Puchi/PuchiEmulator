@@ -102,6 +102,8 @@ func abrirMenu() {
 		return
 	}
 	cambiar(func(m *Marcha) { m.Menu = true })
+	// Antes de que la app esté delante, o lo recibiría ella
+	soltarRaton()
 	if !traerApp(true) {
 		// Se ha cerrado la ventana de la app: se abre otra vez. Sin ella no se para el juego, que se quedaría parado y sin menú
 		if abrirApp != nil {

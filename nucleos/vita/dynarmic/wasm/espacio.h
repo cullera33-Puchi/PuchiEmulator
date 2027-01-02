@@ -112,6 +112,10 @@ private:
 /// motivos de Dynarmic::HaltReason.
 u32 Ejecuta(Estado& e, Espacio& esp);
 
+/// Hace la llamada a la consola del trampolín en el que está el PC y vuelve a
+/// quien la pidió. Con la forma de una función traducida: devuelve el siguiente PC.
+u32 Importa(Estado* e, u32);
+
 /// Una instrucción.
 void Paso(Estado& e, Espacio& esp);
 

@@ -312,15 +312,17 @@ private:
     /// ver todavía, 0.
     u32 Mide(u32 pc, u32 upper) {
         std::vector<Bloque*> vistos;
+        bool directa = false;
         const auto mira = [&](u32 p, u32 u) {
             Bloque* b = Visto(p, u);
+            directa = directa || (b && (b->banderas & BLOQUE_DIRECTO));
             if (b && std::find(vistos.begin(), vistos.end(), b) == vistos.end())
                 vistos.push_back(b);
         };
         mira(pc, upper);
         bool vuelve = false;
         for (size_t i = 0; i < vistos.size(); i++) {
-            if (vistos.size() > en_linea)
+            if (vistos.size() > en_linea || directa)
                 return 0;
             const Bloque* b = vistos[i];
             if (b->cond != static_cast<u8>(IR::Cond::AL))
@@ -342,7 +344,7 @@ private:
                     mira(b->vistos->d[k].pc & ~1u, b->vistos->d[k].pc & 1);
             }
         }
-        return vuelve ? static_cast<u32>(vistos.size()) : 0;
+        return vuelve && !directa ? static_cast<u32>(vistos.size()) : 0;
     }
 
     /// Contexto para meter en línea la función, o -1.
@@ -1483,6 +1485,9 @@ private:
         o.Lee(l_ret);
         o.O(W_VUELVE);
         CierraSi();
+        o.Lee(L_EST);
+        o.Lee(l_ret);
+        o.M(W_E32, kRegs + 60);  // Para Importa.
         o.Lee(L_EST);
         o.Lee(l_salto);
         o.L(32);

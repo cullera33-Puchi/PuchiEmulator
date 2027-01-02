@@ -30,6 +30,7 @@ struct Jit::Impl {
             : jit(jit), conf(std::move(c)), espacio(Espacio::De(conf)) {
         est.cb = conf.callbacks;
         est.conf = &conf;
+        est.ejecutando = &jit->is_executing;
         espacio.Registra(&est);
     }
 
@@ -100,6 +101,7 @@ void Jit::Reset() {
     e = {};
     e.cb = cb;
     e.conf = conf;
+    e.ejecutando = &is_executing;
 }
 
 void Jit::HaltExecution(HaltReason hr) {

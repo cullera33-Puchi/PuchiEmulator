@@ -92,6 +92,7 @@ struct alignas(16) Estado {
 
     A32::UserCallbacks* cb = nullptr;
     const A32::UserConfig* conf = nullptr;
+    bool* ejecutando = nullptr;  ///< El aviso de Jit de que está en marcha: una llamada directa puede volver a entrar.
     Bloque* actual = nullptr;  ///< Bloque que está ejecutando el intérprete.
 
     /// Valores intermedios del intérprete. Van en la instancia porque una

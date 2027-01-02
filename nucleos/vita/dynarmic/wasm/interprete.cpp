@@ -753,6 +753,33 @@ static bool Toca(Espacio& esp, Bloque* b, u32 umbral) {
     return b->veces >= pide + static_cast<u32>(std::max(0, puchi_ajustes_arm[PUCHI_ARM_ESPERA])) && !esp.cola.empty();
 }
 
+/// Presupuesto desde el que se cuentan las instrucciones de código traducido.
+static int desde = 0;
+
+u32 Importa(Estado* ep, u32) {
+    Estado& e = *ep;
+    const u32 pc = e.regs[15] & ~3u;
+    e.regs[15] = pc + 4;
+    e.upper = 0;
+    puchi_presupuesto--;
+    puchi_medidas_arm.instrTraducido += static_cast<u32>(desde - puchi_presupuesto);
+    puchi_medidas_arm.directas++;
+    const u32 modo = e.fpscr_modo & kModoFpscr;
+    *e.ejecutando = false;
+    const bool sigue = puchi_importa(e.cb, false);
+    *e.ejecutando = true;
+    desde = puchi_presupuesto;
+    // El modo del FPSCR puede cambiar si la consola ha llamado a una función del juego
+    if (!sigue || e.halto || e.regs[15] != pc + 4 || e.upper || (e.fpscr_modo & kModoFpscr) != modo) [[unlikely]] {
+        puchi_importa(e.cb, true);
+        desde = puchi_presupuesto;
+        return 1;
+    }
+    puchi_presupuesto--;
+    const u32 lr = e.regs[14];
+    return lr & 1 ? lr : lr & ~3u;
+}
+
 u32 Ejecuta(Estado& e, Espacio& esp) {
     u8* const mem = esp.mem;
     const u32 mascara = esp.mascara;
@@ -785,12 +812,13 @@ u32 Ejecuta(Estado& e, Espacio& esp) {
 #endif
             // Código traducido: devuelve el siguiente PC con el bit de Thumb, o
             // 1 si ha dejado el PC y el estado escritos (a mitad de un IT).
-            const int antes = puchi_presupuesto;
+            desde = puchi_presupuesto;
             const Salto* const saltos = esp.Saltos(static_cast<u32>(modo >> 32));
             Salto s{0, b->fn | (b->entrada << 24)};
-            u32 sig;
+            u32 sig = b->Pc() | b->Upper();
             for (;;) {
                 puchi_medidas_arm.entradas++;
+                e.regs[15] = sig;  // Para Importa.
                 sig = reinterpret_cast<Traducida>(static_cast<std::uintptr_t>(s.fn & 0xFFFFFF))(&e, s.fn >> 24);
                 if (puchi_presupuesto <= 0)
                     break;
@@ -814,7 +842,7 @@ u32 Ejecuta(Estado& e, Espacio& esp) {
                 e.regs[15] = sig & ~1u;
                 e.upper = sig & 1;
             }
-            puchi_medidas_arm.instrTraducido += static_cast<u32>(antes - puchi_presupuesto);
+            puchi_medidas_arm.instrTraducido += static_cast<u32>(desde - puchi_presupuesto);
 #ifdef __EMSCRIPTEN__
             if (medir) {
                 const double t = emscripten_get_now();

@@ -57,7 +57,8 @@ func (p *Pantallita) paso(b uint32, px, py float64, dt time.Duration, ancho floa
 		return nil
 	}
 	toca := b&(bR3|bPanel) != 0
-	if b&(1<<8) != 0 && !p.toca {
+	if !p.toca && (b&(1<<8) != 0 || b&^antes&(bR3|bPanel) == 0) {
+		// Solo al apretar: al poner la pantalla se suele soltar Select antes que R3
 		toca = false
 	}
 	x, y := p.x, p.y
@@ -91,8 +92,8 @@ func vigilarPantallita(pid int, acaba <-chan struct{}) {
 	case <-pidenPantallita:
 	default:
 	}
-	ultimo := time.Now()
-	for {
+	ultimo, pide, ancho := time.Now(), false, 16./9
+	for vuelta := 0; ; vuelta++ {
 		// El puntero, suave; sin él basta con ver si se pide
 		cada := 25 * time.Millisecond
 		if p.puesta {
@@ -105,11 +106,10 @@ func vigilarPantallita(pid int, acaba <-chan struct{}) {
 			}
 			return
 		case <-pidenPantallita:
-			hacer(p.cambiar())
-			p.antes = bCual | bPanel
+			pide = true
 		case <-time.After(cada):
-			if m := marcha(); m == nil || m.Menu {
-				// El mando es de la página, y el ratón también
+			if m := marcha(); m == nil || m.Menu || !estaDelante(pid) {
+				// El mando es de la página o de otra ventana, y el ratón también
 				if p.toca {
 					p.toca = false
 					moverRaton(pid, p.x, p.y, false)
@@ -118,9 +118,19 @@ func vigilarPantallita(pid int, acaba <-chan struct{}) {
 				ultimo = time.Now()
 				continue
 			}
+			if pide {
+				pide = false
+				hacer(p.cambiar())
+				p.antes = bCual | bPanel
+				ultimo = time.Now()
+				continue
+			}
 			ahora := time.Now()
 			x, y := palancaDerecha()
-			hacer(p.paso(botonesDelMando(), x, y, ahora.Sub(ultimo), anchoDe(pid)))
+			if p.puesta && vuelta%64 == 0 {
+				ancho = anchoDe(pid)
+			}
+			hacer(p.paso(botonesDelMando(), x, y, ahora.Sub(ultimo), ancho))
 			ultimo = ahora
 		}
 	}

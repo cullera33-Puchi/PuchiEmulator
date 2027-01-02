@@ -22,6 +22,11 @@ func TestPantallita(t *testing.T) {
 	if r := paso(bCual, 0, 0); len(r) != 0 {
 		t.Fatal(r)
 	}
+	for range 3 {
+		if r := paso(bR3, 0, 0); len(r) != 0 || p.toca {
+			t.Fatal(r)
+		}
+	}
 	paso(0, 0, 0)
 	for i := 0; i < 20; i++ {
 		paso(0, 1, 0)

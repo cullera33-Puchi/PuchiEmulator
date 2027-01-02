@@ -15,7 +15,7 @@ Lista viva, pedida el 31/12/2026. Lo que se confirma se quita de aquí y queda e
 
 | Qué | Para qué |
 | --- | --- |
-| Jak and Daxter, un rato largo con muchas cargas (v0.230.0 o posterior) | Que ya no acabe a tirones (`trKb`, `trSinSitio`, `trSigueSinSitio`) |
+| Jak and Daxter, un rato largo con muchas cargas (v0.231.0 o posterior) | Que ya no acabe a tirones y que se cree la mitad de código (`trKb`, `trRehechas`, `trSinSitio`, `trSigueSinSitio`) |
 | Gran Turismo 4, un rato largo (v0.217.0 o posterior) | Cuánto baja el trabajo y el calor con los núcleos nuevos |
 | Ratchet & Clank de PSP desde iCloud, unos minutos (v0.219.0 o posterior) | Si se acaban los parones de un segundo |
 | The Warriors, unos minutos (v0.219.0 o posterior) | Cuánto baja el trabajo del procesador |
@@ -23,7 +23,7 @@ Lista viva, pedida el 31/12/2026. Lo que se confirma se quita de aquí y queda e
 | Cerrar varios juegos de PlayStation 2 seguidos (v0.204.0 o posterior) | Que el hilo se cierre siempre |
 | Super Smash Bros. de 3DS, un guardado rápido en la pantalla de después del combate (iba a 53 el 1/1) y el registro | Las lecturas que quedan (`lecturas`, `msEsperaHilo`) y por qué se llena el hilo de dibujo con tan pocos dibujos |
 | Super Mario 3D Land | Los sombreadores nuevos |
-| Persona 4 Golden andando por la calle comercial (v0.218.0 o posterior) | Si pasa de las 25 imágenes por segundo de antes |
+| Persona 4 Golden andando por la calle comercial (v0.231.0 o posterior) | Si pasa de las 25 imágenes por segundo de antes (`imagenesSeg`, `directas`, `entradas`, `msFotogramaVita`) |
 | Un juego de PSP, unos 5 minutos (v0.218.0 o posterior) | Cuánto baja el trabajo del procesador |
 | Dreamcast, Nintendo 64 y DS, unos 5 minutos cada uno | Completar la tabla de consumo |
 | Super Mario Sunshine y Mario Golf, abiertos dos veces | Las paradas de la segunda vez |

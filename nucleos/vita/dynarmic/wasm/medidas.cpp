@@ -4,6 +4,9 @@
 
 #include "dynarmic/backend/wasm/medidas.h"
 
+bool (*puchi_directa)(std::uint32_t) = nullptr;
+bool (*puchi_importa)(Dynarmic::A32::UserCallbacks*, bool) = nullptr;
+
 extern "C" {
 int puchi_presupuesto = 0;
 PuchiMedidasArm puchi_medidas_arm{};
@@ -22,5 +25,6 @@ int puchi_ajustes_arm[PUCHI_ARM_NUM_AJUSTES] = {
     0,      // NaN fijo
     64,     // KB para llamadas anidadas
     32,     // espera
+    1,      // llamadas directas a la consola
 };
 }

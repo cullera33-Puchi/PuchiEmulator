@@ -5,6 +5,7 @@
 #include "dynarmic/backend/wasm/espacio.h"
 
 #include <algorithm>
+#include <cstring>
 
 #include "dynarmic/backend/wasm/medidas.h"
 
@@ -49,6 +50,18 @@ Bloque* Espacio::BuscaLento(u64 clave, A32::UserCallbacks* cb) {
         puchi_medidas_arm.bloques++;
         puchi_medidas_arm.bloquesVivos++;
         puchi_medidas_arm.bytesBloques += b->Bytes();
+        // Dos páginas: el trampolín entero tiene que estar en la misma.
+        if (puchi_importa && puchi_directa && mem && puchi_ajustes_arm[PUCHI_ARM_DIRECTAS] && puchi_ajustes_arm[PUCHI_ARM_TRADUCTOR] && b->Upper() == 0 && (pc & 0xFFF) <= 0xFF4) {
+            u32 p[3];
+            std::memcpy(p, mem + (pc & mascara), sizeof p);
+            if (p[0] == 0xEF000000 && (p[1] == 0xE1A0F00E || p[1] == 0xE12FFF1E) && puchi_directa(p[2])) {
+                b->banderas |= BLOQUE_DIRECTO;
+                b->fn = static_cast<u32>(reinterpret_cast<std::uintptr_t>(&Importa));
+                b->entrada = 0;
+                b->tam = 12;  // Si cambia cualquiera de las tres palabras, deja de valer.
+                PonSalto(b);
+            }
+        }
     }
     rapida[Indice(clave)] = b;
     return b;
@@ -109,6 +122,10 @@ void Espacio::Quita(Bloque* b) {
             suyas.push_back(i->second);
     for (Region* r : suyas)
         QuitaRegion(r);
+    if (b->banderas & BLOQUE_DIRECTO) {
+        QuitaSalto(b);
+        b->fn = 0;
+    }
     if (rapida[Indice(b->clave)] == b)
         rapida[Indice(b->clave)] = nullptr;
     bloques.erase(b->clave);

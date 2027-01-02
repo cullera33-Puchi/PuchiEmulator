@@ -1,5 +1,15 @@
 [
   {
+    "version": "0.231.0",
+    "fecha": "02/01/2027",
+    "cambios": [
+      "Jak and Daxter crea la mitad de código mientras juegas: debería parar menos al principio y tras cargar muchos estados.",
+      "Persona 4 Golden: el procesador trabaja bastante menos en los sitios cargados, como la calle comercial.",
+      "En la ROG Ally, los juegos de Wii U: corregido un fallo que cerraba el programa al minuto de jugar.",
+      "Las partidas, los estados y los ajustes siguen igual."
+    ]
+  },
+  {
     "version": "0.230.0",
     "fecha": "02/01/2027",
     "cambios": [

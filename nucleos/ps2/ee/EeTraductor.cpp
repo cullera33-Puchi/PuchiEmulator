@@ -603,6 +603,7 @@ namespace PuchiEe
 		struct Funcion { bool sirve = false, cambiaRa = false; u32 n = 0; };
 		std::unordered_map<u32, Funcion> funciones;
 		u32 enLinea = 0;	//instrucciones de más, por las copias
+		u32 maxTotal = g_opciones.maxInstrucciones, maxEnLinea = g_opciones.enLineaTotal;
 
 		const Funcion& Mira(u32 dir)
 		{
@@ -648,7 +649,7 @@ namespace PuchiEe
 			if(marcos[x.marco].hondo >= g_opciones.enLineaHondo || destino == n[0].dir) return 0;
 			for(s32 m = x.marco; m > 0; m = marcos[m].padre) if(marcos[m].funcion == destino) return 0;
 			const Funcion& f = Mira(destino);
-			if(!f.sirve || enLinea + f.n > g_opciones.enLineaTotal) return 0;
+			if(!f.sirve || enLinea + f.n > maxEnLinea) return 0;
 			enLinea += f.n;
 			Marco m;
 			m.padre = x.marco;
@@ -687,7 +688,7 @@ namespace PuchiEe
 				auto nodo = [&](u32 d) { return nodoEn(d, marco); };
 				Bloque* b = (dir & 3) ? nullptr : PreparaBloque(dir);
 				if(b && g_opciones.parte) Comparte(*b);
-				if(!b || b->virt != dir || !Sirve(*b) || (q && total + b->n > g_opciones.maxInstrucciones + enLinea))
+				if(!b || b->virt != dir || !Sirve(*b) || (q && total + b->n > maxTotal + enLinea))
 				{
 					n[k].fuera = true;
 #ifdef PUCHI_EE_COMPARA
@@ -810,7 +811,7 @@ namespace PuchiEe
 		s32 Copiado(s32 k)
 		{
 			const u32 cuantas = n[k].parte ? n[k].parte : n[k].b->n;
-			if(!g_opciones.parte || copiadas + cuantas > g_opciones.parte || total + cuantas > g_opciones.maxInstrucciones + enLinea) return Salida(k);
+			if(!g_opciones.parte || copiadas + cuantas > g_opciones.parte || total + cuantas > maxTotal + enLinea) return Salida(k);
 			copiadas += cuantas;
 			total += cuantas;
 			Nodo x;
@@ -2361,6 +2362,24 @@ namespace PuchiEe
 #endif
 	}
 
+	//La región que empieza en un bloque, con su código descubierto
+	static std::unique_ptr<Traduccion> Nueva(Bloque& e)
+	{
+		auto t = std::make_unique<Traduccion>();
+		t->exacto = g_opciones.exacto & 1;
+		t->porBloques = g_opciones.exacto & 2;
+		t->redondeo = g_puchiRedondeoCero;
+		t->entera = g_fpuEntera;
+		if(e.tope && g_opciones.maxBytes)
+		{
+			//Lo que va en línea no cuenta para el tope de siempre: aquí se reparten los dos
+			t->maxTotal = e.tope * 2u / 3;
+			t->maxEnLinea = std::min<u32>(e.tope / 3, t->maxEnLinea);
+		}
+		if(!t->Descubre(e)) return nullptr;
+		return t;
+	}
+
 	std::vector<Region*> TraduceRegiones(const std::vector<Bloque*>& entradas, u32 maximo)
 	{
 		const double t0 = emscripten_get_now();
@@ -2380,12 +2399,8 @@ namespace PuchiEe
 				e.enCola = false;
 				continue;
 			}
-			auto t = std::make_unique<Traduccion>();
-			t->exacto = g_opciones.exacto & 1;
-			t->porBloques = g_opciones.exacto & 2;
-			t->redondeo = g_puchiRedondeoCero;
-			t->entera = g_fpuEntera;
-			if(!t->Descubre(e)) continue;
+			auto t = Nueva(e);
+			if(!t) continue;
 			for(auto& x : t->n) if(x.b && !x.marco) cubiertos.insert(x.b->ini);
 			largo += t->total;
 			ts.push_back(std::move(t));
@@ -2401,16 +2416,33 @@ namespace PuchiEe
 			marcas.push_back(MarcaNueva());
 			directas.emplace(entradas[cual[i]]->virt, Directa{static_cast<u32>(i), marcas.back()});
 		}
+		const bool banderas = g_banderasVu;
 		for(size_t i = 0; i < ts.size(); i++)
 		{
-			ts[i]->banderas = g_banderasVu;	//después: al descubrir el código se puede ver que el juego las lee
-			ts[i]->directas = g_opciones.directas ? &directas : nullptr;
-			ts[i]->Ordena();
-			ts[i]->Resume();
-			ts[i]->Traduce();
+			for(u32 vez = 0;; vez++)
+			{
+				ts[i]->banderas = g_banderasVu;	//después: al descubrir el código se puede ver que el juego las lee
+				ts[i]->directas = g_opciones.directas ? &directas : nullptr;
+				ts[i]->Ordena();
+				ts[i]->Resume();
+				ts[i]->Traduce();
+				//En Jak and Daxter había regiones de hasta 372 KB, que se quedaban en el nivel lento de Safari, tardaban más de
+				//30 ms en crearse y llenaban su sitio. Con menos bloques, los que no caben son otra región (v0.231.0)
+				const size_t bytes = ts[i]->cuerpo.b.size();
+				if(!g_opciones.maxBytes || bytes <= g_opciones.maxBytes || vez == 4) break;
+				Bloque& e = *entradas[cual[i]];
+				const u32 antes = ts[i]->total;
+				e.tope = static_cast<u16>(std::max<u64>(static_cast<u64>(antes) * g_opciones.maxBytes / bytes * 9 / 10, 16));
+				auto t = Nueva(e);
+				if(!t || t->total >= antes) { if(t) { ts[i] = std::move(t); vez = 3; continue; } break; }
+				ts[i] = std::move(t);
+			}
 			f.push_back(ts[i].get());
 			casillas.push_back(CasillaDe(entradas[cual[i]]->virt));
 		}
+		//Al recortar una se ha visto por primera vez que el juego lee las banderas, y las de antes van sin ellas: otra vez todas.
+		//Solo puede pasar una, y los topes ya están puestos
+		if(g_banderasVu != banderas) return TraduceRegiones(entradas, maximo);
 		Codigo m;
 		Modulo(m, f);
 #ifdef PUCHI_EE_COMPARA
@@ -2445,6 +2477,7 @@ namespace PuchiEe
 			r->tramos.erase(std::unique(r->tramos.begin(), r->tramos.end()), r->tramos.end());
 			r->suma = SumaRegion(*r);
 			r->instrucciones = t.total;
+			entradas[cual[i]]->fallos = 0;
 			g_medidas.instrTraducidas += t.total;
 			hechas[cual[i]] = r;
 		}

@@ -1,6 +1,7 @@
 package main
 
 import (
+	"sync"
 	"syscall"
 	"time"
 	"unsafe"
@@ -49,9 +50,23 @@ func botonesDelMando() uint32 {
 	return r | botonesSdl()
 }
 
+// Lo que se hace con cada ventana. La llamada de Windows es una para todo el programa: Go no las suelta nunca y a las 2.000 se cae
+var cadaVentana struct {
+	sync.Mutex
+	f func(h uintptr, pid uint32, area int)
+}
+
 // ventanas que se ven, con su programa
 func ventanas(f func(h uintptr, pid uint32, area int)) {
-	dUser.NewProc("EnumWindows").Call(syscall.NewCallback(func(h, _ uintptr) uintptr {
+	cadaVentana.Lock()
+	defer cadaVentana.Unlock()
+	cadaVentana.f = f
+	dUser.NewProc("EnumWindows").Call(llamadaVentanas(), 0)
+	cadaVentana.f = nil
+}
+
+var llamadaVentanas = sync.OnceValue(func() uintptr {
+	return syscall.NewCallback(func(h, _ uintptr) uintptr {
 		if v, _, _ := dUser.NewProc("IsWindowVisible").Call(h); v == 0 {
 			return 1
 		}
@@ -59,10 +74,10 @@ func ventanas(f func(h uintptr, pid uint32, area int)) {
 		dUser.NewProc("GetWindowThreadProcessId").Call(h, uintptr(unsafe.Pointer(&pid)))
 		var r struct{ x0, y0, x1, y1 int32 }
 		dUser.NewProc("GetWindowRect").Call(h, uintptr(unsafe.Pointer(&r)))
-		f(h, pid, int(r.x1-r.x0)*int(r.y1-r.y0))
+		cadaVentana.f(h, pid, int(r.x1-r.x0)*int(r.y1-r.y0))
 		return 1
-	}), 0)
-}
+	})
+})
 
 func ventanaDe(pid int) uintptr {
 	var r uintptr

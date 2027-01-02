@@ -6827,7 +6827,7 @@ test('en vertical, L y R no pisan guardar, cargar, el menú, el avance rápido, 
   }
 })
 
-test('partida como fichero: importar un .sav, arrancar con ella, exportarla y deshacer (v0.38.0)', async ({ page }) => {
+test('partida como fichero: importar un .sav, arrancar con ella, exportarla y deshacer (v0.38.0)', async ({ page, browserName }) => {
   await page.goto('/')
   await anadir(page, 'prueba.gba')
   // Una partida de otro emulador con la marca que busca la ROM de prueba (rojo al arrancar)
@@ -6839,6 +6839,8 @@ test('partida como fichero: importar un .sav, arrancar con ella, exportarla y de
   await page.waitForTimeout(500)
   await page.getByRole('alertdialog').getByRole('button', { name: 'Importar' }).click()
   await expect(page.getByText('Partida importada')).toBeVisible()
+  // El WebKit de Linux se cae si el juego se abre con el aviso a medio salir: es su compositor, no la app
+  if (browserName === 'webkit') await page.waitForTimeout(1500)
   await page.getByRole('button', { name: /prueba.*Game Boy Advance/i }).click()
   // El aviso con «Deshacer» de la biblioteca se quita al entrar en el juego (v0.46.0)
   await expect(page.getByText('Partida importada')).toBeHidden()
@@ -13327,7 +13329,8 @@ test('el resumen del año como imagen (v0.229.0)', async ({ page }, info) => {
   const bajada = page.waitForEvent('download')
   await page.getByRole('button', { name: 'Compartir como imagen' }).click()
   const fichero = await bajada
-  expect(fichero.suggestedFilename()).toBe(`Mis juegos, ${new Date().getFullYear()}.png`)
+  // El WebKit de Linux cambia el espacio por un guion bajo
+  expect(fichero.suggestedFilename().replace(/_/g, ' ')).toBe(`Mis juegos, ${new Date().getFullYear()}.png`)
   await fichero.saveAs(info.outputPath('resumen.png'))
   const png = readFileSync(info.outputPath('resumen.png'))
   expect([png.readUInt32BE(16), png.readUInt32BE(20)]).toEqual([1080, 1920])

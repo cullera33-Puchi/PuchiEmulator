@@ -139,6 +139,7 @@ enum BanderasBloque : u8 {
     BLOQUE_PEDIDO = 8,         ///< Ya está en la cola del traductor o se ha traducido.
     BLOQUE_LLAMADA = 16,       ///< Acaba en una llamada a función.
     BLOQUE_VUELTA = 32,        ///< Acaba volviendo de una función (bx lr, pop {pc}).
+    BLOQUE_DIRECTO = 128,      ///< Trampolín de una llamada a la consola que se hace sin salir (puchi_importa).
     BLOQUE_DENTRO = 64,        ///< Ya está en una región, detrás de una llamada: solo se entra en él si la llamada se corta.
 };
 

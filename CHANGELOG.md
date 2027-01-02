@@ -1,5 +1,15 @@
 # Cambios
 
+## 0.231.0 (02/01/2027)
+
+Segunda parte de la noche del 1 al 2 de enero: los puntos 7 y 8 del plan del usuario (Jak and Daxter y Persona 4 Golden).
+
+- **Jak and Daxter (PlayStation 2), la mitad de código** (`ps2_ajuste` 122 y 123): el traductor del procesador era el único sin tope de tamaño. Había trozos de hasta 372 KB, que Safari no optimiza del todo, y cada uno se rehacía entero por ocho accesos mal previstos, hasta 25 veces. Ahora no pasan de 95 KB y se rehacen cuando compensa. En el banco, de 32 a 38 MB de código creado en los primeros campos a entre 15 y 17; con siete cargas seguidas, de 22,8 a 9,8 MB. En los demás juegos probados no cambia.
+- **Persona 4 Golden (PS Vita), un 25 a un 30 % menos de procesador en la calle comercial** (`is_short_import`, `Importa`): el juego hace unas 36.000 llamadas a la consola por pantalla, casi todas cortas, y cada una deshacía todo el código traducido en marcha y volvía a entrar. Ahora se atienden sin salir. Medido aquí con el motor de Chrome y sin contar la tarjeta gráfica, no en el iPhone.
+- **Revisión independiente** de los dos cambios antes de publicar: un fallo raro en PlayStation 2 (una región sin las banderas de la VU0 si al recortar otra se veía por primera vez que el juego las lee) y cuatro detalles, corregidos.
+- **Wii U en la ROG Ally, corregido** (otra revisión independiente, de la pantalla del mando de la v0.230.0): a los 50 segundos de cualquier juego, el programa de la Ally se habría caído. Go solo admite 2.000 llamadas distintas para Windows, y cada búsqueda de la ventana del juego gastaba una. Ahora hay una para todo el programa. Además: al poner la pantalla ya no se toca sola en el centro; el puntero y los toques no van a otra ventana que se ponga delante; el botón del ratón no se queda apretado si el juego se cierra o se abre el menú; el cambio de pantalla no se pierde en una carga, y dos toques rápidos en el mismo sitio cuentan los dos.
+- **Pruebas con el motor de Safari**: ajustadas las dos que seguían en rojo.
+
 ## 0.230.0 (02/01/2027)
 
 Plan de la noche del 1 al 2 de enero, en una sola versión.

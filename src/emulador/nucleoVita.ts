@@ -148,8 +148,8 @@ const AVISOS_DE_SIEMPRE = /kd\/(bootimage|sysmodule)\.skprx|SMAA|FidelityFX/
 export const hayJspi = () => typeof WebAssembly === 'object' && 'Suspending' in WebAssembly
 
 const redondeo = (x: number, d = 1) => Math.round(x * 10 ** d) / 10 ** d
-/** Lo que cuenta el núcleo del procesador: instrucciones del intérprete y traducidas, ms de traducir, regiones, entradas en lo traducido y regiones quitadas */
-const MEDIDAS_CPU = [10, 11, 12, 13, 16, 19]
+/** Lo que cuenta el núcleo del procesador: instrucciones del intérprete y traducidas, ms de traducir, regiones, entradas en lo traducido, regiones quitadas y llamadas a la consola sin salir de lo traducido */
+const MEDIDAS_CPU = [10, 11, 12, 13, 16, 19, 22]
 /** Dibujos, lotes, órdenes a WebGL y dibujos unidos; ms de sombreadores nuevos (traducir y enlazar) y de texturas */
 const MEDIDAS_DIBUJO = [40, 41, 42, 43, 44, 45, 46]
 const cuentasVacias = () => ({ fotogramas: 0, ms: 0, maximo: 0, parones: 0, programas: 0, msProgramas: 0 })
@@ -374,7 +374,7 @@ export class NucleoVita implements NucleoMotor {
     this.cambiosAntes = cambios
     // El procesador desde la medida anterior: lo traducido, lo del intérprete, y lo que ha costado traducir
     const cpu = MEDIDAS_CPU.map((n) => this.m._pv_medida(n))
-    const [interprete, traducido, msTraducir, regiones, entradas, invalidadas] = cpu.map((v, i) => v - (this.cpuAntes[i] ?? 0))
+    const [interprete, traducido, msTraducir, regiones, entradas, invalidadas, directas] = cpu.map((v, i) => v - (this.cpuAntes[i] ?? 0))
     this.cpuAntes = cpu
     const dibujo = MEDIDAS_DIBUJO.map((n) => this.m._pv_medida(n))
     const [dibujos, lotes, ordenes, unidos, msSombTraducir, msSombEnlazar, msTexturas] = dibujo.map((v, i) => v - (this.dibujoAntes[i] ?? 0))
@@ -391,6 +391,7 @@ export class NucleoVita implements NucleoMotor {
       regiones: this.m._pv_medida(14),
       kbTraducido: Math.round(this.m._pv_medida(15) / 1024),
       entradas: Math.round(entradas / f),
+      directas: Math.round(directas / f),
       invalidadas,
       fallosTraducir: this.m._pv_medida(20),
       glDibujos: Math.round(dibujos / f),

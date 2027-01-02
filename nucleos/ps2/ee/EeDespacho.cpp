@@ -84,6 +84,8 @@ namespace PuchiEe
 		case 44: g_opciones.hondo = static_cast<u32>(valor); break;
 		case 39: g_opciones.enLinea = static_cast<u32>(valor); break;
 		case 40: g_opciones.enLineaTotal = static_cast<u32>(valor); break;
+		case 122: g_opciones.maxBytes = static_cast<u32>(valor); break;
+		case 123: g_opciones.paciencia = static_cast<u32>(valor); break;
 		case 41: g_opciones.enLineaHondo = static_cast<u32>(valor); break;
 		case 35: g_opciones.dentro = static_cast<u32>(valor); break;
 		case 36: g_opciones.lote = static_cast<u32>(valor) & 0xFF; if(valor >> 8) g_opciones.esperaLote = static_cast<u32>(valor) >> 8; break;
@@ -401,8 +403,12 @@ namespace PuchiEe
 		for(u32 a = ini & ~3u; a < fin; a += 4) g_codigo[a >> 7] &= ~(1u << ((a >> 2) & 31));
 	}
 
+	//Accesos que no han ido a donde decía su región, por su dirección. Con la instrucción: en ese sitio puede cargarse otro código
+	struct Fallado { u32 op = 0, veces = 0; u8 va = 0; };
+	static std::unordered_map<u32, Fallado> g_fallos;
 	void Reinicia()
 	{
+		g_fallos.clear();
 		for(auto& p : g_paginas)
 		{
 			if(!p) continue;
@@ -964,7 +970,6 @@ namespace PuchiEe
 	//Una región ha salido en mitad de un bloque: un acceso a memoria no ha ido a donde siempre. Si se repite, se apunta a
 	//dónde va y la región se traduce otra vez
 	u32 g_fallo = 0;
-	static std::unordered_map<u32, u32> g_fallos;	//cuántas veces, por la dirección del acceso
 	static void Fallo(u32 pc)
 	{
 		const u32 region = g_fallo;
@@ -985,30 +990,53 @@ namespace PuchiEe
 		const u32 dir = g_ctx->m_State.nGPR[RS(op)].nV0 + IMM(op);
 		//Uno sin alinear que cruza de una página a otra: es normal, no va a ningún sitio raro
 		if((id == I_LDL || id == I_LDR || id == I_SDL || id == I_SDR || id == I_LWL || id == I_LWR || id == I_SWL || id == I_SWR) && dir < TAM_RAM - 64 && ((dir + 8) & 0xFFF) < 16) return;
-		if(++g_fallos[pc] < 8) return;
-		g_fallos.erase(pc);
 		Bloque* e = BuscaBloque(fr);
 		//Si ya espera a traducirse otra vez, sigue fallando la de antes: no dice nada nuevo (v0.230.0)
 		if(!e || !e->region || e->virt != region || e->rehacer) return;
 		const u8 va = dir < TAM_RAM - 64 ? (g_ramLibre[dir >> 16] ? VISTO_RAM : VISTO_RAM | VISTO_PEGADA) : dir - 0x70000000 < 0x4000 - 64 ? VISTO_SPR : VISTO_OTRA;
+		Fallado& este = g_fallos[pc];
+		if(este.op != op) este = {op};
+		este.veces++;
+		este.va |= va;
+		e->fallos++;
+		//Un fallo son un par de microsegundos, y rehacer una región, una décima de milisegundo por KB: se espera a que compense,
+		//y el doble cada vez. Mientras, se apuntan todos los suyos, y al rehacerla va con lo aprendido de una vez (v0.231.0)
+		if(g_opciones.paciencia ? e->fallos < (std::max<u32>(e->region->bytes / g_opciones.paciencia, 8) << std::min<u32>(e->repasos, 6)) : este.veces < 8) return;
+		e->fallos = 0;
+		if(e->repasos < 255) e->repasos++;
 		//Desde ahí ha seguido el intérprete, con su propio bloque, y ha visto también a dónde van los demás accesos hasta el
 		//salto. Sin contar con ellos, la región se traducía otra vez por cada uno: la de Jak and Daxter que dibuja el personaje,
 		//de 150 KB, más de veinte veces (v0.230.0)
-		const Bloque* sigue = BuscaBloque(f);
+		const u32 minimo = g_opciones.paciencia ? 8 : 0;
+		std::vector<u32> vistos;
 		for(u32 d : e->region->bloques)
 		{
 			const u32 fd = DirCodigo(d);
 			Bloque* b = fd < TAM_CODIGO ? BuscaBloque(fd) : nullptr;
-			if(!b || pc - d >= b->n * 4) continue;
-			u8& v = b->ins[(pc - d) / 4].visto;
-			//Lo que ya se sabía no ha bastado: primero sin la comprobación de la base, y después, con la llamada
-			if((v | va) != v) v |= va;
-			else v |= (va & VISTO_RAM) && !(v & VISTO_PEGADA) ? VISTO_PEGADA : VISTO_OTRA;
-			if(sigue)
-				for(u32 k = (pc - d) / 4 + 1, j = 1 + (pc - sigue->virt) / 4; k < b->n && j < sigue->n && b->ins[k].op == sigue->ins[j].op; k++, j++) b->ins[k].visto |= sigue->ins[j].visto;
+			if(!b) continue;
+			bool nuevo = false;
+			for(u32 i = 0; i < b->n; i++)
+			{
+				const u32 p = d + i * 4;
+				if(!minimo && p != pc) continue;
+				auto it = g_fallos.find(p);
+				if(it == g_fallos.end() || it->second.op != b->ins[i].op) continue;
+				const Fallado x = it->second;
+				vistos.push_back(p);
+				nuevo = true;
+				u8& v = b->ins[i].visto;
+				//Lo que ya se sabía no ha bastado: primero sin la comprobación de la base, y después, con la llamada
+				if((v | x.va) != v) v |= x.va;
+				else if(p == pc || x.veces >= minimo) v |= (x.va & VISTO_RAM) && !(v & VISTO_PEGADA) ? VISTO_PEGADA : VISTO_OTRA;
+				const u32 fp = DirCodigo(p);
+				const Bloque* sigue = fp < TAM_CODIGO ? BuscaBloque(fp) : nullptr;
+				if(sigue)
+					for(u32 k = i + 1, l = 1 + (p - sigue->virt) / 4; k < b->n && l < sigue->n && b->ins[k].op == sigue->ins[l].op; k++, l++) b->ins[k].visto |= sigue->ins[l].visto;
+			}
 			//Si se carga un estado, que no haya que aprenderlo otra vez
-			Aprende(*b, true);
+			if(nuevo) Aprende(*b, true);
 		}
+		for(u32 p : vistos) g_fallos.erase(p);
 		e->rehacer = true;
 		g_cola.push_back(e->virt);
 	}

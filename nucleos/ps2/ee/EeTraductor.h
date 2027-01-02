@@ -51,6 +51,9 @@ namespace PuchiEe
 		std::vector<u32> destinos;
 		u32 saltos = 0;		//veces que su región ha salido por un salto a un caso que no conocía (v0.138.0)
 		u8 rehechas = 0;	//y las que se ha traducido otra vez por eso
+		u8 repasos = 0;		//y por los accesos
+		u32 fallos = 0;		//accesos que no iban a donde se esperaba, desde que se tradujo
+		u16 tope = 0;		//instrucciones que caben en su región, si con las de siempre pasaba de maxBytes
 
 		u32 Fin() const { return ini + n * 4; }
 		//Hasta dónde depende de lo que hay en la memoria
@@ -89,6 +92,8 @@ namespace PuchiEe
 		u32 enSitio = 3;	//sin salir de la región: 1, los microprogramas de la VU0; 2, las llamadas al sistema
 		u32 esperaLote = 1000;	//porciones del procesador que espera una tanda sin llenar (1.200 son un campo)
 		u32 maxInstrucciones = 2000;
+		u32 maxBytes = 95000;	//Safari no optimiza las funciones de más de 100.000 (v0.231.0). 0, sin tope
+		u32 paciencia = 512;	//se rehace por sus accesos tras tantos fallos como bytes entre esto. 0, tras ocho de uno, como antes de la v0.231.0
 		u32 enLinea = 32;	//funciones de hasta tantas instrucciones, traducidas dentro de quien las llama
 		u32 enLineaTotal = 1000;	//como mucho, en cada región
 		u32 enLineaHondo = 3;	//unas dentro de otras

@@ -40,6 +40,8 @@ func anchoDe(int) float64 { return 16. / 9 }
 func moverRaton(_ int, x, y float64, toca bool) {
 	anotarPrueba(fmt.Sprintf("raton %.2f %.2f %v", x, y, toca))
 }
+func estaDelante(int) bool { return true }
+func soltarRaton()         {}
 func cambiarPantallaCemu() { anotarPrueba("pantalla del mando") }
 
 func traerApp(bool) bool  { return true }

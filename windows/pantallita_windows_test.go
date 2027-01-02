@@ -26,3 +26,10 @@ func TestMoverRaton(t *testing.T) {
 		}
 	}
 }
+
+// Go se cae a las 2.000 llamadas distintas para Windows, y el puntero busca la ventana del juego muchas veces por segundo
+func TestVentanasMuchasVeces(t *testing.T) {
+	for range 2500 {
+		ventanaDe(1)
+	}
+}

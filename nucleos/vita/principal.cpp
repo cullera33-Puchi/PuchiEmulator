@@ -9,6 +9,7 @@
 #include <audio/state.h>
 #include <config/functions.h>
 #include <config/state.h>
+#include <cpu/impl/dynarmic_cpu.h>
 #include <cpu/state.h>
 #include <ctrl/state.h>
 #include <display/functions.h>
@@ -92,6 +93,9 @@ EMSCRIPTEN_KEEPALIVE int pv_iniciar(const char *raiz, int nivel_registro) {
     registro->set_pattern("[%n] %l: %v");
     registro->set_level(static_cast<spdlog::level::level_enum>(nivel_registro));
     spdlog::set_default_logger(registro);
+    // Las llamadas cortas a la consola, sin salir del código traducido
+    puchi_directa = is_short_import;
+    puchi_importa = [](Dynarmic::A32::UserCallbacks *cb, bool para) { return DynarmicCPU::import_inside(cb, para); };
 
     const fs::path base = raiz;
     rutas.set_static_assets_path(base);
@@ -270,6 +274,7 @@ EMSCRIPTEN_KEEPALIVE double pv_medida(int cual) {
     case 15: return puchi_medidas_arm.bytesWasm;
     case 16: return puchi_medidas_arm.entradas;
     case 17: return puchi_medidas_arm.entradasInterprete;
+    case 22: return puchi_medidas_arm.directas;
     case 18: return puchi_medidas_arm.invalidaciones;
     case 19: return puchi_medidas_arm.regionesInvalidadas;
     case 20: return puchi_medidas_arm.fallosTraducir;

@@ -9,6 +9,10 @@
 
 #include <cstdint>
 
+namespace Dynarmic::A32 {
+struct UserCallbacks;
+}
+
 /// Contadores desde el arranque (o desde la última vez que se pusieron a cero).
 struct PuchiMedidasArm {
     std::uint64_t instrInterprete;      ///< Instrucciones del juego en el intérprete.
@@ -33,6 +37,7 @@ struct PuchiMedidasArm {
     std::uint32_t opsConAyuda;          ///< Operaciones traducidas como llamada a C++.
     std::uint32_t limpiezas;            ///< Veces que se ha liberado memoria de bloques quitados.
     double msModulos;                   ///< De msTraducir, lo que tarda el motor en compilar e instanciar.
+    std::uint32_t directas;             ///< Llamadas a la consola hechas sin salir del código traducido.
 };
 
 enum PuchiAjusteArm {
@@ -50,8 +55,19 @@ enum PuchiAjusteArm {
     PUCHI_ARM_NAN_FIJO = 11,      ///< Deja los NaN con el valor por defecto, para comparar en las pruebas.
     PUCHI_ARM_HONDO = 12,         ///< KB de pila para las llamadas anidadas entre regiones, contando por lo alto; 0, siempre se vuelve al bucle de C++.
     PUCHI_ARM_ESPERA = 13,        ///< Ejecuciones de más que espera un bloque pedido a que se junten otros en el mismo módulo.
+    PUCHI_ARM_DIRECTAS = 14,      ///< Las llamadas a la consola que no esperan (puchi_directa), sin salir del código traducido.
     PUCHI_ARM_NUM_AJUSTES = 16,
 };
+
+/// Llamadas directas a la consola. Un programa llama a sus funciones por un
+/// trampolín de ARM: SVC #0, MOV PC, LR y el número de la función. Si `puchi_directa`
+/// dice que esa función no espera a nada, el trampolín es una función más de la
+/// tabla de saltos y `puchi_importa` la hace con el PC detrás del SVC. Lo que
+/// quede de presupuesto lo deja puesto; con false, hay que volver a quien llamó a
+/// Jit::Run, y ya ha pedido parar. Con `para` no llama a nada: deja el presupuesto
+/// a cero, sin contarlo como gastado, para volver también. Nulas, todas salen por CallSVC.
+extern bool (*puchi_directa)(std::uint32_t funcion);
+extern bool (*puchi_importa)(Dynarmic::A32::UserCallbacks* cb, bool para);
 
 extern "C" {
 /// Instrucciones que quedan antes de volver con HaltReason::Presupuesto.
