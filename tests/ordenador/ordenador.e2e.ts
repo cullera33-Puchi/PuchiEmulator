@@ -274,13 +274,19 @@ test('con qué se juega a la Wii: cada juego empieza con el suyo, se cambia desd
     await page.screenshot({ path: test.info().outputPath('mando-wii.png') })
     // El de verdad: no lo encuentra, y después sí
     await mando.getByRole('radio', { name: 'De verdad' }).click()
-    poner(join(propia, 'mandos-wii-prueba.txt'), 'true 0 0')
-    await mando.getByRole('button', { name: /Emparejar/ }).click()
-    await expect(page.getByText(/No se ha encontrado/)).toBeVisible()
-    poner(join(propia, 'mandos-wii-prueba.txt'), 'true 1 1')
-    await mando.getByRole('button', { name: /Emparejar/ }).click()
-    await expect(page.getByText('Mando de la Wii conectado')).toBeVisible()
-    await expect(mando).toContainText('Conectado')
+    if (process.platform === 'win32') {
+      // En Windows se pregunta al Bluetooth de verdad, y las máquinas de GitHub no lo tienen
+      await mando.getByRole('button', { name: /Emparejar/ }).click()
+      await expect(page.getByText('El Bluetooth está apagado o no hay')).toBeVisible({ timeout: 20_000 })
+    } else {
+      poner(join(propia, 'mandos-wii-prueba.txt'), 'true 0 0')
+      await mando.getByRole('button', { name: /Emparejar/ }).click()
+      await expect(page.getByText(/No se ha encontrado/)).toBeVisible()
+      poner(join(propia, 'mandos-wii-prueba.txt'), 'true 1 1')
+      await mando.getByRole('button', { name: /Emparejar/ }).click()
+      await expect(page.getByText('Mando de la Wii conectado')).toBeVisible()
+      await expect(mando).toContainText('Conectado')
+    }
     await page.screenshot({ path: test.info().outputPath('mando-wii-real.png') })
     await mando.getByRole('radio', { name: 'Auto' }).click()
     await page.keyboard.press('Escape')
