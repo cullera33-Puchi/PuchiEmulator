@@ -98,18 +98,22 @@ index 5a589f3..f28c182 100644
 +  target_compile_definitions(citra_libretro PRIVATE USING_GLES)
 +endif()
 diff --git a/src/citra_libretro/citra_libretro.cpp b/src/citra_libretro/citra_libretro.cpp
-index 3acf136..07dc5b7 100644
+index 3acf136..3eff99a 100644
 --- a/src/citra_libretro/citra_libretro.cpp
 +++ b/src/citra_libretro/citra_libretro.cpp
-@@ -12,6 +12,7 @@
+@@ -12,6 +12,11 @@
  #include <stdlib.h>
  
  #ifdef ENABLE_OPENGL
 +#include "common/puchi_reloj.h"
++#ifdef __EMSCRIPTEN__
++#include <emscripten.h>
++#include "common/puchi_estado.h"
++#endif
  #include "glad/glad.h"
  #include "video_core/renderer_opengl/gl_vars.h"
  #endif
-@@ -48,6 +49,9 @@
+@@ -48,6 +53,9 @@
  #include "core/frontend/applets/default_applets.h"
  #include "core/frontend/image_interface.h"
  #include "core/hle/kernel/kernel.h"
@@ -119,7 +123,7 @@ index 3acf136..07dc5b7 100644
  #include "core/hle/kernel/memory.h"
  #include "core/hle/kernel/process.h"
  #include "core/loader/loader.h"
-@@ -59,7 +63,11 @@
+@@ -59,7 +67,11 @@
  
  class CitraLibRetro {
  public:
@@ -131,7 +135,7 @@ index 3acf136..07dc5b7 100644
  
      Common::Log::Filter log_filter;
      std::unique_ptr<EmuWindow_LibRetro> emu_window;
-@@ -78,6 +86,16 @@ public:
+@@ -78,6 +90,16 @@ public:
  
  CitraLibRetro* emu_instance;
  
@@ -148,7 +152,7 @@ index 3acf136..07dc5b7 100644
  void retro_init() {
      emu_instance = new CitraLibRetro();
      Common::Log::LibRetroStart(LibRetro::GetLoggingBackend());
-@@ -292,7 +310,22 @@ static void UpdateVideoViews() {
+@@ -292,7 +314,22 @@ static void UpdateVideoViews() {
  /**
   * libretro callback; Called every game tick.
   */
@@ -171,7 +175,7 @@ index 3acf136..07dc5b7 100644
      if (!emu_instance->game_loaded) {
          // Game failed to load (e.g. encrypted ROM, bad path).
          // Present an empty frame so RetroArch doesn't hang.
-@@ -364,6 +397,19 @@ void retro_run() {
+@@ -364,6 +401,19 @@ void retro_run() {
          Core::System::GetInstance().RegisterCoreLoopThreadId();
      }
  
@@ -191,7 +195,7 @@ index 3acf136..07dc5b7 100644
      while (!emu_instance->emu_window->HasSubmittedFrame()) {
          auto result = Core::System::GetInstance().RunLoop();
  
-@@ -497,7 +543,10 @@ static bool do_load_game() {
+@@ -497,7 +547,10 @@ static bool do_load_game() {
      Core::System::GetInstance().GetAppLoader().ReadProgramId(program_id);
      Core::System::GetInstance().GPU().ApplyPerProgramSettings(program_id);
  
@@ -203,6 +207,49 @@ index 3acf136..07dc5b7 100644
          Core::System::GetInstance().GPU().Renderer().Rasterizer()->LoadDefaultDiskResources(
              false, nullptr);
      }
+@@ -805,6 +858,42 @@ size_t retro_serialize_size() {
+     }
+ }
+ 
++#ifdef __EMSCRIPTEN__
++// PuchiEmulator: un estado con el juego en marcha (v0.235.0). 0, copiar el momento (0 si va bien); 1, comprimirlo durante `n` ms como
++// mucho (1, entero; 0, falta; 2, no se puede); 2, cuánto ocupa; 3, dónde está; 4, soltarlo
++static Common::Compression::PuchiCopiaEstado puchi_copia;
++extern "C" EMSCRIPTEN_KEEPALIVE unsigned puchi_estado(int que, unsigned n) {
++    auto& system = Core::System::GetInstance();
++    try {
++        switch (que) {
++        case 0: {
++            puchi_copia.Soltar();
++            if (!system.IsPoweredOn() || !DrainAsyncOperations(system))
++                return 1;
++            Common::Compression::g_puchi_estado_a = &puchi_copia;
++            puchi_copia.destino = system.SaveStateBuffer();
++            Common::Compression::g_puchi_estado_a = nullptr;
++            return 0;
++        }
++        case 1:
++            return puchi_copia.Seguir(n) ? 1 : 0;
++        case 2:
++            return static_cast<unsigned>(puchi_copia.destino.size());
++        case 3:
++            return static_cast<unsigned>(reinterpret_cast<uintptr_t>(puchi_copia.destino.data()));
++        default:
++            puchi_copia.Soltar();
++            return 0;
++        }
++    } catch (const std::exception& e) {
++        LOG_ERROR(Frontend, "Error saving state: {}", e.what());
++        Common::Compression::g_puchi_estado_a = nullptr;
++        puchi_copia.Soltar();
++        return 2;
++    }
++}
++#endif
++
+ bool retro_serialize(void* data, size_t size) {
+     if (!savestate.has_value())
+         return false;
 diff --git a/src/citra_libretro/core_settings.cpp b/src/citra_libretro/core_settings.cpp
 index c3061d2..df477f5 100644
 --- a/src/citra_libretro/core_settings.cpp
@@ -729,6 +776,35 @@ index 40e46e2..e6f5d11 100644
          std::stop_callback callback(stop_token, [this] {
              for (auto& thread : threads) {
                  thread.request_stop();
+diff --git a/src/common/zstd_compression.h b/src/common/zstd_compression.h
+index cc40a3d..e84b837 100644
+--- a/src/common/zstd_compression.h
++++ b/src/common/zstd_compression.h
+@@ -8,6 +8,7 @@
+ 
+ #pragma once
+ 
++#include "common/puchi_mira.h"
+ #include <memory>
+ #include <span>
+ #include <streambuf>
+@@ -64,8 +65,15 @@ namespace Common::Compression {
+  * holding the entire decompressed buffer in memory. Supports seeking within the
+  * current block and a small trailing window from the previous block.
+  */
+-class ZstdInputStreambuf final : public std::streambuf {
++class ZstdInputStreambuf final : public std::streambuf, public PuchiMira {
+ public:
++    std::span<const char> Mira() override {
++        underflow();
++        return {gptr(), static_cast<std::size_t>(egptr() - gptr())};
++    }
++    void Salta(std::size_t n) override {
++        gbump(static_cast<int>(n));
++    }
+     explicit ZstdInputStreambuf(std::span<const u8> compressed);
+     ~ZstdInputStreambuf() override;
+ 
 diff --git a/src/core/CMakeLists.txt b/src/core/CMakeLists.txt
 index 76859be..12c30b5 100644
 --- a/src/core/CMakeLists.txt
@@ -1432,6 +1508,108 @@ index b54f887..29de44e 100644
      return MemoryRef(impl->fcram_mem, offset);
  }
  
+diff --git a/src/core/memory.h b/src/core/memory.h
+index b74e218..0d21736 100644
+--- a/src/core/memory.h
++++ b/src/core/memory.h
+@@ -5,12 +5,14 @@
+ #pragma once
+ #include <array>
+ #include <cstddef>
++#include <cstring>
+ #include <optional>
+ #include <string>
+ #include <boost/serialization/array.hpp>
+ #include <boost/serialization/vector.hpp>
+ #include "common/common_types.h"
+ #include "common/memory_ref.h"
++#include "common/puchi_mira.h"
+ #include "common/swap.h"
+ 
+ namespace Kernel {
+@@ -52,6 +54,82 @@ enum class PageType : u8 {
+     RasterizerCachedMemoryWatchpoint,
+ };
+ 
++#ifdef __EMSCRIPTEN__
++} // namespace Memory
++
++// PuchiEmulator: las dos tablas de cada espacio de memoria, de un millón de elementos, por tiras y con los mismos bytes que
++// Boost (v0.235.0). De uno en uno se llevaban casi todo el tiempo de guardar y de cargar un estado
++namespace boost::serialization {
++
++template <class Archive>
++void serialize(Archive& ar, std::array<MemoryRef, Memory::PAGE_TABLE_NUM_ENTRIES>& a, const unsigned int) {
++    // Una página sin memoria: el puntero nulo de Boost (-1 en 16 bits) y su posición, 0
++    static constexpr std::array<char, 10> NULA{'\xFF', '\xFF'};
++    static constexpr std::size_t TIRA = 1024;
++    collection_size_type cuantos(a.size());
++    ar & cuantos;
++    std::size_t i = 0;
++    if constexpr (Archive::is_saving::value) {
++        static const auto nulas = [] {
++            std::array<char, NULA.size() * TIRA> r;
++            for (std::size_t k = 0; k < r.size(); k++)
++                r[k] = NULA[k % NULA.size()];
++            return r;
++        }();
++        while (i < a.size()) {
++            // La primera, siempre como Boost: puede llevar delante la descripción de su clase
++            std::size_t n = 0;
++            while (i && n < TIRA && i + n < a.size() && !a[i + n])
++                n++;
++            if (n)
++                ar.save_binary(nulas.data(), n * NULA.size());
++            else
++                ar & a[i];
++            i += n ? n : 1;
++        }
++    } else {
++        while (i < a.size()) {
++            std::size_t n = 0;
++            if (auto* m = Common::Compression::g_puchi_mira) {
++                const auto v = m->Mira();
++                while ((n + 1) * NULA.size() <= v.size() && i + n < a.size() &&
++                       std::memcmp(v.data() + n * NULA.size(), NULA.data(), NULA.size()) == 0) {
++                    if (a[i + n])
++                        a[i + n] = nullptr;
++                    n++;
++                }
++                m->Salta(n * NULA.size());
++            }
++            if (!n)
++                ar & a[i];
++            i += n ? n : 1;
++        }
++    }
++}
++
++template <class Archive>
++void serialize(Archive& ar, std::array<Memory::PageType, Memory::PAGE_TABLE_NUM_ENTRIES>& a, const unsigned int) {
++    collection_size_type cuantos(a.size());
++    ar & cuantos;
++    std::array<int, 1024> tira;
++    for (std::size_t i = 0; i < a.size(); i += tira.size()) {
++        if constexpr (Archive::is_saving::value) {
++            for (std::size_t k = 0; k < tira.size(); k++)
++                tira[k] = static_cast<int>(a[i + k]);
++            ar.save_binary(tira.data(), sizeof(tira));
++        } else {
++            ar.load_binary(tira.data(), sizeof(tira));
++            for (std::size_t k = 0; k < tira.size(); k++)
++                a[i + k] = static_cast<Memory::PageType>(tira[k]);
++        }
++    }
++}
++
++} // namespace boost::serialization
++
++namespace Memory {
++#endif
++
+ /**
+  * A (reasonably) fast way of allowing switchable and remappable process address spaces. It loosely
+  * mimics the way a real CPU page table works, but instead is optimized for minimal decoding and
 diff --git a/src/core/perf_stats.cpp b/src/core/perf_stats.cpp
 index 84055ee..227aacc 100644
 --- a/src/core/perf_stats.cpp
@@ -1480,7 +1658,7 @@ index bc60a1d..55d9549 100644
      void EndSwap();
      void BeginSystemFrame();
 diff --git a/src/core/savestate.cpp b/src/core/savestate.cpp
-index eab1312..5dca5c2 100644
+index eab1312..f2cceab 100644
 --- a/src/core/savestate.cpp
 +++ b/src/core/savestate.cpp
 @@ -13,6 +13,7 @@
@@ -1491,13 +1669,31 @@ index eab1312..5dca5c2 100644
  #include "common/zstd_compression.h"
  #include "core/core.h"
  #include "core/loader/loader.h"
-@@ -248,6 +249,19 @@ void System::LoadStateData(std::span<const u8> compressed) {
+@@ -243,11 +244,37 @@ void System::LoadStateData(std::span<const u8> compressed) {
+     // Stream-decompress directly into the archive to avoid holding the full state in RAM.
+     Common::Compression::ZstdInputStreambuf buffer{compressed};
+     std::istream stream{&buffer};
++    struct Mirando {
++        explicit Mirando(Common::Compression::PuchiMira* m) {
++            Common::Compression::g_puchi_mira = m;
++        }
++        ~Mirando() {
++            Common::Compression::g_puchi_mira = nullptr;
++        }
++    } mirando{&buffer};
+     iarchive ia{stream};
+     ia&* this;
  }
  
  std::vector<u8> System::SaveStateBuffer() const {
 +#ifdef __EMSCRIPTEN__ // PuchiEmulator: comprimido según se escribe, detrás del sitio de la cabecera
 +    std::vector<u8> result(sizeof(CSTHeader));
-+    {
++    if (Common::Compression::g_puchi_estado_a) {
++        std::ostream flujo{Common::Compression::g_puchi_estado_a};
++        flujo.exceptions(std::ios_base::badbit);
++        oarchive oa{flujo};
++        oa&* this;
++    } else {
 +        Common::Compression::PuchiSalidaZstd salida{result};
 +        std::ostream flujo{&salida};
 +        flujo.exceptions(std::ios_base::badbit);
@@ -1511,7 +1707,7 @@ index eab1312..5dca5c2 100644
      std::ostringstream sstream{std::ios_base::binary};
      // Serialize
      oarchive oa{sstream};
-@@ -256,6 +270,7 @@ std::vector<u8> System::SaveStateBuffer() const {
+@@ -256,6 +283,7 @@ std::vector<u8> System::SaveStateBuffer() const {
      const std::string str{std::move(sstream).str()};
      const auto data = std::span<const u8>{reinterpret_cast<const u8*>(str.data()), str.size()};
      auto buffer = Common::Compression::CompressDataZSTDDefault(data);
@@ -1519,7 +1715,7 @@ index eab1312..5dca5c2 100644
  
      CSTHeader header{};
      header.filetype = header_magic_bytes;
-@@ -277,8 +292,12 @@ std::vector<u8> System::SaveStateBuffer() const {
+@@ -277,8 +305,12 @@ std::vector<u8> System::SaveStateBuffer() const {
      std::memcpy(header.build_version.data(), build_version.c_str(),
                  std::min(build_version.length(), sizeof(header.build_version) - 1));
  

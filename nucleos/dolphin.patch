@@ -5543,7 +5543,7 @@ index 0000000..6f5e412
 +// Tarjeta de memoria de la ranura A: la escribe ya en su fichero (/tarjeta/A.raw). Devuelve el tamaño.
 +int PuchiTarjetaVolcar();
 diff --git a/Source/Core/Core/State.cpp b/Source/Core/Core/State.cpp
-index 303edf2..1829493 100644
+index 303edf2..425272b 100644
 --- a/Source/Core/Core/State.cpp
 +++ b/Source/Core/Core/State.cpp
 @@ -52,6 +52,7 @@
@@ -5565,18 +5565,43 @@ index 303edf2..1829493 100644
  
    system.GetPowerPC().DoState(p);
    p.DoMarker("PowerPC");
-@@ -252,6 +257,10 @@ static std::size_t SaveToBuffer(Core::System& system, Common::UniqueBuffer<u8>&
+@@ -232,13 +237,14 @@ static bool LoadFromBuffer(Core::System& system, std::span<u8> buffer)
+ }
+ 
+ // Returns the required size, or 0 on failure.
+-static std::size_t SaveToBuffer(Core::System& system, Common::UniqueBuffer<u8>& buffer)
++static std::size_t SaveToBuffer(Core::System& system, Common::UniqueBuffer<u8>& buffer, std::size_t detras = 0)
+ {
+   // Attempt to save to our provided buffer as-is.
+   // If buffer isn't large enough, PointerWrap transitions to MeasureMode,
+   //  and then we have our measurement for a second attempt.
+   u8* ptr = buffer.data();
+-  PointerWrap pointer_wrap(&ptr, buffer.size(), PointerWrap::Mode::Write);
++  const std::size_t cabe = buffer.size() > detras ? buffer.size() - detras : 0;
++  PointerWrap pointer_wrap(&ptr, cabe, PointerWrap::Mode::Write);
+   DoState(system, pointer_wrap);
+   const auto measured_size = pointer_wrap.GetOffsetFromPreviousPosition(buffer.data());
+ 
+@@ -248,18 +254,40 @@ static std::size_t SaveToBuffer(Core::System& system, Common::UniqueBuffer<u8>&
+     return measured_size;
+   }
+ 
+-  if (measured_size > buffer.size())
++  if (measured_size > cabe)
    {
      DEBUG_LOG_FMT(CORE, "SaveToBuffer: Growing buffer from size {} to measured size {}",
                    buffer.size(), measured_size);
+-    buffer.reset(measured_size);
+-    return SaveToBuffer(system, buffer);
 +#ifdef __EMSCRIPTEN__
 +    // La de antes, fuera primero: no caben las dos
 +    buffer.reset();
 +#endif
-     buffer.reset(measured_size);
-     return SaveToBuffer(system, buffer);
++    buffer.reset(measured_size + detras);
++    return SaveToBuffer(system, buffer, detras);
    }
-@@ -260,6 +269,24 @@ static std::size_t SaveToBuffer(Core::System& system, Common::UniqueBuffer<u8>&
+ 
+   // Buffer was large enough but we still failed for some other reason.
    return 0;
  }
  
@@ -5584,17 +5609,17 @@ index 303edf2..1829493 100644
 +// PuchiEmulator: estados en memoria, entre campos de vídeo (la CPU está parada en la fibra)
 +// Sin otra copia (v0.138.0): con ella, guardar un estado pedía casi 200 MB más, que WebAssembly ya no devuelve. Con el
 +// tamaño del anterior y algo de sobra, además, se hace en una pasada y no en dos
-+std::size_t PuchiGuardarEstado(Core::System& system, Common::UniqueBuffer<u8>& datos)
++std::size_t PuchiGuardarEstado(Core::System& system, Common::UniqueBuffer<u8>& datos, std::size_t detras)
 +{
 +  const std::size_t antes = s_last_state_size;
 +  if (antes != 0)
-+    datos.reset(antes + antes / 32);
-+  return SaveToBuffer(system, datos);
++    datos.reset(antes + antes / 32 + detras);
++  return SaveToBuffer(system, datos, detras);
 +}
 +
-+bool PuchiCargarEstado(Core::System& system, std::vector<u8>& datos)
++bool PuchiCargarEstado(Core::System& system, std::span<u8> datos)
 +{
-+  return LoadFromBuffer(system, std::span<u8>(datos.data(), datos.size()));
++  return LoadFromBuffer(system, datos);
 +}
 +#endif
 +
@@ -5602,11 +5627,14 @@ index 303edf2..1829493 100644
  {
  struct SlotWithTimestamp
 diff --git a/Source/Core/Core/State.h b/Source/Core/Core/State.h
-index e1bf338..3cf2758 100644
+index e1bf338..ca0f650 100644
 --- a/Source/Core/Core/State.h
 +++ b/Source/Core/Core/State.h
-@@ -9,7 +9,11 @@
+@@ -7,9 +7,14 @@
+ 
+ #include <cstddef>
  #include <functional>
++#include <span>
  #include <string>
  #include <type_traits>
 +#include <vector>
@@ -5617,14 +5645,15 @@ index e1bf338..3cf2758 100644
  #include "Common/CommonTypes.h"
  
  namespace Core
-@@ -117,4 +121,10 @@ void UndoLoadState(Core::System& system);
+@@ -117,4 +122,11 @@ void UndoLoadState(Core::System& system);
  // for calling back into UI code without introducing a dependency on it in core
  using AfterLoadCallbackFunc = std::function<void()>;
  void SetOnAfterLoadCallback(AfterLoadCallbackFunc callback);
 +#ifdef __EMSCRIPTEN__
 +// PuchiEmulator
-+std::size_t PuchiGuardarEstado(Core::System& system, Common::UniqueBuffer<u8>& datos);
-+bool PuchiCargarEstado(Core::System& system, std::vector<u8>& datos);
++// `detras`: sitio que queda libre después del estado, para lo que le añada quien lo pide
++std::size_t PuchiGuardarEstado(Core::System& system, Common::UniqueBuffer<u8>& datos, std::size_t detras = 0);
++bool PuchiCargarEstado(Core::System& system, std::span<u8> datos);
 +#endif
 +
  }  // namespace State
@@ -10212,7 +10241,7 @@ index 87ce88e..b9b21eb 100644
  #include "Common/VariantUtil.h"
  
 diff --git a/Source/Core/VideoCommon/ShaderCache.cpp b/Source/Core/VideoCommon/ShaderCache.cpp
-index 2627656..53dbb19 100644
+index 2627656..25a240c 100644
 --- a/Source/Core/VideoCommon/ShaderCache.cpp
 +++ b/Source/Core/VideoCommon/ShaderCache.cpp
 @@ -3,6 +3,10 @@
@@ -10234,7 +10263,24 @@ index 2627656..53dbb19 100644
  
  #include "VideoCommon/AbstractGfx.h"
  #include "VideoCommon/ConstantManager.h"
-@@ -71,6 +76,18 @@ void ShaderCache::InitializeShaderCache()
+@@ -56,6 +61,8 @@ bool ShaderCache::Initialize()
+ 
+ void ShaderCache::InitializeShaderCache()
+ {
++  // PuchiEmulator (v0.235.0): en el iPhone, de aquí a la lista pasa más de un segundo en F-Zero GX; el registro dirá en qué
++  Puchi::Paso("sombreadores comunes", 0, 0);
+   m_async_shader_compiler->ResizeWorkerThreads(g_ActiveConfig.GetShaderPrecompilerThreads());
+ 
+   // Load shader and UID caches.
+@@ -65,12 +72,26 @@ void ShaderCache::InitializeShaderCache()
+     LoadPipelineUIDCache();
+   }
+ 
++  Puchi::Paso("lista leída", 0, 0);
++
+   // Queue ubershader precompiling if required.
+   if (g_ActiveConfig.UsingUberShaders())
+     QueueUberShaderPipelines();
  
    // Compile all known UIDs.
    CompileMissingPipelines();
@@ -10253,7 +10299,7 @@ index 2627656..53dbb19 100644
    if (g_ActiveConfig.bWaitForShadersBeforeStarting)
      WaitForAsyncCompiler();
  
-@@ -96,19 +113,209 @@ void ShaderCache::Reload()
+@@ -96,19 +117,209 @@ void ShaderCache::Reload()
    // We don't need to explicitly recompile the individual ubershaders here, as the pipelines
    // UIDs are still be in the map. Therefore, when these are rebuilt, the shaders will also
    // be recompiled.
@@ -10464,7 +10510,7 @@ index 2627656..53dbb19 100644
    // This may leave shaders uncommitted to the cache, but it's better than blocking shutdown
    // until everything has finished compiling.
    if (m_async_shader_compiler)
-@@ -126,7 +333,9 @@ const AbstractPipeline* ShaderCache::GetPipelineForUid(const GXPipelineUid& uid)
+@@ -126,7 +337,9 @@ const AbstractPipeline* ShaderCache::GetPipelineForUid(const GXPipelineUid& uid)
    if (it != m_gx_pipeline_cache.end() && !it->second.second)
      return it->second.first.get();
  
@@ -10475,7 +10521,7 @@ index 2627656..53dbb19 100644
    std::unique_ptr<AbstractPipeline> pipeline;
    std::optional<AbstractPipelineConfig> pipeline_config = GetGXPipelineConfig(uid);
    if (pipeline_config)
-@@ -148,7 +357,9 @@ std::optional<const AbstractPipeline*> ShaderCache::GetPipelineForUidAsync(const
+@@ -148,7 +361,9 @@ std::optional<const AbstractPipeline*> ShaderCache::GetPipelineForUidAsync(const
        return {};
    }
  
@@ -10486,7 +10532,7 @@ index 2627656..53dbb19 100644
    QueuePipelineCompile(uid, COMPILE_PRIORITY_ONDEMAND_PIPELINE);
    return {};
  }
-@@ -853,21 +1064,26 @@ void ShaderCache::LoadPipelineUIDCache()
+@@ -853,21 +1068,26 @@ void ShaderCache::LoadPipelineUIDCache()
        m_gx_pipeline_uid_cache_file.WriteBytes(&CACHE_FILE_MAGIC, sizeof(GX_PIPELINE_UID_VERSION));
        m_gx_pipeline_uid_cache_file.WriteBytes(&GX_PIPELINE_UID_VERSION,
                                                sizeof(GX_PIPELINE_UID_VERSION));
@@ -10514,7 +10560,7 @@ index 2627656..53dbb19 100644
    m_gx_pipeline_uid_cache_file.Close();
  }
  
-@@ -880,9 +1096,10 @@ void ShaderCache::AddSerializedGXPipelineUID(const SerializedGXPipelineUid& uid)
+@@ -880,9 +1100,10 @@ void ShaderCache::AddSerializedGXPipelineUID(const SerializedGXPipelineUid& uid)
    if (iter != m_gx_pipeline_cache.end())
      return;
  
@@ -10528,7 +10574,7 @@ index 2627656..53dbb19 100644
  }
  
  void ShaderCache::AppendGXPipelineUID(const GXPipelineUid& config)
-@@ -892,11 +1109,28 @@ void ShaderCache::AppendGXPipelineUID(const GXPipelineUid& config)
+@@ -892,11 +1113,28 @@ void ShaderCache::AppendGXPipelineUID(const GXPipelineUid& config)
  
    SerializedGXPipelineUid disk_uid;
    SerializePipelineUid(config, disk_uid);
@@ -10558,7 +10604,7 @@ index 2627656..53dbb19 100644
  }
  
  void ShaderCache::QueueVertexShaderCompile(const VertexShaderUid& uid, u32 priority)
-@@ -916,6 +1150,7 @@ void ShaderCache::QueueVertexShaderCompile(const VertexShaderUid& uid, u32 prior
+@@ -916,6 +1154,7 @@ void ShaderCache::QueueVertexShaderCompile(const VertexShaderUid& uid, u32 prior
      }
  
      void Retrieve() override { shader_cache->InsertVertexShader(uid, std::move(shader)); }
@@ -10566,7 +10612,7 @@ index 2627656..53dbb19 100644
  
    private:
      ShaderCache* shader_cache;
-@@ -974,6 +1209,7 @@ void ShaderCache::QueuePixelShaderCompile(const PixelShaderUid& uid, u32 priorit
+@@ -974,6 +1213,7 @@ void ShaderCache::QueuePixelShaderCompile(const PixelShaderUid& uid, u32 priorit
      }
  
      void Retrieve() override { shader_cache->InsertPixelShader(uid, std::move(shader)); }
@@ -10574,7 +10620,7 @@ index 2627656..53dbb19 100644
  
    private:
      ShaderCache* shader_cache;
-@@ -1035,18 +1271,25 @@ void ShaderCache::QueuePipelineCompile(const GXPipelineUid& uid, u32 priority)
+@@ -1035,18 +1275,25 @@ void ShaderCache::QueuePipelineCompile(const GXPipelineUid& uid, u32 priority)
  
        GXPipelineUid actual_uid = ApplyDriverBugs(uid);
  
@@ -10602,7 +10648,7 @@ index 2627656..53dbb19 100644
  
        return stages_ready;
      }
-@@ -1058,6 +1301,33 @@ void ShaderCache::QueuePipelineCompile(const GXPipelineUid& uid, u32 priority)
+@@ -1058,6 +1305,33 @@ void ShaderCache::QueuePipelineCompile(const GXPipelineUid& uid, u32 priority)
        return true;
      }
  
@@ -10636,7 +10682,7 @@ index 2627656..53dbb19 100644
      void Retrieve() override
      {
        if (stages_ready)
-@@ -1266,6 +1536,11 @@ ShaderCache::GetEFBCopyToVRAMPipeline(const TextureConversionShaderGen::TCShader
+@@ -1266,6 +1540,11 @@ ShaderCache::GetEFBCopyToVRAMPipeline(const TextureConversionShaderGen::TCShader
    if (iter != m_efb_copy_to_vram_pipelines.end())
      return iter->second.get();
  
@@ -10648,7 +10694,7 @@ index 2627656..53dbb19 100644
    auto shader_code = TextureConversionShaderGen::GeneratePixelShader(m_api_type, uid.GetUidData());
    auto shader = g_gfx->CreateShaderFromSource(
        ShaderStage::Pixel, shader_code.GetBuffer(), nullptr,
-@@ -1297,6 +1572,12 @@ const AbstractPipeline* ShaderCache::GetEFBCopyToRAMPipeline(const EFBCopyParams
+@@ -1297,6 +1576,12 @@ const AbstractPipeline* ShaderCache::GetEFBCopyToRAMPipeline(const EFBCopyParams
    if (iter != m_efb_copy_to_ram_pipelines.end())
      return iter->second.get();
  
@@ -10661,7 +10707,7 @@ index 2627656..53dbb19 100644
    const std::string shader_code =
        TextureConversionShaderTiled::GenerateEncodingShader(uid, m_api_type);
    const auto shader =
-@@ -1421,6 +1702,8 @@ const AbstractPipeline* ShaderCache::GetTextureReinterpretPipeline(TextureFormat
+@@ -1421,6 +1706,8 @@ const AbstractPipeline* ShaderCache::GetTextureReinterpretPipeline(TextureFormat
        FramebufferShaderGen::GenerateTextureReinterpretShader(from_format, to_format);
    if (shader_source.empty())
      return nullptr;

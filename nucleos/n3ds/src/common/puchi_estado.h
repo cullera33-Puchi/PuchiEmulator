@@ -29,4 +29,28 @@ private:
     std::vector<char> cola;
 };
 
+/// El estado sin comprimir, copiado por páginas y sin las que están a cero (v0.235.0): es lo único que tiene que esperar el juego.
+/// Seguir lo comprime después a ratos, y da lo mismo que PuchiSalidaZstd
+class PuchiCopiaEstado final : public std::streambuf {
+public:
+    /// Durante `ms` como mucho; true cuando está entero en `destino`
+    bool Seguir(double ms);
+    void Soltar();
+    std::vector<u8> destino;
+
+protected:
+    int_type overflow(int_type c) override;
+    std::streamsize xsputn(const char* s, std::streamsize n) override;
+
+private:
+    static constexpr std::size_t PAGINA = 64 * 1024;
+    std::vector<std::unique_ptr<char[]>> paginas;
+    std::size_t tam = 0;
+    std::size_t hecho = 0;
+    std::unique_ptr<PuchiSalidaZstd> salida;
+};
+
+/// Si no es nulo, System::SaveStateBuffer escribe aquí y devuelve solo la cabecera
+extern std::streambuf* g_puchi_estado_a;
+
 } // namespace Common::Compression

@@ -83,3 +83,53 @@ export function descomprimirEstado(datos: Uint8Array): Uint8Array | null {
   }
   return pos === datos.length ? salida : null
 }
+
+/** El estado con sus páginas ya juntas (GameCube, v0.235.0: lo hace el núcleo en su memoria): el mismo formato que `comprimirEstado` */
+export function montarEstado(tam: number, mapa: Uint8Array, paginas: Uint8Array): Uint8Array {
+  const salida = new Uint8Array(CABECERA_ESTADO + mapa.length + paginas.length)
+  const vista = new DataView(salida.buffer)
+  salida.set(MAGIA_ESTADO, 0)
+  salida[4] = VERSION_ESTADO
+  vista.setUint32(5, PAGINA_ESTADO, true)
+  vista.setUint32(9, tam, true)
+  salida.set(mapa, CABECERA_ESTADO)
+  salida.set(paginas, CABECERA_ESTADO + mapa.length)
+  return salida
+}
+
+/** El estado entero donde diga `sitio` (en la memoria del núcleo), sin otra copia. False si está roto o no hay sitio */
+export function ponerEstado(datos: Uint8Array, sitio: (tam: number) => Uint8Array | null): boolean {
+  if (!estadoComprimido(datos)) {
+    const destino = sitio(datos.length)
+    destino?.set(datos)
+    return !!destino
+  }
+  if (datos[4] !== VERSION_ESTADO) return false
+  const vista = new DataView(datos.buffer, datos.byteOffset, datos.length)
+  const pagina = vista.getUint32(5, true)
+  const tam = vista.getUint32(9, true)
+  if (pagina === 0) return false
+  const paginas = Math.ceil(tam / pagina)
+  const mapa = datos.subarray(CABECERA_ESTADO, CABECERA_ESTADO + Math.ceil(paginas / 8))
+  const llena = (p: number) => (mapa[p >> 3] & (1 << (p & 7))) !== 0
+  let llenas = 0
+  for (let p = 0; p < paginas; p++) if (llena(p)) llenas += Math.min(tam, (p + 1) * pagina) - p * pagina
+  let pos = CABECERA_ESTADO + mapa.length
+  if (pos + llenas !== datos.length) return false
+  const destino = sitio(tam)
+  if (!destino) return false
+  // Por tiras de páginas seguidas, llenas o vacías
+  for (let p = 0; p < paginas; ) {
+    const si = llena(p)
+    let q = p + 1
+    while (q < paginas && llena(q) === si) q++
+    const desde = p * pagina
+    const hasta = Math.min(tam, q * pagina)
+    if (si) {
+      destino.set(datos.subarray(pos, pos + hasta - desde), desde)
+      pos += hasta - desde
+    } else destino.fill(0, desde, hasta)
+    p = q
+  }
+  return true
+}

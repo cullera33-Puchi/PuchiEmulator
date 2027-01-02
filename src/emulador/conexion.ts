@@ -45,7 +45,7 @@ export interface ConexionMotor {
   sombreadoresSiCambian(): Promise<FicheroSombreadores[] | null>
   /** Con `pocoAPoco`, sin parar el juego donde el núcleo sepa (v0.165.0) */
   guardarEstado(pocoAPoco?: boolean): Promise<{ datos: Uint8Array; captura?: ArrayBuffer } | null>
-  cargarEstado(datos: Uint8Array): Promise<{ ok: boolean; imagenes: Imagenes | null }>
+  cargarEstado(datos: Uint8Array): Promise<{ ok: boolean; imagenes: Imagenes | null; ms?: [number, number] }>
   deshacerCarga(): Promise<{ ok: boolean; imagenes: Imagenes | null }>
   irA(estado: Uint8Array, botones: number): Promise<Imagenes | null>
   ponerDisposicion(d: Disposicion): Promise<Imagenes | null>
@@ -361,7 +361,7 @@ class ConexionHilo implements ConexionMotor {
   partidaSiCambia = (depaso?: boolean) => this.h.llamar<{ datos: Uint8Array; rtc?: Uint8Array } | null>('partidaSiCambia', [depaso])
   sombreadoresSiCambian = () => this.h.llamar<FicheroSombreadores[] | null>('sombreadoresSiCambian')
   guardarEstado = (pocoAPoco?: boolean) => this.h.llamar<{ datos: Uint8Array; captura?: ArrayBuffer } | null>('guardarEstado', [pocoAPoco])
-  cargarEstado = (datos: Uint8Array) => this.h.llamar<{ ok: boolean; imagenes: Imagenes | null }>('cargarEstado', [datos])
+  cargarEstado = (datos: Uint8Array) => this.h.llamar<{ ok: boolean; imagenes: Imagenes | null; ms?: [number, number] }>('cargarEstado', [datos])
   deshacerCarga = () => this.h.llamar<{ ok: boolean; imagenes: Imagenes | null }>('deshacerCarga')
   irA = (estado: Uint8Array, botones: number) => this.h.llamar<Imagenes | null>('irA', [estado, botones], [estado.buffer as ArrayBuffer])
   ponerDisposicion = (d: Disposicion) => this.h.llamar<Imagenes | null>('ponerDisposicion', [d])

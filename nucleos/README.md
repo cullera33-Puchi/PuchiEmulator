@@ -318,6 +318,10 @@ La partida es la tarjeta SD de Azahar (`/sistema/Azahar/sdmc`, con lo guardado y
 
 Tabla de los saltos entre regiones (v0.218.0): cuatro sitios por clave (`Rapida`), comparados a la vez con SIMD. Con dos, en un combate de Super Smash Bros. muchas claves se echaban unas a otras y se acababa en `buscarLento`.
 
+Estados a ratos (v0.235.0, `src/common/puchi_estado.h`, `puchi_mira.h` y `puchi_estado(que, n)` en `citra_libretro.cpp`): `SaveStateBuffer` escribe en una copia sin comprimir (`g_puchi_estado_a`), que se queda sin las páginas a cero, y zstd la comprime después a trozos; los bytes que salen son los mismos. Boost recorría uno a uno el millón de entradas de las dos tablas de páginas de cada programa: ahora se leen y se escriben por tiras con `PuchiMira` (`serialize` de `MemoryRef` y de `PageType` en `core/memory.h`), con el mismo formato. Si Azahar cambia esas tablas, hay que comparar otra vez los estados byte a byte. La copia ocupa unos 135 MB la primera vez.
+
+Sombreadores al cargar un estado (v0.235.0): `System::serialize` hace `Shutdown` e `Init`, que rehacen todo el dibujo en el mismo contexto de WebGL. `ReiniciarSombreadores` solo olvida los suyos si el contexto es otro; antes, cada carga compilaba la lista entera y esperaba hasta 6 segundos a que estuviera.
+
 ## PS Vita (v0.94.0, en pruebas)
 
 Vita3K (https://github.com/Vita3K/Vita3K, commit `7546104ee237f8e217caf60e743c16a900de5efc`, GPLv2 o posterior). No es un núcleo de libretro y no pasa por el puente: se maneja con las funciones `pv_*` de `nucleos/vita/principal.cpp`, desde `src/emulador/nucleoVita.ts`. Lo compila `nucleos/compilar_vita.sh` con un CMake propio (`nucleos/vita/CMakeLists.txt`) que deja fuera la interfaz de escritorio, SDL, Vulkan, la red y el instalador, con FFmpeg 7.1.1 reducido a los códecs de la consola (H.264, AAC, MP3 y MJPEG).
@@ -1067,3 +1071,5 @@ Código traducido. El traductor propio de PowerPC a WebAssembly (`scripts/gc_pru
 Medidas (navegador de pruebas, campo ocupado, p90, intérprete de Dolphin frente a código traducido): enteros 31,6 y 5,5 ms; coma flotante 82 y 32; operaciones por pares 134 y 48; llamadas 76 y 12,6; memoria 78 y 7,4; mezcla 108 y 19; 2.500 funciones 129 y 112. El `main.dol` de F-Zero GX: 1.446 funciones, 141.000 instrucciones, 105 sin traducir, 1,2 s y 8,6 MB; arrancado solo, con los bucles de espera, 1,0 ms por campo, como el intérprete.
 
 Disco de prueba: `scripts/gc_disco` (programa propio sin SDK ni cargador de Nintendo, con su README) en `tests/fixtures/prueba-gc.iso`, `prueba-gc-carga.iso` y `prueba-gc.ciso`.
+
+Estados (v0.235.0, `gc_estado_memoria(que, n)`): ya no pasan por el sistema de ficheros de Emscripten, que copiaba los 92 MB tres veces más. `CopiarEstado` los deja en `s_estado` y `JuntarEstado` lleva al principio de esa misma copia las páginas de 4 KB con algo, a ratos; la app recoge el mapa y lo juntado (`montarEstado`, formato «PGCE», el de siempre). Para cargar, la app los expande directamente en el sitio que da el núcleo (`ponerEstado`). El sitio para lo de los trucos, que va detrás, se reserva antes (`detras` en `State::PuchiGuardarEstado`): nunca dos copias a la vez. `gc_estado_guardar(ruta)` y `gc_estado_cargar(ruta)` quedan para las herramientas.

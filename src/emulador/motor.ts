@@ -773,7 +773,9 @@ export class Motor {
 
   async guardarEstado(pocoAPoco = false): Promise<{ datos: Uint8Array; captura?: ArrayBuffer } | null> {
     this.unico?.asentar()
-    const poco = pocoAPoco ? await this.estadoPocoAPoco() : null
+    // Si no puede ir a ratos, el momento se toma aquí mismo, sin esperar a nada
+    const aRatos = pocoAPoco ? this.estadoPocoAPoco() : null
+    const poco = aRatos && (await aRatos)
     if (this.descargado) return null
     const datos = poco ?? this.nucleo.guardarEstado()
     if (!datos) return null
@@ -788,24 +790,28 @@ export class Motor {
    * El estado sin parar el juego (v0.165.0, PlayStation 2): el núcleo copia el momento y aquí se comprime a ratos de unos
    * milisegundos, entre fotograma y fotograma. Null si no se puede, y entonces se guarda de una vez
    */
-  private async estadoPocoAPoco(): Promise<Uint8Array | null> {
-    const n = this.nucleo
-    const antes = this.estadoEnCurso
-    let acaba = () => {}
-    this.estadoEnCurso = new Promise((r) => (acaba = r))
-    try {
-      await antes
-      if (this.descargado || !n.copiarEstado?.() || !n.seguirEstado) return null
-      for (;;) {
-        await new Promise((r) => setTimeout(r, 0))
-        const datos = n.seguirEstado(MS_RATO_ESTADO)
-        if (datos !== undefined) return this.descargado ? null : datos
-      }
-    } finally {
-      acaba()
+  private estadoPocoAPoco(): Promise<Uint8Array | null> | null {
+    if (!this.nucleo.copiarEstado) return null
+    // El momento es este: esperando a otro guardado a medias (el punto de control), se guardaría uno posterior. Con él, de una vez;
+    // lo de «Deshacer» se acaba antes (v0.235.0)
+    if (this.guardadosAMedias) return null
+    if (this.antesARatos) this.antesDeCargar = this.tomarAntes()
+    if (!this.nucleo.copiarEstado()) return null
+    this.guardadosAMedias++
+    return this.recogerARatos(() => true).finally(() => this.guardadosAMedias--)
+  }
+  /** Sin contar la copia de «Deshacer» */
+  private guardadosAMedias = 0
+
+  /** La copia que acaba de hacer el núcleo, comprimida a ratos entre fotograma y fotograma */
+  private async recogerARatos(sigue: () => boolean): Promise<Uint8Array | null> {
+    for (;;) {
+      await new Promise((r) => setTimeout(r, 0))
+      if (this.descargado || !sigue() || !this.nucleo.seguirEstado) return null
+      const datos = this.nucleo.seguirEstado(MS_RATO_ESTADO)
+      if (datos !== undefined) return datos
     }
   }
-  private estadoEnCurso: Promise<void> = Promise.resolve()
 
   /**
    * PlayStation 2 (v0.115.0): lo que el traductor ha aprendido del código, con cada estado (también el de salir) y
@@ -824,17 +830,59 @@ export class Motor {
   /** El hilo que lee el disco (v0.133.0) */
   private lector: LectorDisco | null = null
 
-  cargarEstado(datos: Uint8Array): { ok: boolean; imagenes: Imagenes | null } {
+  /** `ms`: lo que ha parado el juego la copia de «Deshacer» y lo que ha tardado el estado (v0.235.0) */
+  cargarEstado(datos: Uint8Array): { ok: boolean; imagenes: Imagenes | null; ms?: [number, number] } {
+    const t0 = performance.now()
     this.olvidarAdelanto()
-    this.antesDeCargar = this.nucleo.guardarEstado()
+    // PlayStation 2 (v0.235.0): solo se copia el momento, y se comprime a ratos con el juego ya en marcha. Con un guardado a
+    // medias, de una vez, porque el núcleo solo tiene sitio para una copia
+    this.olvidarAntes()
+    const aRatos = !this.guardadosAMedias && !!this.nucleo.deshacerARatos && !!this.nucleo.copiarEstado?.()
+    this.antesDeCargar = aRatos ? null : this.nucleo.guardarEstado()
+    const t1 = performance.now()
     const ok = this.nucleo.cargarEstado(datos)
+    const ms: [number, number] = [Math.round(t1 - t0), Math.round(performance.now() - t1)]
+    if (aRatos) this.acabarAntesARatos()
     // Si no se ha podido cargar, puede quedar a medias: se vuelve a como estaba (v0.43.0)
-    if (!ok && this.antesDeCargar) {
-      this.nucleo.cargarEstado(this.antesDeCargar)
-      this.antesDeCargar = null
+    if (!ok) {
+      const antes = this.tomarAntes()
+      // Sin poder volver, lo que queda no es la partida de nadie: que no se guarde nada más (v0.235.0)
+      if (antes ? !this.nucleo.cargarEstado(antes) : aRatos) throw new Error('El estado no se ha podido cargar ni volver al de antes')
     }
     sitioCodigo()?.alCargar()
-    return { ok, imagenes: this.imagenTrasCargar() }
+    return { ok, imagenes: this.imagenTrasCargar(), ms }
+  }
+
+  /** La copia de «Deshacer» que se está comprimiendo; `vale` a false, ya no hace falta */
+  private antesARatos: { vale: boolean } | null = null
+
+  /** Comprime lo de «Deshacer» entre fotograma y fotograma */
+  private acabarAntesARatos(): void {
+    const este = (this.antesARatos = { vale: true })
+    const hecho = (datos: Uint8Array | null) => {
+      if (this.antesARatos !== este) return
+      this.antesARatos = null
+      this.antesDeCargar = datos
+    }
+    void this.recogerARatos(() => este.vale).then(hecho, () => hecho(null))
+  }
+
+  /** Lo de antes de cargar, entero ya: si se estaba comprimiendo, se acaba ahora */
+  private tomarAntes(): Uint8Array | null {
+    const a = this.antesARatos
+    const datos = a ? (this.nucleo.seguirEstado?.(60_000) ?? null) : this.antesDeCargar
+    if (a) a.vale = false
+    this.antesARatos = this.antesDeCargar = null
+    return datos
+  }
+
+  private olvidarAntes(): void {
+    if (this.antesARatos) {
+      this.antesARatos.vale = false
+      this.nucleo.soltarCopia?.()
+      this.antesARatos = null
+    }
+    this.antesDeCargar = null
   }
 
   /**
@@ -853,9 +901,8 @@ export class Motor {
   /** Vuelve al momento de antes de la última carga de un estado. */
   deshacerCarga(): { ok: boolean; imagenes: Imagenes | null } {
     this.olvidarAdelanto()
-    const antes = this.antesDeCargar
+    const antes = this.tomarAntes()
     if (!antes) return { ok: false, imagenes: null }
-    this.antesDeCargar = null
     const ok = this.nucleo.cargarEstado(antes)
     sitioCodigo()?.alCargar()
     return { ok, imagenes: this.imagenTrasCargar() }

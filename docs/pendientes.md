@@ -16,6 +16,8 @@ Lista viva, pedida el 31/12/2026. Lo que se confirma se quita de aquí y queda e
 
 | Qué | Para qué |
 | --- | --- |
+| PlayStation 2, GameCube y 3DS, más de cinco minutos cada una y una carga (v0.235.0 o posterior) | Que el juego ya no se pare al guardarse solo (`huecoMax`), y lo que tarda la carga (`msCopia`, `msCargar`) |
+| F-Zero GX, abierto dos veces (v0.235.0 o posterior) | En qué se va el segundo y pico del principio («sombreadores comunes», «lista leída») |
 | Jak and Daxter, un rato largo con muchas cargas (v0.231.0 o posterior) | Que ya no acabe a tirones y que se cree la mitad de código (`trKb`, `trRehechas`, `trSinSitio`, `trSigueSinSitio`) |
 | Gran Turismo 4, un rato largo (v0.217.0 o posterior) | Cuánto baja el trabajo y el calor con los núcleos nuevos |
 | Ratchet & Clank de PSP desde iCloud, unos minutos (v0.219.0 o posterior) | Si se acaban los parones de un segundo |

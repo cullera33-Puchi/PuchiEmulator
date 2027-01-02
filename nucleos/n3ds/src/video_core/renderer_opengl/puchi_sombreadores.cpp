@@ -54,6 +54,8 @@ std::size_t vistos = 0; ///< Cuántos de los pendientes, desde el primero, han a
 bool hayParalelo = false;
 bool sinEsperar = true;
 std::size_t guardados = 0;
+EMSCRIPTEN_WEBGL_CONTEXT_HANDLE contexto = 0;
+bool listaPuesta = false;
 
 u64 Clave(u64 vertices, u64 fragmentos) {
     const std::array<u64, 2> d{vertices, fragmentos};
@@ -111,6 +113,13 @@ UnPrograma& Pedir(u64 vertices, u64 fragmentos) {
 } // Anonymous namespace
 
 void ReiniciarSombreadores() {
+    // Al cargar un estado, Azahar rehace todo el dibujo en el mismo contexto: los sombreadores valen igual. Hasta la v0.235.0 se
+    // compilaban otra vez todos los de la lista, esperándolos, y los de antes se quedaban en la tarjeta gráfica
+    const auto este = emscripten_webgl_get_current_context();
+    if (este && este == contexto)
+        return;
+    contexto = este;
+    listaPuesta = false;
     sombreadores.clear();
     deId.clear();
     programas.clear();
@@ -205,6 +214,8 @@ void RevisarPendientes() {
 }
 
 void PrepararLista() {
+    if (std::exchange(listaPuesta, true))
+        return;
     std::FILE* f = std::fopen(LISTA_SOMBREADORES, "rb");
     if (!f)
         return;
@@ -297,7 +308,7 @@ extern "C" EMSCRIPTEN_KEEPALIVE int puchi_guardar_sombreadores() {
             entero(sitio[p.fragmentos]);
         }
     }
-    const auto z = Common::Compression::CompressDataZSTD(d, 6);
+    const auto z = Common::Compression::CompressDataZSTD(d, 1);
     ::mkdir("/sistema/sombreadores", 0777);
     std::FILE* f = std::fopen(LISTA_SOMBREADORES, "wb");
     if (!f)

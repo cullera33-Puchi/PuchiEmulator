@@ -13,6 +13,7 @@
  * - Los estados los escribe y lee Play! en su sistema de ficheros.
  */
 import { type LectorDisco } from './lectorDisco'
+import { EstadoARatos } from './estadoARatos'
 import { decimalesEnteros } from './decimalesPs2'
 import { PasoImagenes, seAdapta } from './pasoImagenes'
 import type { NombreNucleo } from '../lib/sistemas'
@@ -1212,40 +1213,28 @@ export class NucleoPlay implements NucleoMotor {
    * `seguirEstado`. Comprimido de una vez, el juego perdía unas siete imágenes en cada guardado rápido
    */
   copiarEstado(): boolean {
-    this.acabarCopia()
-    if (this.m.ccall('ps2_estado_pedir', 'number', ['number', 'string'], [5, '']) !== 0) return false
-    if (this.resultadoEstado() !== 0) {
-      this.memoriaEstado(6)
-      return false
-    }
-    this.copia = undefined
-    this.copiando = true
-    return true
+    return this.aRatos.copiar()
   }
-
   seguirEstado(ms: number): Uint8Array | null | undefined {
-    if (!this.copiando) {
-      const hecha = this.copia ?? null
-      this.copia = undefined
-      return hecha
-    }
-    const r = this.memoriaEstado(5, ms)
-    if (r === 0) return undefined
-    this.copiando = false
-    const datos = r === 1 ? this.recogerEstado() : null
-    this.memoriaEstado(2)
-    return datos
+    return this.aRatos.seguir(ms)
   }
-
-  /** Los dos caminos usan la misma memoria del núcleo: antes de otro estado, el que esté a medias se acaba y se guarda aquí */
-  private acabarCopia(): void {
-    if (this.copiando) this.copia = this.seguirEstado(60_000)
+  soltarCopia(): void {
+    this.aRatos.olvidar()
   }
-  private copiando = false
-  private copia: Uint8Array | null | undefined
+  /** Lo de «Deshacer», también a ratos: el momento copiado son unos 40 MB (v0.235.0) */
+  readonly deshacerARatos = true
+  private readonly aRatos = new EstadoARatos({
+    copiar: () => this.m.ccall('ps2_estado_pedir', 'number', ['number', 'string'], [5, '']) === 0 && this.resultadoEstado() === 0,
+    comprimir: (ms) => this.memoriaEstado(5, ms),
+    recoger: () => this.recogerEstado(),
+    soltar: (aMedias) => {
+      if (aMedias) this.memoriaEstado(6)
+      this.memoriaEstado(2)
+    },
+  })
 
   guardarEstado(): Uint8Array | null {
-    this.acabarCopia()
+    this.aRatos.acabar()
     if (this.m.ccall('ps2_estado_pedir', 'number', ['number', 'string'], [1, '']) !== 0) return null
     const bien = this.resultadoEstado() === 0
     try {

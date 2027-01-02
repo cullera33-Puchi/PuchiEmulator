@@ -5,6 +5,7 @@
 import { iguales } from './iguales'
 import { leerConLector, type LectorDisco } from './lectorDisco'
 import { comprimirEstado, descomprimirEstado } from './estadoComprimido'
+import { EstadoARatos } from './estadoARatos'
 import { desempaquetarTarjeta, empaquetarTarjeta, entradasDeCarpeta, firmaDeCarpeta, TarjetaVacia } from './tarjetaCarpeta'
 import { DibujoPsx, MUESTRA } from './dibujoPsx'
 import { candadoPuesto } from './candado'
@@ -68,6 +69,8 @@ interface Modulo extends ModuloConTexturas {
   _puchi_error?(): number
   /** Nintendo 3DS (v0.89.0): guardar la lista de sombreadores, medidas del dibujo y avisos del emulador */
   _puchi_guardar_sombreadores?(): void
+  /** Nintendo 3DS: un estado a ratos (`EstadoARatos`) */
+  _puchi_estado?(que: number, n: number): number
   _puchi_gl?(i: number): number
   _puchi_ahorrar?(si: number): void
   _puchi_avisos?(): number
@@ -250,6 +253,10 @@ export type NucleoMotor = Pick<
   copiarEstado?(): boolean
   /** Lo comprime durante unos `ms`: undefined si falta, null si no se ha podido */
   seguirEstado?(ms: number): Uint8Array | null | undefined
+  /** Deja la copia que esté a medias (v0.235.0) */
+  soltarCopia?(): void
+  /** Al cargar un estado, lo de «Deshacer» también se comprime a ratos (v0.235.0) */
+  readonly deshacerARatos?: boolean
   /** El disco, leído por adelantado en su propio hilo (v0.133.0). Antes de cargarlo */
   ponerLector?(l: LectorDisco): void
   /** Lo que ha trabajado cada hilo desde que se abrió el juego, en ms (v0.134.0); sin ello, lo que tarda cada tanda */
@@ -1943,6 +1950,34 @@ export class Nucleo {
     } finally {
       this.m._free(p)
     }
+  }
+
+  /**
+   * Nintendo 3DS (v0.235.0): un estado con el juego en marcha, que comprimirlo lo paraba. Las demás consolas no lo necesitan:
+   * `copiarEstado` dice que no y se guarda de una vez
+   */
+  private readonly aRatos = new EstadoARatos({
+    copiar: () => this.m._puchi_estado?.(0, 0) === 0,
+    comprimir: (ms) => this.m._puchi_estado!(1, ms),
+    recoger: () => {
+      const n = this.m._puchi_estado!(2, 0)
+      const p = this.m._puchi_estado!(3, 0) >>> 0
+      const estado = this.m.HEAPU8.subarray(p, p + n)
+      return this.new3dsElegida ? conPie3ds(estado) : estado.slice()
+    },
+    soltar: () => this.m._puchi_estado?.(4, 0),
+  })
+  get deshacerARatos(): boolean {
+    return !!this.m._puchi_estado
+  }
+  copiarEstado(): boolean {
+    return !!this.m._puchi_estado && this.aRatos.copiar()
+  }
+  seguirEstado(ms: number): Uint8Array | null | undefined {
+    return this.aRatos.seguir(ms)
+  }
+  soltarCopia(): void {
+    this.aRatos.olvidar()
   }
 
   /** Lo que el juego ha mandado a la memoria de vídeo de la PlayStation, o dejarlo como estaba al guardar un estado */

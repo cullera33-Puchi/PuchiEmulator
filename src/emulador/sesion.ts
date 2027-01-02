@@ -237,8 +237,18 @@ function pintorElegido(): PreferenciaPintor {
   }
 }
 
+/** Consolas que guardan un estado con el juego en marcha (`EstadoARatos`) */
+const A_RATOS: string[] = ['ps2', 'gc', 'n3ds']
 /** Cada cuánto se guarda el punto donde se dejó mientras se juega: si algo falla, se pierde poco. */
 export const MS_PUNTO_CONTROL = 5 * 60_000
+/** Las pruebas de navegador no esperan cinco minutos (v0.235.0) */
+function msPuntoControl(): number {
+  try {
+    return Number(localStorage.getItem('puchiemulator-punto-control')) || MS_PUNTO_CONTROL
+  } catch {
+    return MS_PUNTO_CONTROL
+  }
+}
 
 /**
  * Cada cuánto da una vuelta la página con el reloj en el hilo (v0.138.0): con un mando, medio refresco, que es lo que tarda el
@@ -361,6 +371,7 @@ export class Sesion {
   private puntoSinAvanzar = false
   // Punto de control: el estado «auto» se guarda también cada 5 minutos de juego (v0.14.0)
   private msDesdeControl = 0
+  private readonly msControl = msPuntoControl()
   private fotogramasJugados = 0
   private temporizadorGuardado = 0
   /** Ficheros con la lista de sombreadores de la vez anterior al abrir (N64, para el registro) */
@@ -1041,11 +1052,12 @@ export class Sesion {
     }
 
     this.msDesdeControl += dt
-    if (this.msDesdeControl >= MS_PUNTO_CONTROL) {
+    if (this.msDesdeControl >= this.msControl) {
       this.msDesdeControl = 0
-      void this.guardarEstado('auto').then(
+      void this.guardarEstado('auto', true).then(
         (ok) => ok && registrar('info', 'Punto de control'),
-        (e) => registrar('error', 'No se pudo guardar el punto de control', (e as Error)?.message),
+        // Con uno a medias al salir, vale el que guarda el cierre (v0.235.0)
+        (e) => this.cierre || registrar('error', 'No se pudo guardar el punto de control', (e as Error)?.message),
       )
     }
 
@@ -1109,11 +1121,12 @@ export class Sesion {
       }
     }
     this.msDesdeControl += dt
-    if (this.msDesdeControl >= MS_PUNTO_CONTROL) {
+    if (this.msDesdeControl >= this.msControl) {
       this.msDesdeControl = 0
-      void this.guardarEstado('auto').then(
+      void this.guardarEstado('auto', true).then(
         (ok) => ok && registrar('info', 'Punto de control'),
-        (e) => registrar('error', 'No se pudo guardar el punto de control', (e as Error)?.message),
+        // Con uno a medias al salir, vale el que guarda el cierre (v0.235.0)
+        (e) => this.cierre || registrar('error', 'No se pudo guardar el punto de control', (e as Error)?.message),
       )
     }
     this.medida.tiempo += dt
@@ -1875,8 +1888,8 @@ export class Sesion {
   private msUltimoCambio = 0
   private toquesSinCambio = 0
 
-  guardarEstado(ranura: Ranura): Promise<boolean> {
-    const guardado = this.guardarEstadoAhora(ranura)
+  guardarEstado(ranura: Ranura, jugando = false): Promise<boolean> {
+    const guardado = this.guardarEstadoAhora(ranura, jugando)
     if (ranura !== 'auto') this.guardadoEnCurso = guardado.catch(() => false)
     return guardado
   }
@@ -1884,7 +1897,28 @@ export class Sesion {
   /** El último guardado que ha pedido el usuario: cargar y cerrar esperan a que esté escrito (v0.165.0) */
   private guardadoEnCurso: Promise<unknown> = Promise.resolve()
 
-  private async guardarEstadoAhora(ranura: Ranura): Promise<boolean> {
+  /** Los puntos donde se dejó, por orden: uno hecho a ratos puede acabar después de otro más nuevo, y entonces no vale (v0.235.0) */
+  private autoPedido = 0
+  private autoEscrito = 0
+  private escribiendoAuto: Promise<unknown> = Promise.resolve()
+
+  /**
+   * El punto donde se dejó, de uno en uno: uno comprimido a ratos puede llegar tarde, o repetirse por falta de sitio, y no puede
+   * quedar encima de otro más nuevo (v0.235.0)
+   */
+  private escribirAuto(turno: number, estado: Omit<Estado, 'clave'>): Promise<boolean> {
+    const escribir = async () => {
+      if (turno < this.autoEscrito) return true
+      await guardarEstado(estado)
+      this.autoEscrito = turno
+      return true
+    }
+    const r = this.escribiendoAuto.then(escribir)
+    this.escribiendoAuto = r.catch(() => undefined)
+    return r
+  }
+
+  private async guardarEstadoAhora(ranura: Ranura, jugando: boolean): Promise<boolean> {
     if (this.roto || this.cerrada || !this.motor) return false
     // PS Vita (v0.94.0): no se puede guardar el momento; solo la partida del juego
     if (SISTEMAS[this.o.juego.sistema].sinEstados) return false
@@ -1901,15 +1935,19 @@ export class Sesion {
     }
     // Al cerrar para reabrir con otra imagen, el estado que ya se tomó (v0.51.9). Si ya no está (pasado al
     // hilo de la sesión nueva), se pide al núcleo como siempre
-    const tomado = ranura === 'auto' ? this.estadoTomado : null
+    const turno = ranura === 'auto' ? ++this.autoPedido : 0
+    const tomado = turno ? this.estadoTomado : null
     if (tomado?.byteLength) {
       const disco = this.discoPuesto
-      await guardarEstado({ id: this.o.juego.id, ranura, datos: tomado, fecha: Date.now(), ...(disco ? { disco } : {}) })
-      return true
+      return this.escribirAuto(turno, { id: this.o.juego.id, ranura, datos: tomado, fecha: Date.now(), ...(disco ? { disco } : {}) })
     }
     // PlayStation 2 (v0.165.0): el juego sigue mientras se comprime, así que la imagen se toma antes
-    const pocoAPoco = this.o.juego.sistema === 'ps2' && ranura !== 'auto'
-    const imagen = pocoAPoco ? capturaDelLienzo(this.o.lienzo, this.altoMiniatura()) : undefined
+    // El punto de control, también: paraba el juego unos 200 ms cada cinco minutos (v0.235.0)
+    const pocoAPoco = A_RATOS.includes(this.o.juego.sistema) && (ranura !== 'auto' || jugando)
+    const imagen = pocoAPoco && ranura !== 'auto' ? capturaDelLienzo(this.o.lienzo, this.altoMiniatura()) : undefined
+    // A ratos, el disco es el de ahora: mientras se comprime, el juego o una carga pueden poner otro
+    if (pocoAPoco) await this.mirarDisco()
+    const discoAlPedirlo = this.discoPuesto
     const r = await this.motor.guardarEstado(pocoAPoco)
     if (!r || this.roto) return false
     // Nintendo 64: el motor no tiene la imagen (la dibuja el núcleo), se toma la que se ve. No en el
@@ -1917,10 +1955,10 @@ export class Sesion {
     const captura = r.captura ?? (ranura === 'auto' ? undefined : await (imagen ?? capturaDelLienzo(this.o.lienzo, this.altoMiniatura())))
     const datos = buferDe(r.datos)
     // PlayStation con varios discos (v0.47.0): el disco puesto va con el estado
-    await this.mirarDisco()
-    const disco = this.discoPuesto
-    await guardarEstado({ id: this.o.juego.id, ranura, datos, fecha: Date.now(), captura, ...(disco ? { disco } : {}) })
-    return true
+    if (!pocoAPoco) await this.mirarDisco()
+    const disco = pocoAPoco ? discoAlPedirlo : this.discoPuesto
+    const estado = { id: this.o.juego.id, ranura, datos, fecha: Date.now(), captura, ...(disco ? { disco } : {}) }
+    return turno ? this.escribirAuto(turno, estado) : guardarEstado(estado).then(() => true)
   }
 
   /**
@@ -1979,7 +2017,8 @@ export class Sesion {
     if (lista.length > 1 && delEstado >= 0 && delEstado !== antes) {
       if (await this.cambiarDisco(delEstado, true)) this.discoAntesDeCargar = antes
     }
-    const r = await this.motor.cargarEstado(new Uint8Array(estado.datos))
+    const r = await this.motor.cargarEstado(new Uint8Array(estado.datos)).catch((e) => this.fallar(e))
+    if (!r) return false
     if (!r.ok && this.discoAntesDeCargar !== undefined) {
       await this.cambiarDisco(this.discoAntesDeCargar, true)
       this.discoAntesDeCargar = undefined
@@ -1988,7 +2027,7 @@ export class Sesion {
     if (!r.ok) registrar('aviso', 'El núcleo no ha aceptado el estado', { sistema: this.o.juego.sistema, ranura })
     else {
       this.imagenCambiada()
-      registrar('info', 'Estado cargado', { sistema: this.o.juego.sistema, ranura, kb: Math.round(estado.datos.byteLength / 1024) })
+      registrar('info', 'Estado cargado', { sistema: this.o.juego.sistema, ranura, kb: Math.round(estado.datos.byteLength / 1024), ...(r.ms ? { msCopia: r.ms[0], msCargar: r.ms[1] } : {}) })
       // Lo que se mida hasta ahora va a su línea, y la siguiente sale a los 10 s
       if (this.medida.tiempo >= 5000) this.anotarRendimiento()
       this.medidaCorta = true

@@ -1,5 +1,15 @@
 [
   {
+    "version": "0.235.0",
+    "fecha": "02/01/2027",
+    "cambios": [
+      "PlayStation 2, GameCube y Nintendo 3DS: sin el tirón que daba el juego cada cinco minutos, al guardarse solo el punto donde estás.",
+      "GameCube y Nintendo 3DS: el guardado rápido ya casi no para el juego.",
+      "Nintendo 3DS: al cargar un guardado, el juego sigue mucho antes.",
+      "GameCube: cargar un guardado tarda la mitad o menos."
+    ]
+  },
+  {
     "version": "0.234.0",
     "fecha": "02/01/2027",
     "cambios": [

@@ -15,7 +15,8 @@
  */
 import { iguales } from './iguales'
 import { leerConLector, type LectorDisco } from './lectorDisco'
-import { comprimirEstado, descomprimirEstado } from './estadoComprimido'
+import { montarEstado, ponerEstado } from './estadoComprimido'
+import { EstadoARatos } from './estadoARatos'
 import { zipSync } from 'fflate'
 import type { NombreNucleo } from '../lib/sistemas'
 import { leerMejora, OPCION_MEJORA } from '../lib/mejora'
@@ -100,7 +101,6 @@ const ANCHO = 640
 const ALTO = 480
 /** Valores de sonido (estéreo intercalado) que se recogen como mucho de una vez: medio segundo a 48 kHz */
 const MAX_SONIDO = 48_000
-const RUTA_ESTADO = '/estado.dat'
 /** Donde deja Dolphin la grabación de «Capturar fotograma» (v0.81.9) */
 const RUTA_CAPTURA = '/captura.dff'
 /** Imágenes que se graban: la segunda tiene lo que la primera deja copiado de la imagen (efectos) */
@@ -1063,29 +1063,51 @@ export class NucleoDolphin implements NucleoMotor {
     }
   }
 
+  /** Los estados van por la memoria del núcleo (v0.235.0). El texto de más pone al día la vista, que puede haber crecido en el otro hilo */
+  private memoriaEstado(que: number, n = 0): number {
+    return this.m.ccall('gc_estado_memoria', 'number', ['number', 'number', 'string'], [que, n, 'x']) >>> 0
+  }
+  private trozo(p: number, n: number): Uint8Array {
+    return this.m.HEAPU8.subarray(p, p + n)
+  }
+  /** Son 92 MB: lo de «Deshacer» no va a ratos, que a la vez que el estado que se carga serían el doble y esa memoria ya no vuelve */
+  private readonly aRatos = new EstadoARatos({
+    copiar: () => this.memoriaEstado(0) === 0,
+    comprimir: (ms) => this.memoriaEstado(1, ms),
+    recoger: () => montarEstado(this.memoriaEstado(2), this.trozo(this.memoriaEstado(4), this.memoriaEstado(5)), this.trozo(this.memoriaEstado(6), this.memoriaEstado(3))),
+    soltar: () => this.memoriaEstado(7),
+  })
+
+  copiarEstado(): boolean {
+    return this.aRatos.copiar()
+  }
+  seguirEstado(ms: number): Uint8Array | null | undefined {
+    return this.aRatos.seguir(ms)
+  }
+
   guardarEstado(): Uint8Array | null {
-    if (this.m.ccall('gc_estado_guardar', 'number', ['string'], [RUTA_ESTADO]) !== 0) {
-      this.borrar(RUTA_ESTADO)
-      return null
-    }
+    this.aRatos.acabar()
+    const otra = this.aRatos.sacar()
     try {
-      return comprimirEstado(this.m.FS.readFile(RUTA_ESTADO))
+      return this.aRatos.copiar() ? (this.aRatos.seguir(60_000) ?? null) : null
     } finally {
-      this.borrar(RUTA_ESTADO)
+      this.aRatos.dejar(otra)
     }
   }
 
   cargarEstado(datos: Uint8Array): boolean {
-    const entero = descomprimirEstado(datos)
-    if (!entero) return false
-    this.m.FS.writeFile(RUTA_ESTADO, entero)
+    this.aRatos.acabar()
     try {
-      if (this.m.ccall('gc_estado_cargar', 'number', ['string'], [RUTA_ESTADO]) !== 0) return false
+      const puesto = ponerEstado(datos, (tam) => {
+        const p = this.memoriaEstado(8, tam)
+        return p ? this.trozo(p, tam) : null
+      })
+      if (!puesto || this.m.ccall('gc_estado_cargar', 'number', ['string'], ['']) !== 0) return false
       // El código que había cargado el juego puede ser otro (v0.113.0): fuera antes de seguir, sin esperar a la revisión
       if (this.infoTr && !this.sinModulos) this.aparte?.revisar()
       return true
     } finally {
-      this.borrar(RUTA_ESTADO)
+      this.memoriaEstado(7)
     }
   }
 

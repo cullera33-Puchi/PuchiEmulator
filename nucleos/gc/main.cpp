@@ -15,6 +15,8 @@
 #include <cstring>
 #include <deque>
 #include <memory>
+#include <new>
+#include <span>
 #include <sstream>
 #include <string>
 #include <vector>
@@ -938,53 +940,161 @@ struct PausaDibujo
   }
 };
 
-EMSCRIPTEN_KEEPALIVE int gc_estado_guardar(const char* ruta)
+// Los estados, en la memoria del núcleo y sin fichero (v0.235.0): son 92 MB, y por el sistema de ficheros de Emscripten se
+// copiaban tres veces más. Se guardan solo las páginas con algo (src/emulador/estadoComprimido.ts), que se juntan al principio
+// de la misma copia, y eso puede ir a ratos con el juego ya en marcha
+namespace
+{
+constexpr std::size_t PAGINA_ESTADO = 4096;
+Common::UniqueBuffer<u8> s_estado;
+std::size_t s_estado_n = 0;      // lo que ocupa entero
+std::size_t s_estado_hecho = 0;  // hasta dónde se ha mirado
+std::size_t s_estado_junto = 0;  // lo que ocupan las páginas con algo
+std::vector<u8> s_estado_mapa;
+
+void SoltarEstado()
+{
+  s_estado.reset();
+  s_estado_n = s_estado_hecho = s_estado_junto = 0;
+  std::vector<u8>().swap(s_estado_mapa);
+}
+
+int CopiarEstado()
 {
   if (!s_arrancado || s_terminado)
     return 1;
-  Common::UniqueBuffer<u8> datos;
-  std::size_t n, trucos;
+  SoltarEstado();
+  std::size_t trucos;
   {
     PausaDibujo pausa;
     // Primero la lista de la app: quitar un truco en el menú y guardar en seguida
     trucos = trpTam();
-    n = State::PuchiGuardarEstado(Core::System::GetInstance(), datos);
+    s_estado_n = State::PuchiGuardarEstado(Core::System::GetInstance(), s_estado, trucos);
   }
-  if (!n)
+  if (!s_estado_n)
   {
+    SoltarEstado();
     s_error = "No se ha podido guardar el estado.";
     return 2;
   }
-  File::IOFile f(ruta, "wb");
-  if (!f || !f.WriteBytes(datos.data(), n))
-    return 3;
   // Detrás, lo que había antes de los trucos (v0.181.0). Es de este mismo momento: nada ha corrido entre medias
-  std::vector<u8> pie(trucos);
   if (trucos)
   {
-    trpGuardar(pie.data());
-    if (!f.WriteBytes(pie.data(), pie.size()))
-      return 3;
+    trpGuardar(s_estado.data() + s_estado_n);
+    s_estado_n += trucos;
+  }
+  s_estado_mapa.assign((s_estado_n + PAGINA_ESTADO * 8 - 1) / (PAGINA_ESTADO * 8), 0);
+  return 0;
+}
+
+// true cuando ya están todas las páginas
+bool JuntarEstado(double ms)
+{
+  const double hasta = emscripten_get_now() + ms;
+  u8* const datos = s_estado.data();
+  while (s_estado_hecho < s_estado_n)
+  {
+    for (int k = 0; k < 64 && s_estado_hecho < s_estado_n; k++)
+    {
+      const std::size_t pagina = s_estado_hecho / PAGINA_ESTADO;
+      const std::size_t n = std::min(PAGINA_ESTADO, s_estado_n - s_estado_hecho);
+      const u8* p = datos + s_estado_hecho;
+      u64 algo = 0;
+      std::size_t i = 0;
+      for (; i + 64 <= n && !algo; i += 64)
+      {
+        u64 v[8];
+        std::memcpy(v, p + i, 64);
+        algo = v[0] | v[1] | v[2] | v[3] | v[4] | v[5] | v[6] | v[7];
+      }
+      for (; i < n && !algo; i++)
+        algo = p[i];
+      if (algo)
+      {
+        s_estado_mapa[pagina >> 3] |= static_cast<u8>(1 << (pagina & 7));
+        if (s_estado_junto != s_estado_hecho)
+          std::memmove(datos + s_estado_junto, p, n);
+        s_estado_junto += n;
+      }
+      s_estado_hecho += n;
+    }
+    if (emscripten_get_now() >= hasta)
+      break;
+  }
+  return s_estado_hecho >= s_estado_n;
+}
+}  // namespace
+
+// 0, copiar el momento (0 si va bien); 1, juntar las páginas con algo durante `n` ms como mucho (1 cuando están todas); 2, lo que
+// ocupa entero; 3, lo juntado; 4 y 5, dónde está el mapa de páginas y cuánto ocupa; 6, dónde están los datos; 7, soltarlo; 8, sitio
+// para `n` bytes, que carga después gc_estado_cargar(""): dónde está, o 0
+EMSCRIPTEN_KEEPALIVE u32 gc_estado_memoria(int que, u32 n)
+{
+  const auto donde = [](const void* p) { return static_cast<u32>(reinterpret_cast<uintptr_t>(p)); };
+  switch (que)
+  {
+  case 0:
+    return static_cast<u32>(CopiarEstado());
+  case 1:
+    return JuntarEstado(n) ? 1 : 0;
+  case 2:
+    return static_cast<u32>(s_estado_n);
+  case 3:
+    return static_cast<u32>(s_estado_junto);
+  case 4:
+    return donde(s_estado_mapa.data());
+  case 5:
+    return static_cast<u32>(s_estado_mapa.size());
+  case 6:
+    return donde(s_estado.data());
+  case 7:
+    SoltarEstado();
+    return 0;
+  case 8:
+    SoltarEstado();
+    if (auto p = std::unique_ptr<u8[]>(new (std::nothrow) u8[n]))
+      s_estado.assign(std::move(p), n);
+    else
+      return 0;
+    s_estado_n = n;
+    return donde(s_estado.data());
   }
   return 0;
+}
+
+// Con ruta, a un fichero (herramientas de prueba)
+EMSCRIPTEN_KEEPALIVE int gc_estado_guardar(const char* ruta)
+{
+  if (const int r = CopiarEstado())
+    return r;
+  File::IOFile f(ruta, "wb");
+  const bool bien = f && f.WriteBytes(s_estado.data(), s_estado_n);
+  SoltarEstado();
+  return bien ? 0 : 3;
 }
 
 EMSCRIPTEN_KEEPALIVE int gc_estado_cargar(const char* ruta)
 {
   if (!s_arrancado || s_terminado)
     return 1;
-  std::vector<u8> datos;
+  if (*ruta)
   {
     File::IOFile f(ruta, "rb");
     if (!f)
       return 2;
-    datos.resize(f.GetSize());
-    if (!f.ReadBytes(datos.data(), datos.size()))
+    SoltarEstado();
+    s_estado_n = f.GetSize();
+    s_estado.reset(s_estado_n);
+    if (!f.ReadBytes(s_estado.data(), s_estado_n))
       return 2;
   }
-  const size_t trucos = trpBuscar(datos.data(), datos.size());
-  const std::vector<u8> pie(datos.end() - trucos, datos.end());
-  datos.resize(datos.size() - trucos);
+  struct Suelta
+  {
+    ~Suelta() { SoltarEstado(); }
+  } al_acabar;
+  const std::span<u8> entero(s_estado.data(), s_estado_n);
+  const size_t trucos = trpBuscar(entero.data(), entero.size());
+  const std::span<u8> datos = entero.first(entero.size() - trucos), pie = entero.last(trucos);
   // Con la tapa abierta (a mitad de un cambio de disco), el estado se encontraría la unidad vacía (v0.175.0)
   auto& di = Core::System::GetInstance().GetDVDInterface();
   const bool tapa = s_discos.size() > 1 && !di.IsDiscInside();

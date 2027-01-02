@@ -2702,6 +2702,49 @@ test('PlayStation 2: el guardado rápido no para el juego, y ni cargar ni salir 
   expect(registro).not.toMatch(/El emulador ha fallado|No se pudo/)
 })
 
+// El punto de control paraba el juego unos 200 ms cada cinco minutos, y cada carga, otro tanto con la copia de «Deshacer»
+for (const [fichero, consola] of [['prueba-ps2.iso', 'PlayStation 2'], ['prueba-gc.iso', 'GameCube'], ['prueba-3ds.3ds', 'Nintendo 3DS']] as const) test(`${consola}: el punto de control y «Deshacer» se guardan con el juego en marcha (v0.235.0)`, async ({ page, browserName }) => {
+  test.skip(browserName === 'webkit', SIN_WEBGL_HILO)
+  test.setTimeout(120_000)
+  await page.addInitScript(() => localStorage.setItem('puchiemulator-punto-control', '2500'))
+  const registro = () => page.evaluate(() => localStorage.getItem('puchiemulator-registro') ?? '')
+  await page.goto('/')
+  await selector(page).setInputFiles(rom(fichero))
+  await entrar(page, consola)
+  await page.getByRole('button', { name: new RegExp(`^${fichero.split('.')[0]}, ${consola}`) }).first().click()
+  await expect(page.getByText('Cargando…')).toBeHidden({ timeout: 60_000 })
+  await expect.poll(async () => (await registro()).split('Punto de control').length, { timeout: 30_000 }).toBeGreaterThan(2)
+  await page.getByRole('button', { name: 'Guardar rápido', exact: true }).click()
+  await expect(page.getByText('Guardado rápido', { exact: true })).toBeVisible({ timeout: 20_000 })
+  // Varias cargas seguidas, y «Deshacer» la última, al momento y con la copia ya hecha
+  for (const espera of [0, 1500]) {
+    for (let i = 0; i < 2; i++) {
+      await page.getByRole('button', { name: 'Cargar rápido', exact: true }).click()
+      await expect(page.getByText('Guardado rápido cargado')).toBeVisible({ timeout: 20_000 })
+    }
+    await page.waitForTimeout(espera)
+    await page.getByRole('button', { name: 'Deshacer' }).click()
+    await expect(page.getByText('Guardado rápido cargado')).toBeHidden()
+  }
+  expect(await registro()).toMatch(/Estado cargado.*msCopia/)
+  // En la 3DS, cada carga compilaba otra vez todos los sombreadores del juego, esperándolos
+  if (consola === 'Nintendo 3DS') {
+    const desde = (await registro()).split('Rendimiento').length
+    const medida = async () => (await registro()).split('Rendimiento')[desde]?.match(/sombreadores\\?":(\d+)/)?.[1]
+    await page.getByRole('button', { name: 'Cargar rápido', exact: true }).click()
+    await expect.poll(medida, { timeout: 60_000 }).toBe('0')
+  }
+  // El punto donde se dejó vale al volver
+  await page.getByRole('button', { name: 'Menú', exact: true }).click()
+  await page.getByRole('button', { name: 'Salir a la biblioteca' }).click()
+  await page.getByRole('button', { name: new RegExp(`^${fichero.split('.')[0]}, ${consola}`) }).first().click()
+  await expect(page.getByText('Cargando…')).toBeHidden({ timeout: 60_000 })
+  await expect(page.getByTestId('mando')).toBeVisible()
+  await page.getByRole('button', { name: 'Cargar rápido', exact: true }).click()
+  await expect(page.getByText('Guardado rápido cargado')).toBeVisible({ timeout: 20_000 })
+  expect(await registro()).not.toMatch(/El emulador ha fallado|No se pudo|no ha aceptado/)
+})
+
 // Manhunt 2 deja a medias una orden del vídeo, esperando datos: al seguir la partida en un núcleo recién abierto, el emulador fallaba
 test('PlayStation 2: se sigue una partida guardada con una orden de vídeo a medias (v0.172.0)', async ({ page, browserName }) => {
   test.skip(browserName === 'webkit', SIN_WEBGL_HILO)
@@ -11626,7 +11669,8 @@ test.describe('GameCube con la tarjeta gráfica lenta', () => {
     await expect.poll(async () => (await rastro()).some((r) => r.paso === 'campo'), { timeout: 30_000 }).toBe(true)
     const pasos = await rastro()
     // El arranque, paso a paso, y antes del primer campo
-    expect(pasos.map((r) => r.paso).slice(0, 4)).toEqual(['consola', 'consola preparada', 'dibujo', 'lista'])
+    // Con la v0.235.0, también lo que tarda en los sombreadores comunes y en leer la lista
+    expect(pasos.map((r) => r.paso).slice(0, 6)).toEqual(['consola', 'consola preparada', 'dibujo', 'sombreadores comunes', 'lista leída', 'lista'])
     // Lo que tarda cada parte, y cada paso con su hora: van hacia delante (v0.106.0)
     const antesDelCampo = pasos.slice(0, pasos.findIndex((r) => r.paso === 'campo')).map((r) => r.paso)
     expect(antesDelCampo).toEqual(expect.arrayContaining(['dibujo preparado', 'juego cargado']))
