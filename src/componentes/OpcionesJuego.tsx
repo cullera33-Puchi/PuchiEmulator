@@ -61,6 +61,7 @@ import { EditorNotas } from './Notas'
 import { useTexturasHd } from './TexturasHd'
 import { useTraduccion } from './Traduccion'
 import { admiteParches, consolaDePack, PACKS_DE } from '../lib/packsTexturas'
+import { recordarBorrada } from '../lib/sincro/sincro'
 
 interface Detalle {
   juego: Juego
@@ -271,6 +272,7 @@ export function useOpcionesJuego({ alJugar, alCambiar }: Opciones): { abrir: (ju
     if (!ok) return
     try {
       if (conPartida) await crearCopia('previa')
+      if (conPartida) await recordarBorrada(j)
     } catch (e) {
       registrar('error', 'Partida sin borrar: no se pudo guardar la copia', (e as Error)?.message)
       avisar('No se ha podido guardar la copia: no se ha borrado nada')

@@ -425,6 +425,9 @@ func (s *servidor) accionApp(que string, cuerpo []byte) (res any, err error) {
 	return
 }
 
+// topeRecibir: la app espera 25 segundos a que se pueda jugar
+var topeRecibir = 10 * time.Second
+
 // recibir deja un paquete del iPhone que ha llegado por Google Drive en la carpeta de siempre, con la fecha en la que se hizo
 func (s *servidor) recibir(r io.Reader) error {
 	b, err := io.ReadAll(r)
@@ -444,6 +447,19 @@ func (s *servidor) recibir(r io.Reader) error {
 		d := carpetaPartidas(p.c)
 		if hay(filepath.Join(d, n)) {
 			return
+		}
+		// El último por el nombre es el que vale, y la hora de aquí puede haber vuelto atrás: uno más nuevo va siempre detrás
+		if u := elUltimo(d, delIPhone); u >= n {
+			// Sin saber cuál es más nuevo no se pone ninguno por delante: se vuelve a mirar la próxima vez
+			var ya []byte
+			if ya, err = leerConTope(filepath.Join(d, u), topeRecibir); err != nil {
+				return
+			}
+			if ult, _, mal := leerPaquete(ya); mal == nil && ult.Creado == ind.Creado {
+				return
+			} else if mal != nil || ult.Creado < ind.Creado {
+				n = siguienteNombre(d, delIPhone, time.UnixMilli(ind.Creado))
+			}
 		}
 		if err = escribir(filepath.Join(d, n), b); err == nil {
 			anotar("Recibido del iPhone por Google Drive, %d KB", len(b)/1024)

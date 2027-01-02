@@ -197,7 +197,7 @@ func (s *servidor) vigilar() {
 		}
 		antes = abiertos
 		// Con otro emulador abierto se espera: su partida puede estar a medio escribir
-		if !pendiente.IsZero() && len(abiertos) == 0 && time.Since(pendiente) >= pausa/2 {
+		if !pendiente.IsZero() && len(abiertos) == 0 && !jugando() && time.Since(pendiente) >= pausa/2 {
 			pendiente = time.Time{}
 			s.hacer("Guardando lo que has jugado", func(p *Programa) {
 				if _, _, err := p.llevar(listaProcesos); err != nil {
@@ -210,7 +210,9 @@ func (s *servidor) vigilar() {
 		}
 		e := leerEstado()
 		n := (&Programa{c: c, e: e}).ultimoDelIPhone()
-		if n != "" && n != e.UltimoIPhone && n != e.Fallido && (n != probado || time.Now().After(reintento)) {
+		// Con un juego a medias, tampoco si su emulador está cerrado un momento, para abrirse otra vez con otra imagen: seguiría desde la
+		// partida de antes y la guardaría encima de la que se acaba de poner (v0.232.0)
+		if n != "" && !jugando() && n != e.UltimoIPhone && n != e.Fallido && (n != probado || time.Now().After(reintento)) {
 			probado, reintento = n, time.Now().Add(5*time.Minute)
 			s.hacer("Trayendo las partidas del iPhone", func(p *Programa) {
 				m, err := p.mirar()
@@ -416,6 +418,10 @@ func (s *servidor) accion(que string, cuerpo []byte) (res any, err error) {
 		case "estado":
 			res = s.vista(p)
 		case "sincronizar":
+			if jugando() {
+				err = errors.New("Con un juego abierto no se cambia ninguna partida.")
+				return
+			}
 			res, err = p.sincronizar(q.Elegido, listaProcesos)
 		case "copiar":
 			res, err = p.copiarTodo()

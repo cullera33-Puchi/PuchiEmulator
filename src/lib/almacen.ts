@@ -856,13 +856,16 @@ export async function ponerUltimaVez(sesiones: Pick<SesionJuego, 'juegoId' | 'fi
 }
 
 export async function importarSesiones(sesiones: SesionJuego[]): Promise<number[]> {
-  const existentes = new Set((await listarSesiones()).map((s) => `${s.juegoId}:${s.inicio}`))
+  const existentes = new Map((await listarSesiones()).map((s) => [`${s.juegoId}:${s.inicio}`, s]))
   const nuevas = sesiones.filter((s) => !existentes.has(`${s.juegoId}:${s.inicio}`))
+  // Una que volvió del otro aparato y era de este, según su propia copia: cuenta otra vez como jugada aquí (v0.232.0)
+  const deAqui = sesiones.flatMap((s) => (s.deFuera ? [] : (existentes.get(`${s.juegoId}:${s.inicio}`) ?? []))).filter((s) => s.deFuera)
   await ponerUltimaVez(sesiones)
-  if (!nuevas.length) return []
+  if (!nuevas.length && !deAqui.length) return []
   const bd = await abrir()
   const tx = bd.transaction('sesiones', 'readwrite')
   const puestas: number[] = []
+  for (const { deFuera: _f, ...s } of deAqui) tx.objectStore('sesiones').put(s)
   for (const { id: _id, ...s } of nuevas) {
     const p = tx.objectStore('sesiones').add(s)
     p.onsuccess = () => puestas.push(p.result as number)

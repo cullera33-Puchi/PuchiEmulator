@@ -2938,6 +2938,8 @@ test('una vez al día, al salir de un juego, se ofrece la copia de todas las par
   await page.goto('/')
   await anadir(page, 'prueba.gba')
   const jugar = async () => {
+    // El motor de Safari en Linux se cae si se abre un juego nada más salir de otro (en el iPhone no: docs/pendientes.md)
+    if (info.project.name === 'webkit') await page.waitForTimeout(1500)
     await page.getByRole('button', { name: /prueba, Game Boy Advance/ }).first().click()
     await expect(page.getByText('Cargando…')).toBeHidden()
     await expect.poll(() => colorCentral(page)).toEqual([0, 0, 255])

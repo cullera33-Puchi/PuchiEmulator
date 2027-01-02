@@ -47,7 +47,8 @@ function textoDe(r: Sincronizado): string {
     r.juegos ? plural(r.juegos, 'juego nuevo', 'juegos nuevos') : '',
     r.sesiones ? plural(r.sesiones, 'rato de juego', 'ratos de juego') : '',
   ].filter(Boolean)
-  return [t.length ? `Sincronizado: ${t.join(', ')}` : 'Todo al día', ...r.avisos].join('. ')
+  const otro = EN_ORDENADOR ? 'del iPhone' : 'del ordenador'
+  return [t.length ? `Sincronizado: ${t.join(', ')}` : r.solo ? `Guardado en Google Drive. En esta cuenta aún no hay nada ${otro}: si ya lo has conectado allí, mira que sea la misma` : 'Todo al día', ...r.avisos].join('. ')
 }
 
 export function Sincronizador({ sinJuego }: { sinJuego: () => boolean }) {

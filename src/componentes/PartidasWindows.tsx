@@ -130,7 +130,7 @@ export function PartidasWindows() {
     }
     setOcupado('Leyendo el fichero')
     try {
-      const p = await abrirPaquete(new Uint8Array(await f.arrayBuffer()))
+      const p = await abrirPaquete(new Uint8Array(await f.arrayBuffer()), true)
       if (p.biblioteca) avisarJuegosCambiados()
       // Solo horas, notas o plan: no hay nada que elegir
       if (p.biblioteca && !p.llegadas.some((l) => l.decision === 'entra' || l.decision === 'choque')) {

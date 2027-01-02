@@ -3,7 +3,7 @@
  * paquete que ya viajaba por iCloud, y solo escribe en el suyo: no hay nada que se pueda pisar. Los juegos y las copias siguen en iCloud
  */
 import { bajarDrive, carpetaDrive, cuentaDe, ErrorDrive, ficherosDe, subirDrive, type FicheroDrive } from '../drive'
-import { cuentaGoogle, ponerCuenta } from '../google'
+import { faltaCuenta, ponerCuenta } from '../google'
 import { EN_ORDENADOR, llevarBiblioteca, pedirSincro, recibirPaquete, sacarPaquete, traerBiblioteca } from '../ordenador'
 import { cierreDelJuego } from '../../emulador/sesion'
 import { poniendoPartidas } from '../partidasQuietas'
@@ -28,6 +28,8 @@ export interface Sincronizado {
   /** Ha subido algo */
   subido: boolean
   avisos: string[]
+  /** En esa cuenta no hay nada del otro aparato: no se ha conectado, o está con otra */
+  solo: boolean
   deshacer?: () => Promise<void>
 }
 
@@ -46,24 +48,25 @@ function resumen(b: Uint8Array): number {
 const sello = (f: FicheroDrive) => `${f.id}:${f.md5Checksum ?? f.modifiedTime}`
 
 let cadena: Promise<unknown> = Promise.resolve()
-/** Una detrás de otra: la de «Sincronizar» y las que salen solas */
-export function sincronizar(token: string, sinJuego: () => boolean = () => true): Promise<Sincronizado> {
-  const r = cadena.then(() => hacer(token, sinJuego))
+/** Una detrás de otra: la de «Sincronizar» y las que salen solas. `alTraer`, cuando lo del otro aparato ya está puesto y solo queda subir */
+export function sincronizar(token: string, sinJuego: () => boolean = () => true, alTraer?: () => void): Promise<Sincronizado> {
+  const r = cadena.then(() => hacer(token, sinJuego, alTraer))
   cadena = r.catch(() => undefined)
   return r
 }
 
-async function hacer(token: string, sinJuego: () => boolean): Promise<Sincronizado> {
+async function hacer(token: string, sinJuego: () => boolean, alTraer?: () => void): Promise<Sincronizado> {
   const t0 = performance.now()
   const yo: Aparato = EN_ORDENADOR ? 'windows' : 'iphone'
   const otro: Aparato = EN_ORDENADOR ? 'iphone' : 'windows'
   const carpeta = await carpetaDrive(token)
   const ficheros = await ficherosDe(token, carpeta)
   const de = (a: Aparato) => ficheros.filter((f) => f.appProperties?.de === a).sort((a, b) => (a.modifiedTime < b.modifiedTime ? 1 : -1))[0] as FicheroDrive | undefined
-  const r: Sincronizado = { puestas: [], choques: [], juegos: 0, sesiones: 0, listas: 0, subido: false, avisos: [] }
+  const r: Sincronizado = { puestas: [], choques: [], juegos: 0, sesiones: 0, listas: 0, subido: false, avisos: [], solo: false }
 
   // Primero lo que llega: lo que se sube después ya cuenta con ello
   const suyo = de(otro)
+  r.solo = !suyo
   if (suyo && sello(suyo) !== localStorage.getItem(VISTO)) {
     const datos = await bajarDrive(token, suyo)
     let sinSitio = false
@@ -106,6 +109,8 @@ async function hacer(token: string, sinJuego: () => boolean): Promise<Sincroniza
     await llevarBiblioteca(true)
   }
 
+  alTraer?.()
+
   // Y lo de aquí, si ha cambiado
   let firma: string
   let datos: Uint8Array<ArrayBuffer>
@@ -128,7 +133,7 @@ async function hacer(token: string, sinJuego: () => boolean): Promise<Sincroniza
     r.subido = true
   }
   localStorage.setItem(CUANDO, String(Date.now()))
-  if (!cuentaGoogle()) {
+  if (faltaCuenta()) {
     const c = await cuentaDe(token).catch(() => undefined)
     if (c) ponerCuenta(c)
   }

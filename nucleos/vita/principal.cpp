@@ -40,6 +40,8 @@
 
 #include "gl/gl_web.h"
 
+extern unsigned puchi_vueltas_de_espera; // dynarmic_cpu.cpp
+
 void pv_mezclar(AudioState &estado, int16_t *salida, int n);
 void puchi_cpu_locals();
 namespace renderer {
@@ -275,6 +277,8 @@ EMSCRIPTEN_KEEPALIVE double pv_medida(int cual) {
     case 16: return puchi_medidas_arm.entradas;
     case 17: return puchi_medidas_arm.entradasInterprete;
     case 22: return puchi_medidas_arm.directas;
+    // Turnos en los que el juego solo esperaba a otro de sus hilos (v0.232.0)
+    case 23: return puchi_vueltas_de_espera;
     case 18: return puchi_medidas_arm.invalidaciones;
     case 19: return puchi_medidas_arm.regionesInvalidadas;
     case 20: return puchi_medidas_arm.fallosTraducir;

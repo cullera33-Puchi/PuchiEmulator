@@ -14,6 +14,8 @@ export interface SesionJuego {
   fin: number
   /** Tiempo jugado de verdad (sin pausas ni inactividad), en ms */
   ms: number
+  /** Jugada en el otro aparato (v0.232.0): aquí no hay nada de ella sin guardar */
+  deFuera?: boolean
 }
 
 export type Periodo = 'semana' | 'mes' | 'ano' | 'siempre'

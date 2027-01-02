@@ -34,6 +34,8 @@ export interface Marcha {
   fechaAlli?: number
   fechaAqui?: number
   avisos?: string[]
+  /** El error es de no haber podido mirar Google Drive */
+  sinMirar?: boolean
 }
 export interface EstadoPrograma {
   marcha: Marcha | null

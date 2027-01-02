@@ -69,7 +69,7 @@ import { registrar, textoRegistro } from '../lib/registro'
 import { CONSOLAS_APP, consolaDe, SISTEMAS } from '../lib/sistemas'
 import { cambiarAjustes, useAjustes } from '../lib/ajustes'
 import { BotonesMando, BotonesPorConsola } from './BotonesMando'
-import { conectado, permisoVigente } from '../lib/google'
+import { conectado, pedirPermiso } from '../lib/google'
 import { sincronizar } from '../lib/sincro/drive'
 import { AjustesSincronizar } from './Sincronizar'
 import { Interruptor, Hoja, Segmentado, useInterfaz } from './Interfaz'
@@ -167,6 +167,32 @@ const TEXTO: Partial<Record<Marcha['fase'], string>> = {
   partidas: 'Poniendo al día tu partida',
 }
 
+/** Ya ha dicho que se juega sin mirar Google: por un rato no se le vuelve a preguntar */
+let sinGoogle = 0
+/**
+ * Lo último del iPhone, antes de abrir un juego. El motivo si no se ha podido mirar: jugar sin saberlo acaba en dos partidas distintas
+ * (v0.232.0). El permiso de Google dura una hora: su ventana se abre y se cierra sola si ya se había aceptado
+ */
+async function traerAntesDeJugar(): Promise<string | null> {
+  if (!conectado() || Date.now() - sinGoogle < 30 * 60_000) return null
+  if (!navigator.onLine) return 'No hay Internet.'
+  try {
+    const t = await pedirPermiso({ ordenador: true, solo: true })
+    // Basta con que haya llegado lo del iPhone: la subida de lo de aquí sigue mientras se abre el juego
+    await new Promise<void>((bien, mal) => {
+      setTimeout(() => mal(new Error('Google Drive no contesta.')), 25_000)
+      sincronizar(t, undefined, bien).then(() => bien(), (e: Error) => {
+        registrar('aviso', 'Sin sincronizar por Google Drive', e.message)
+        mal(e)
+      })
+    })
+    return null
+  } catch (e) {
+    registrar('aviso', 'Sin mirar Google Drive antes de jugar', (e as Error).message)
+    return (e as Error).message
+  }
+}
+
 /** Desde que se toca un juego hasta que se cierra su emulador */
 export function JugarEnOrdenador({ juego, soloBajar, yaAbierto, alCerrar, alAcabar }: { juego: Juego | null; soloBajar?: boolean; /** Se está jugando ya: la página se ha vuelto a abrir */ yaAbierto?: boolean; alCerrar: () => void; alAcabar: () => void }) {
   const { avisar } = useInterfaz()
@@ -182,7 +208,7 @@ export function JugarEnOrdenador({ juego, soloBajar, yaAbierto, alCerrar, alAcab
   const [pedido, setPedido] = useState(false)
   const vez = useRef(0)
   const empezar = useCallback(
-    async (elegida: '' | 'iphone' | 'windows' | 'aqui' = '') => {
+    async (elegida: '' | 'iphone' | 'windows' | 'aqui' = '', sinMirar = false) => {
       if (!juego) return
       const esta = ++vez.current
       setPedido(false)
@@ -190,10 +216,10 @@ export function JugarEnOrdenador({ juego, soloBajar, yaAbierto, alCerrar, alAcab
       setMarcha({ id: juego.id, fase: 'buscando', hecho: 0, ms: 0 })
       try {
         if (!DEL_ORDENADOR.includes(juego.sistema)) throw new Error(`${CONSOLAS_APP[consolaDe(juego.sistema)].nombre} todavía no se juega en el ordenador: por ahora, en el iPhone.`)
-        // Lo último del iPhone, si Google contesta a tiempo
-        const token = soloBajar || elegida ? null : permisoVigente()
-        if (token) await Promise.race([sincronizar(token).catch(() => undefined), new Promise((r) => setTimeout(r, 8000))])
+        if (sinMirar) sinGoogle = Date.now()
+        const motivo = soloBajar || elegida ? null : await traerAntesDeJugar()
         if (esta !== vez.current) return
+        if (motivo) return setMarcha({ id: juego.id, fase: 'elegir', hecho: 0, ms: 0, error: motivo, sinMirar: true })
         await jugarAqui(juego, elegida, soloBajar)
         if (esta === vez.current) setPedido(true)
       } catch (e) {
@@ -322,15 +348,15 @@ export function JugarEnOrdenador({ juego, soloBajar, yaAbierto, alCerrar, alAcab
         ) : m?.fase === 'elegir' && m.error ? (
           <>
             <p className="texto-15 text-zinc-500" role="alert">
-              No se ha podido poner la última partida del iPhone: {m.error}
+              {m.sinMirar ? 'No se ha podido mirar si has jugado después en el iPhone.' : 'No se ha podido poner la última partida del iPhone:'} {m.error}
             </p>
             <p className="mt-2 texto-15 text-zinc-500">Si juegas ahora, sigues con la de este ordenador.</p>
             <div className="mt-4 grid gap-2">
               <button className="boton-lleno" data-foco-inicial onClick={() => void empezar()}>
                 Volver a probar
               </button>
-              <button className="h-12 rounded-xl bg-zinc-200 texto-17 font-semibold dark:bg-zinc-800" onClick={() => void empezar('aqui')}>
-                Jugar con la de este ordenador
+              <button className="h-12 rounded-xl bg-zinc-200 texto-17 font-semibold dark:bg-zinc-800" onClick={() => void (m.sinMirar ? empezar('', true) : empezar('aqui'))}>
+                {m.sinMirar ? 'Jugar sin mirarlo' : 'Jugar con la de este ordenador'}
               </button>
             </div>
           </>

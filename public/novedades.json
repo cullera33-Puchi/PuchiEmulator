@@ -1,5 +1,15 @@
 [
   {
+    "version": "0.232.0",
+    "fecha": "02/01/2027",
+    "cambios": [
+      "Persona 4 Golden va más suelto en los sitios con gente, como la calle comercial: más de un tercio menos de trabajo para el iPhone.",
+      "Partidas con el ordenador: se acabaron los avisos de «jugado sin guardar» por lo que has jugado en la otra máquina.",
+      "Si borras una partida a propósito, ya no vuelve sola al sincronizar.",
+      "En el ordenador, si Google no responde al abrir un juego, te lo dice y eliges qué hacer."
+    ]
+  },
+  {
     "version": "0.231.0",
     "fecha": "02/01/2027",
     "cambios": [

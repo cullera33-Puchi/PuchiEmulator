@@ -1,5 +1,23 @@
 # Cambios
 
+## 0.232.0 (02/01/2027)
+
+Tercera parte de la noche del 1 al 2 de enero, con el plan que aprobó el usuario («dale a fondo con todos»).
+
+- **Persona 4 Golden (PS Vita), más de un tercio menos de trabajo en la calle comercial** y con tiempo de sobra para sus 30 imágenes por segundo:
+  - Dos de cada tres llamadas a la consola solo leían un número de la memoria. Ahora son dos instrucciones del propio juego, como en la consola, y el traductor las mete en línea (`guest_getter`). Cada una contaba además en el reloj del juego como una llamada al sistema: en la calle se gastaban así 11 de los 16,7 ms de cada campo, y el juego no tenía ni un momento libre. Andando por ella, el juego enseñaba de 26 a 30 imágenes por segundo por muy rápido que fuera el iPhone; ahora, 30 siempre.
+  - El hilo principal del juego espera a los otros dando vueltas, y cada vuelta gastaba un turno entero para nada. Ahora se reconoce y el turno se da por pasado (`look_for_spin`; `esperas` en «Rendimiento»).
+  - El resto de llamadas cortas, por un camino más directo.
+  - Medido aquí con el motor de Chrome y sin la tarjeta gráfica, no en el iPhone. La misma imagen en la calle y la escena de clase del 13 de abril, entera.
+- **Partidas entre el iPhone y la ROG Ally**: dos revisiones independientes encontraron una docena de casos que podían confundir, y están corregidos con sus pruebas. Los principales:
+  - Las horas jugadas en el ordenador contaban como jugadas en el iPhone sin guardar: salía un aviso que no tocaba y se gastaba una ranura de estado cada vez.
+  - Una partida borrada a propósito en el iPhone volvía sola al sincronizar. Con el fichero de Windows, pedida a mano, sí vuelve.
+  - Si Google no responde al abrir un juego en el ordenador, lo dice y deja elegir entre volver a probar o jugar sin mirarlo. Para abrir el juego basta con que haya llegado lo del iPhone: la subida sigue sola.
+  - Con dos cuentas de Google distintas, avisa de que en esa no hay nada del otro aparato.
+  - Mientras hay un juego abierto en el ordenador no se cambia ninguna partida, tampoco por iCloud.
+  - El paquete que se guarda en iCloud lleva siempre un nombre posterior al anterior, aunque el reloj del ordenador se atrase, y los juegos de PlayStation se reparten por el nombre de su fichero.
+- **Jak and Daxter (PlayStation 2)**: mirado a fondo y sin cambios. El trabajo está muy repartido, y lo que queda por quitar son mejoras de un 1 o un 2 % cada una.
+
 ## 0.231.0 (02/01/2027)
 
 Segunda parte de la noche del 1 al 2 de enero: los puntos 7 y 8 del plan del usuario (Jak and Daxter y Persona 4 Golden).

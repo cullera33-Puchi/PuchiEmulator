@@ -562,7 +562,7 @@ function leerResto(a: { version?: number; fecha?: unknown; sesiones?: unknown; n
   const sesiones: SesionJuego[] = []
   for (const x of (a.sesiones as SesionJuego[] | undefined) ?? []) {
     if (!idValido(x?.juegoId) || !Number.isFinite(x.inicio) || !Number.isFinite(x.fin) || !Number.isFinite(x.ms) || x.ms < 0 || !(x.sistema in SISTEMAS)) throw danada()
-    sesiones.push({ juegoId: x.juegoId, nombre: String(x.nombre ?? ''), sistema: x.sistema, inicio: x.inicio, fin: x.fin, ms: x.ms })
+    sesiones.push({ juegoId: x.juegoId, nombre: String(x.nombre ?? ''), sistema: x.sistema, inicio: x.inicio, fin: x.fin, ms: x.ms, ...(x.deFuera ? { deFuera: true } : {}) })
   }
   const notas: Nota[] = []
   for (const n of (a.notas as Nota[] | undefined) ?? []) {
@@ -893,7 +893,7 @@ async function aplicar(
     await ponerCritica(critica.filter((c) => c.fecha >= (suya.get(c.id) ?? 0)))
     // Favorito y estado, en los juegos que ya están en la biblioteca; el diario queda de acuerdo con el estado
     await aplicarFichas(fichas, creada)
-    nuevas = await importarSesiones(sesiones)
+    nuevas = await importarSesiones(deOtroAparato ? sesiones.map((s) => ({ ...s, deFuera: true })) : sesiones)
   } catch (e) {
     await sinApuntar(deshacerEstadosYNotas).catch((e2: Error) => registrar('error', 'No se pudo dejar como estaba tras fallar la copia', e2.message))
     await dejarComoEstaba()

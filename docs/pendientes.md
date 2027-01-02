@@ -23,7 +23,7 @@ Lista viva, pedida el 31/12/2026. Lo que se confirma se quita de aquí y queda e
 | Cerrar varios juegos de PlayStation 2 seguidos (v0.204.0 o posterior) | Que el hilo se cierre siempre |
 | Super Smash Bros. de 3DS, un guardado rápido en la pantalla de después del combate (iba a 53 el 1/1) y el registro | Las lecturas que quedan (`lecturas`, `msEsperaHilo`) y por qué se llena el hilo de dibujo con tan pocos dibujos |
 | Super Mario 3D Land | Los sombreadores nuevos |
-| Persona 4 Golden andando por la calle comercial (v0.231.0 o posterior) | Si pasa de las 25 imágenes por segundo de antes (`imagenesSeg`, `directas`, `entradas`, `msFotogramaVita`) |
+| Persona 4 Golden andando por la calle comercial (v0.232.0 o posterior) | Si llega a 30 imágenes por segundo, cuando antes iba a 25 (`imagenesSeg`, `directas` cerca de 12.000, `esperas`, `msFotogramaVita`) |
 | Un juego de PSP, unos 5 minutos (v0.218.0 o posterior) | Cuánto baja el trabajo del procesador |
 | Dreamcast, Nintendo 64 y DS, unos 5 minutos cada uno | Completar la tabla de consumo |
 | Super Mario Sunshine y Mario Golf, abiertos dos veces | Las paradas de la segunda vez |
@@ -68,7 +68,7 @@ Lista viva, pedida el 31/12/2026. Lo que se confirma se quita de aquí y queda e
 - Que la app se abra sola con Windows en la Ally: cuando esté estable (decisión del usuario del 1/1).
 - Rendimiento de las consolas: en pausa hasta que lleguen los registros de arriba (decisión del usuario del 1/1).
 - Ideas de la revisión del 1/1, sin decidir: la última nota a la vista al abrir un juego que llevas semanas sin tocar, el resumen del año como imagen, «¿A qué juego ahora?» dentro de la app, listas propias, pasar los «Ratos sueltos» de un año a otro y una papelera de estados.
-- Persona 4 Golden: seguir cuando el usuario juegue más. Lo siguiente en el dibujo, dejar en la tarjeta gráfica las mallas que no cambian (unos 4,6 MB por imagen en la calle comercial).
+- Persona 4 Golden: seguir cuando el usuario juegue más. Dejar en la tarjeta gráfica las mallas que no cambian, mirado el 2/1 y descartado: un 2 o un 3 % por bastante riesgo.
 - Leve: elegir la plataforma con el mando en la ficha de un juego de fuera, y la cola del filtro de sonido de PS Vita.
 
 ## Descartado

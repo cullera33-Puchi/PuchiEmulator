@@ -22,6 +22,8 @@ interface Sesion {
   token: string
   caduca: number
   cuenta?: string
+  /** Permiso nuevo: puede ser de otra cuenta */
+  porMirar?: boolean
 }
 
 export class ErrorGoogle extends Error {
@@ -48,7 +50,13 @@ export const permisoVigente = (): string | null => {
 
 export function ponerCuenta(cuenta: string): void {
   const s = leer()
-  if (s && s.cuenta !== cuenta) guardar({ ...s, cuenta })
+  if (s) guardar({ token: s.token, caduca: s.caduca, cuenta })
+}
+
+/** Falta saber de qué cuenta es el permiso (v0.232.0): al pedirlo otra vez se puede haber elegido otra */
+export const faltaCuenta = (): boolean => {
+  const s = leer()
+  return !!s && (!s.cuenta || !!s.porMirar)
 }
 
 /** Google ya no lo acepta: la próxima vez se pide otro */
@@ -89,7 +97,7 @@ export function recogerPermiso(): string | null {
   const token = p.get('access_token')
   if (!token || !(p.get('scope') ?? '').split(' ').includes(PERMISO)) throw new ErrorGoogle('Falta el permiso de Google Drive: al entrar, deja marcada su casilla.')
   const { cuenta } = leer() ?? {}
-  guardar({ token, caduca: Date.now() + (Number(p.get('expires_in')) || 3600) * 1000, ...(cuenta ? { cuenta } : {}) })
+  guardar({ token, caduca: Date.now() + (Number(p.get('expires_in')) || 3600) * 1000, ...(cuenta ? { cuenta, porMirar: true } : {}) })
   registrar('info', 'Google Drive conectado')
   return token
 }
@@ -126,7 +134,8 @@ export function pedirPermiso({ ordenador = false, solo = false } = {}): Promise<
     }
     const mirar = () => {
       try {
-        const t = recogerPermiso()
+        // O lo ha recogido otra petición que estaba a medias
+        const t = recogerPermiso() ?? permisoVigente()
         if (!t) return
         fin()
         bien(t)

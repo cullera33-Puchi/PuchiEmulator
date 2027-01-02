@@ -3,11 +3,11 @@ import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { zlibSync } from 'fflate'
 import { beforeEach, describe, expect, it } from 'vitest'
 import { desempaquetarTarjeta, empaquetarTarjeta } from '../../emulador/tarjetaCarpeta'
-import { _reiniciarConexion, guardarEstado, guardarJuego, guardarPartida, guardarSesionJuego, importarSesiones, leerEstado, leerPartida, type Juego } from '../almacen'
+import { _reiniciarConexion, borrarSoloPartida, guardarEstado, guardarJuego, guardarPartida, guardarSesionJuego, importarSesiones, leerEstado, listarSesiones, leerPartida, type Juego } from '../almacen'
 import type { Sistema } from '../sistemas'
 import { aFicheros, deFicheros, huella, type FicheroPartida } from './formas'
 import { conHuella, decidir, hacerPaquete, leerPaquete, rutaSegura, type PartidaSincro } from './paquete'
-import { abrirPaquete, atrasadas, baseDe, cuentas, historias, juegoDe, prepararLlevar, traerPartidas } from './sincro'
+import { abrirPaquete, atrasadas, baseDe, cuentas, historias, juegoDe, prepararLlevar, recordarBorrada, traerPartidas } from './sincro'
 import { esTarjetaGc, partidasDeTarjeta, tarjetaConPartidas } from './tarjetaGc'
 
 const almacen = new Map<string, string>()
@@ -229,6 +229,40 @@ describe('entre el iPhone y Windows', () => {
     for (const r of ['2', '3', '4', '5', '6', '7', '8', '9'] as const) await guardarEstado({ id: 'j1', ranura: r, datos: buf(gba(2)), fecha: 5 })
     expect(await traerPartidas((await llegar([antes], 5)).llegadas)).toMatchObject({ puestas: 0, sinSitio: ['Golden Sun'] })
     expect(await semillaDe()).toBe(3)
+  })
+
+  it('lo jugado en el ordenador no cuenta como jugado aquí sin guardar: no gasta ranuras ni avisa (v0.232.0)', async () => {
+    await guardarJuego(juego('j1', 'gba', 'Golden Sun'))
+    await guardarPartida({ id: 'j1', datos: buf(gba(3)), fecha: 1000 })
+    await guardarEstado({ id: 'j1', ranura: 'auto', datos: buf(gba(1)), fecha: 1000 })
+    await importarSesiones([{ juegoId: 'j1', nombre: 'Golden Sun', sistema: 'gba', inicio: Date.now() - 7_300_000, fin: Date.now() - 1000, ms: 7_200_000, deFuera: true }])
+    const l = (await prepararLlevar())!
+    expect(l.atrasadas).toEqual([])
+    const antes = leerPaquete(new Uint8Array(await l.fichero.arrayBuffer())).partidas[0].huella
+    expect(await traerPartidas((await llegar([antes], 5)).llegadas)).toMatchObject({ puestas: 1, apartados: [] })
+    expect(await leerEstado('j1', '1')).toBeUndefined()
+  })
+
+  it('una partida borrada a propósito no vuelve sola, pero lo que se juegue después en el ordenador sí entra (v0.232.0)', async () => {
+    const j = juego('j1', 'gba', 'Golden Sun')
+    await guardarJuego(j)
+    await guardarPartida({ id: 'j1', datos: buf(gba(3)), fecha: 1000 })
+    await recordarBorrada(j)
+    await borrarSoloPartida('j1')
+    expect((await llegar([], 3)).llegadas[0].decision).toBe('queda')
+    expect((await llegar([], 5)).llegadas[0].decision).toBe('entra')
+    // Pedida a mano, con el fichero, sí vuelve
+    const suelto = hacerPaquete('windows', [partida('j1', 'gba', aFicheros('gba', { datos: gba(3) })!, [])])
+    expect((await abrirPaquete(suelto, true)).llegadas[0].decision).toBe('entra')
+  })
+
+  it('una sesión propia que volvió del ordenador deja de contar como de fuera al recuperar la copia de este iPhone (v0.232.0)', async () => {
+    const s = { juegoId: 'j1', nombre: 'Golden Sun', sistema: 'gba' as Sistema, inicio: 1000, fin: 9000, ms: 8000 }
+    await importarSesiones([{ ...s, deFuera: true }])
+    await importarSesiones([{ ...s, deFuera: true }])
+    expect((await listarSesiones()).map((x) => x.deFuera)).toEqual([true])
+    await importarSesiones([s])
+    expect((await listarSesiones()).map((x) => [x.ms, x.deFuera])).toEqual([[8000, undefined]])
   })
 
   it('cada fichero lleva un nombre posterior al de antes, aunque el reloj vuelva atrás', async () => {

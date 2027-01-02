@@ -410,7 +410,7 @@ test('un solo botón: por Google Drive, lo del iPhone llega al ordenador y lo de
     await iphone.getByRole('button', { name: 'Ajustes', exact: true }).click()
     await iphone.getByRole('button', { name: /^Sincronizar con el ordenador/ }).click()
     await iphone.getByRole('button', { name: 'Conectar con Google Drive' }).click()
-    await expect(iphone.getByText('Todo al día')).toBeVisible({ timeout: 20_000 })
+    await expect(iphone.getByText(/Guardado en Google Drive. En esta cuenta aún no hay nada del ordenador/)).toBeVisible({ timeout: 20_000 })
     await expect(iphone.getByText('prueba@example.com')).toBeVisible()
     await iphone.screenshot({ path: test.info().outputPath('ajustes.png') })
     expect(google.ficheros.map((f) => f.name).sort()).toEqual(['Partidas del iPhone.zip', 'PuchiEmulator'])
@@ -437,6 +437,16 @@ test('un solo botón: por Google Drive, lo del iPhone llega al ordenador y lo de
     await m.irA(/^Sincronizar/)
     await m.pulsar(MANDO.A)
     await expect(page.getByText('Todo al día')).toBeVisible({ timeout: 20_000 })
+
+    // Si no se puede mirar lo del iPhone, se dice antes de jugar (v0.232.0)
+    google.caido = true
+    await page.getByRole('button', { name: /^GameCube/ }).first().click()
+    await page.getByRole('button', { name: /^Carrera/ }).first().click()
+    await expect(page.getByText(/No se ha podido mirar si has jugado después en el iPhone/)).toBeVisible({ timeout: 30_000 })
+    await expect(page.getByRole('button', { name: 'Jugar sin mirarlo' })).toBeVisible()
+    await page.screenshot({ path: test.info().outputPath('sin-mirar.png') })
+    google.caido = false
+    await page.goto(e.url)
 
     // Y de vuelta en el iPhone, con el botón del inicio
     await iphone.goto('http://localhost:4199/')

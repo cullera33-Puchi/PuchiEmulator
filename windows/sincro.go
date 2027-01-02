@@ -81,6 +81,21 @@ func elUltimo(d, empieza string) string {
 	return r
 }
 
+// siguienteNombre: siempre detrás del último, aunque la hora haya vuelto atrás (un viaje, el cambio de octubre, una consola recién
+// estrenada con la hora de otro sitio)
+func siguienteNombre(d, empieza string, t time.Time) string {
+	n := empieza + t.Format(formaFecha) + ".zip"
+	u := elUltimo(d, empieza)
+	if u < n {
+		return n
+	}
+	x, err := time.Parse(formaFecha, strings.TrimSuffix(strings.TrimPrefix(u, empieza), ".zip"))
+	if err != nil {
+		return n
+	}
+	return empieza + x.Add(time.Second).Format(formaFecha) + ".zip"
+}
+
 func clave(j *Juego) string { return j.Sistema + ":" + j.ID }
 
 // conocer apunta los juegos de la biblioteca del iPhone, sin perder lo que ya se sabía de ellos
@@ -123,6 +138,14 @@ func sitioDe(j *Juego) string {
 func (p *Programa) repartir(ind *Indice) {
 	va := map[string]*Juego{}
 	con := map[string]int{}
+	// RetroArch guarda con el nombre del fichero y no por el código del disco: el mismo juego en otro formato tiene su tarjeta
+	psx := deSistema(p.es, p.c, "psx")
+	sitioDe := func(j *Juego) string {
+		if j.Sistema == "psx" && psx != nil && psx.Clave == "retroarch" {
+			return "psx:" + strings.ToLower(j.Base)
+		}
+		return sitioDe(j)
+	}
 	for i := range ind.Juegos {
 		j := &ind.Juegos[i]
 		s := sitioDe(j)
@@ -422,7 +445,7 @@ func (p *Programa) llevar(procesos Procesos) (int, bool, error) {
 	if err != nil {
 		return 0, false, err
 	}
-	if err := escribir(filepath.Join(d, deWindows+ahora.Format(formaFecha)+".zip"), b); err != nil {
+	if err := escribir(filepath.Join(d, siguienteNombre(d, deWindows, ahora)), b); err != nil {
 		return 0, false, fmt.Errorf("No se pudo dejar el fichero en iCloud: %v", err)
 	}
 	p.e.Enviado, p.e.FechaEnviado = firma, ahora.UnixMilli()

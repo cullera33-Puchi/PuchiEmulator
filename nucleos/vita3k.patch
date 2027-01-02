@@ -350,10 +350,18 @@ index 68a0d36e..10d00c92 100644
          data.resize(H264DecoderState::buffer_size(
              { { static_cast<uint32_t>(video_context->width), static_cast<uint32_t>(video_context->height) } }));
 diff --git a/vita3k/cpu/include/cpu/common.h b/vita3k/cpu/include/cpu/common.h
-index 805032d9..de35c440 100644
+index 805032d9..f443b48d 100644
 --- a/vita3k/cpu/include/cpu/common.h
 +++ b/vita3k/cpu/include/cpu/common.h
-@@ -50,6 +50,10 @@ struct GuestExit {
+@@ -20,6 +20,7 @@
+ #include <cpu/arm.h>
+ #include <fmt/format.h>
+ #include <mem/util.h> // Address.
++#include <util/types.h>
+ 
+ #include <array>
+ #include <bit>
+@@ -50,6 +51,10 @@ struct GuestExit {
          stopped,
          // Guest code fetched from memory it may not run
          fault,
@@ -364,36 +372,49 @@ index 805032d9..de35c440 100644
      };
      Kind kind;
      uint32_t value = 0;
-@@ -58,6 +62,18 @@ struct GuestExit {
-     bool debugger_stop = false;
+@@ -67,6 +72,19 @@ struct CallResult {
+     bool in_s0 = false;
  };
  
 +#ifdef __EMSCRIPTEN__
-+// How an import called from inside CPUState::run() ended
-+enum class InlineImport : uint8_t {
-+    // Done, and the thread may go on
-+    done,
-+    // Done, and the executor has to look at the thread before more guest code runs
-+    leave,
-+    // Not done: it could wait, so it goes the usual way
-+    refused,
++struct EmuEnvState;
++
++// An import that run() calls itself, without leaving the guest code
++struct ShortImport {
++    uint32_t nid = 0;
++    // Null for the ones that go the usual way
++    CallResult (*fn)(EmuEnvState &emuenv, CPUState &cpu, SceUID thread_id) = nullptr;
++    // Takes the lightweight mutex in r0, and waits if another thread has it
++    bool locks = false;
 +};
 +#endif
 +
- // An import's result, which the kernel writes to the registers when the call returns to guest code
- struct CallResult {
-     // r0 to r3, of which count are written
+ struct CPUContext {
+     std::array<uint32_t, arm::CORE_REG_COUNT> cpu_registers{};
+     std::array<float, arm::EXT_REG_WORDS> fpu_registers{};
 diff --git a/vita3k/cpu/include/cpu/impl/dynarmic_cpu.h b/vita3k/cpu/include/cpu/impl/dynarmic_cpu.h
-index 1822d2ef..8cb0fcaa 100644
+index 1822d2ef..e1601ad0 100644
 --- a/vita3k/cpu/include/cpu/impl/dynarmic_cpu.h
 +++ b/vita3k/cpu/include/cpu/impl/dynarmic_cpu.h
-@@ -34,6 +34,19 @@ class DynarmicCPU : public CPUState {
+@@ -34,6 +34,31 @@ class DynarmicCPU : public CPUState {
      std::shared_ptr<ArmDynarmicCP15> cp15;
  
      bool log_mem = false;
 +#ifdef __EMSCRIPTEN__
 +    int stretch_left = 0;
 +    int stretch_start = 0;
++
++    // Where the last runs that used up their instructions ended, without imports since
++    struct RunEnd {
++        std::array<uint32_t, 16> regs;
++        std::array<uint32_t, 64> ext_regs;
++        uint32_t cpsr;
++        bool operator==(const RunEnd &) const = default;
++    };
++    std::array<RunEnd, 4> run_ends;
++    unsigned run_end_count = 0;
++    bool spinning = false;
++    void look_for_spin();
 +
 +    // The instructions left are spent: moves the clock
 +    void spend(int more);
@@ -407,24 +428,55 @@ index 1822d2ef..8cb0fcaa 100644
      bool log_code = false;
      bool cpu_opt;
  
+@@ -46,8 +71,10 @@ public:
+     void request_stop() override;
+     void clear_exclusive() override;
+ 
++#ifndef __EMSCRIPTEN__
+     uint32_t get_reg(uint8_t idx) override;
+     void set_reg(uint8_t idx, uint32_t val) override;
++#endif
+ 
+     uint32_t get_cpsr() override;
+     void set_cpsr(uint32_t val) override;
 diff --git a/vita3k/cpu/include/cpu/state.h b/vita3k/cpu/include/cpu/state.h
-index 3173480e..31d0e73f 100644
+index 3173480e..d718f7b7 100644
 --- a/vita3k/cpu/include/cpu/state.h
 +++ b/vita3k/cpu/include/cpu/state.h
-@@ -46,6 +46,13 @@ struct CPUState {
+@@ -46,6 +46,17 @@ struct CPUState {
  
      virtual ~CPUState() = default;
  
 +#ifdef __EMSCRIPTEN__
-+    // Runs an import from inside run(), without leaving the guest code, as the executor does for
-+    // GuestExit::Kind::import
-+    InlineImport (*run_import)(void *owner, uint32_t nid) = nullptr;
++    // For the imports run() calls itself. The app's, and what it has for a NID
++    static inline EmuEnvState *import_env = nullptr;
++    static inline ShortImport (*find_import)(uint32_t nid) = nullptr;
++    // The ThreadState: whether the mutex in r0 is free for it, and whether its guest code may go on
++    // after the call
 +    void *import_owner = nullptr;
++    bool (*import_may_lock)(void *owner) = nullptr;
++    bool (*import_goes_on)(void *owner) = nullptr;
 +#endif
 +
      enum class RunMode : uint8_t {
          run,
          // One instruction, for the debugger
+@@ -83,8 +94,15 @@ struct CPUState {
+     // has no run or is parked, or is waiting for a read. A thread that stopped before may run
+     // again, so that alone isn't enough.
+     // TODO: the gdb stub doesn't take the mutex for them yet.
++#ifdef __EMSCRIPTEN__
++    // An import reads its arguments with them, tens of thousands of times per frame
++    uint32_t *core_regs = nullptr;
++    uint32_t get_reg(uint8_t idx) { return core_regs[idx]; }
++    void set_reg(uint8_t idx, uint32_t val) { core_regs[idx] = val; }
++#else
+     virtual uint32_t get_reg(uint8_t idx) = 0;
+     virtual void set_reg(uint8_t idx, uint32_t val) = 0;
++#endif
+ 
+     virtual uint32_t get_cpsr() = 0;
+     virtual void set_cpsr(uint32_t val) = 0;
 diff --git a/vita3k/cpu/src/cpu.cpp b/vita3k/cpu/src/cpu.cpp
 index a8b473a9..97ada882 100644
 --- a/vita3k/cpu/src/cpu.cpp
@@ -444,10 +496,19 @@ index a8b473a9..97ada882 100644
      current_cpu_state = state;
  }
 diff --git a/vita3k/cpu/src/dynarmic_cpu.cpp b/vita3k/cpu/src/dynarmic_cpu.cpp
-index 5b456799..a0e023a0 100644
+index 5b456799..d5328819 100644
 --- a/vita3k/cpu/src/dynarmic_cpu.cpp
 +++ b/vita3k/cpu/src/dynarmic_cpu.cpp
-@@ -96,14 +96,26 @@ public:
+@@ -27,6 +27,8 @@
+ #include <dynarmic/interface/A32/coprocessor.h>
+ #include <dynarmic/interface/exclusive_monitor.h>
+ 
++#include <algorithm>
++#include <array>
+ #include <bit>
+ #include <memory>
+ #include <optional>
+@@ -96,14 +98,30 @@ public:
  
  static constexpr bool LOG_INVALID_ACCESS = false;
  
@@ -467,6 +528,10 @@ index 5b456799..a0e023a0 100644
 +static constexpr Dynarmic::HaltReason HALT_IMPORT_DONE = Dynarmic::HaltReason::UserDefined5;
 +// A thread that only makes kernel calls also uses up its stretch
 +static constexpr int STRETCH = 50000, KERNEL_CALL = 300;
++// A stretch goes in runs. One that ends with the registers of an earlier one is a loop that waits for
++// another thread: the rest of the stretch would change nothing, so it passes without running.
++static constexpr int RUN = 8000, SPIN_RUN = 600;
++unsigned puchi_vueltas_de_espera = 0;
 +#endif
  
  class ArmDynarmicCallback : public Dynarmic::A32::UserCallbacks {
@@ -474,7 +539,7 @@ index 5b456799..a0e023a0 100644
      DynarmicCPU &cpu;
  
  public:
-@@ -293,7 +305,9 @@ public:
+@@ -293,7 +311,9 @@ public:
      }
  };
  
@@ -484,7 +549,7 @@ index 5b456799..a0e023a0 100644
  
  std::unique_ptr<Dynarmic::A32::Jit> DynarmicCPU::make_jit() {
      Dynarmic::A32::UserConfig config{};
-@@ -304,9 +318,14 @@ std::unique_ptr<Dynarmic::A32::Jit> DynarmicCPU::make_jit() {
+@@ -304,9 +324,14 @@ std::unique_ptr<Dynarmic::A32::Jit> DynarmicCPU::make_jit() {
          config.absolute_offset_page_table = true;
      } else if (!log_mem && cpu_opt) {
          config.fastmem_pointer = std::bit_cast<uintptr_t>(mem.memory.get());
@@ -499,7 +564,14 @@ index 5b456799..a0e023a0 100644
      config.coprocessors[arm::CP15] = cp15;
      config.processor_id = processor_id;
      config.optimizations = cpu_opt ? Dynarmic::all_safe_optimizations : Dynarmic::no_optimizations;
-@@ -325,6 +344,49 @@ DynarmicCPU::DynarmicCPU(MemState &mem, SceUID thread_id, std::size_t processor_
+@@ -321,10 +346,72 @@ DynarmicCPU::DynarmicCPU(MemState &mem, SceUID thread_id, std::size_t processor_
+     , cp15(std::make_shared<ArmDynarmicCP15>())
+     , cpu_opt(cpu_opt) {
+     jit = make_jit();
++#ifdef __EMSCRIPTEN__
++    core_regs = jit->Regs().data();
++#endif
+ }
  
  DynarmicCPU::~DynarmicCPU() = default;
  
@@ -511,27 +583,43 @@ index 5b456799..a0e023a0 100644
 +    stretch_start = puchi_presupuesto = 0;
 +}
 +
++void DynarmicCPU::look_for_spin() {
++    RunEnd end{ jit->Regs(), jit->ExtRegs(), jit->Cpsr() };
++    const unsigned known = std::min<unsigned>(run_end_count, run_ends.size());
++    spinning = std::find(run_ends.begin(), run_ends.begin() + known, end) != run_ends.begin() + known;
++    if (!spinning)
++        run_ends[run_end_count++ % run_ends.size()] = end;
++}
++
 +// An import that doesn't wait, called from the translated code (the PC is after its SVC). The clock
 +// moves as with any other import, and the stretch ends here if this one uses it up.
 +bool DynarmicCPU::import_inside() {
++    // By NID, which is read each time: a module can be unloaded and another one take its place
++    static std::array<ShortImport, 1024> seen;
 +    const uint32_t nid = *Ptr<uint32_t>(get_pc() + arm::ARM_INSTRUCTION_SIZE).get(mem);
-+    spend(KERNEL_CALL);
-+    switch (run_import ? run_import(import_owner, nid) : InlineImport::refused) {
-+    case InlineImport::refused:
++    ShortImport &import = seen[(nid ^ nid >> 10) % seen.size()];
++    if (import.nid != nid) [[unlikely]]
++        import = find_import ? find_import(nid) : ShortImport{ .nid = nid };
++    if (!import.fn || !import_owner || (import.locks && !import_may_lock(import_owner))) [[unlikely]] {
 +        // run() counts the call
-+        stretch_left += KERNEL_CALL;
-+        pv_gastar(-KERNEL_CALL);
-+        stretch_start = puchi_presupuesto = 0;
++        spend(0);
 +        jit->HaltExecution(HALT_IMPORT);
 +        return false;
-+    case InlineImport::leave:
++    }
++    spend(KERNEL_CALL);
++    // As the executor does for GuestExit::Kind::import
++    const CallResult result = import.fn(*import_env, *this, thread_id);
++    if (result.in_s0)
++        jit->ExtRegs()[0] = result.regs[0];
++    for (uint32_t i = 0; !result.in_s0 && i < result.count; i++)
++        core_regs[i] = result.regs[i];
++    jit->ClearExclusiveState();
++    if (!import_goes_on(import_owner)) [[unlikely]] {
 +        stretch_start = puchi_presupuesto = 0;
 +        jit->HaltExecution(HALT_IMPORT_DONE);
 +        return false;
-+    case InlineImport::done:
-+        break;
 +    }
-+    stretch_start = puchi_presupuesto = std::max(stretch_left, 0);
++    stretch_start = puchi_presupuesto = std::clamp(stretch_left, 0, RUN);
 +    return true;
 +}
 +
@@ -549,7 +637,7 @@ index 5b456799..a0e023a0 100644
  GuestExit DynarmicCPU::run(RunMode mode) {
      const bool step = mode == RunMode::single_step;
      Dynarmic::HaltReason reason;
-@@ -332,9 +394,22 @@ GuestExit DynarmicCPU::run(RunMode mode) {
+@@ -332,9 +419,35 @@ GuestExit DynarmicCPU::run(RunMode mode) {
          reason = jit->Step();
      } else {
          // Run until the JIT stops for something other than a step or a cache invalidation
@@ -560,9 +648,22 @@ index 5b456799..a0e023a0 100644
 +                stretch_left = STRETCH;
 +                pv_ceder();
 +            }
-+            stretch_start = puchi_presupuesto = stretch_left;
++            const int run = std::min(stretch_left, spinning ? SPIN_RUN : RUN);
++            const unsigned imports = puchi_medidas_arm.directas;
++            stretch_start = puchi_presupuesto = run;
 +            reason = jit->Run();
 +            spend(Dynarmic::Has(reason, HALT_IMPORT) ? KERNEL_CALL : 0);
++            if (reason != Dynarmic::HaltReason::Presupuesto || puchi_medidas_arm.directas != imports) {
++                run_end_count = 0;
++                spinning = false;
++            } else {
++                look_for_spin();
++                if (spinning && stretch_left > 0) {
++                    puchi_vueltas_de_espera++;
++                    pv_gastar(stretch_left);
++                    stretch_left = 0;
++                }
++            }
 +        } while (!Dynarmic::Has(reason, ~(Dynarmic::HaltReason::Step | Dynarmic::HaltReason::CacheInvalidation | Dynarmic::HaltReason::Presupuesto)));
 +#else
          do {
@@ -572,7 +673,7 @@ index 5b456799..a0e023a0 100644
      }
      // The NID is the word after the SVC. A stepped SVC reports the debugger stop with it.
      // A fault comes first, since the code up to an import ran on with the access left out
-@@ -342,6 +417,10 @@ GuestExit DynarmicCPU::run(RunMode mode) {
+@@ -342,6 +455,10 @@ GuestExit DynarmicCPU::run(RunMode mode) {
          return { GuestExit::Kind::fault };
      if (Dynarmic::Has(reason, HALT_IMPORT))
          return { GuestExit::Kind::import, *Ptr<uint32_t>(get_pc() + arm::ARM_INSTRUCTION_SIZE).get(mem), step };
@@ -583,7 +684,7 @@ index 5b456799..a0e023a0 100644
      // A run that halted stopped at the return address, and a step never returns
      if (!step && Dynarmic::Has(reason, HALT_RETURN))
          return { GuestExit::Kind::returned, get_reg(0) };
-@@ -351,7 +430,11 @@ GuestExit DynarmicCPU::run(RunMode mode) {
+@@ -351,7 +468,11 @@ GuestExit DynarmicCPU::run(RunMode mode) {
  }
  
  void DynarmicCPU::clear_exclusive() {
@@ -595,7 +696,41 @@ index 5b456799..a0e023a0 100644
  }
  
  void DynarmicCPU::set_log_code(bool log) {
-@@ -390,6 +473,24 @@ void DynarmicCPU::set_cpsr(uint32_t val) {
+@@ -360,6 +481,9 @@ void DynarmicCPU::set_log_code(bool log) {
+ 
+     log_code = log;
+     jit = make_jit();
++#ifdef __EMSCRIPTEN__
++    core_regs = jit->Regs().data();
++#endif
+ }
+ 
+ void DynarmicCPU::set_log_mem(bool log) {
+@@ -368,6 +492,9 @@ void DynarmicCPU::set_log_mem(bool log) {
+ 
+     log_mem = log;
+     jit = make_jit();
++#ifdef __EMSCRIPTEN__
++    core_regs = jit->Regs().data();
++#endif
+ }
+ 
+ bool DynarmicCPU::get_log_mem() {
+@@ -378,6 +505,7 @@ void DynarmicCPU::request_stop() {
+     jit->HaltExecution(HALT_STOP);
+ }
+ 
++#ifndef __EMSCRIPTEN__
+ uint32_t DynarmicCPU::get_reg(uint8_t idx) {
+     return jit->Regs()[idx];
+ }
+@@ -385,11 +513,30 @@ uint32_t DynarmicCPU::get_reg(uint8_t idx) {
+ void DynarmicCPU::set_reg(uint8_t idx, uint32_t val) {
+     jit->Regs()[idx] = val;
+ }
++#endif
+ 
+ void DynarmicCPU::set_cpsr(uint32_t val) {
      jit->SetCpsr(val);
  }
  
@@ -620,7 +755,7 @@ index 5b456799..a0e023a0 100644
  uint32_t DynarmicCPU::get_tpidruro() {
      return cp15->tpidruro;
  }
-@@ -405,6 +506,7 @@ uint32_t DynarmicCPU::get_tpidrurw() {
+@@ -405,6 +552,7 @@ uint32_t DynarmicCPU::get_tpidrurw() {
  void DynarmicCPU::set_tpidrurw(uint32_t val) {
      cp15->tpidrurw = val;
  }
@@ -628,7 +763,7 @@ index 5b456799..a0e023a0 100644
  
  uint32_t DynarmicCPU::get_cpsr() {
      return jit->Cpsr();
-@@ -424,7 +526,7 @@ CPUContext DynarmicCPU::get_context() {
+@@ -424,7 +572,7 @@ CPUContext DynarmicCPU::get_context() {
      ctx.fpu_registers = std::bit_cast<std::array<float, 64>>(jit->ExtRegs());
      ctx.fpscr = jit->Fpscr();
      ctx.cpsr = jit->Cpsr();
@@ -637,7 +772,7 @@ index 5b456799..a0e023a0 100644
      return ctx;
  }
  
-@@ -433,7 +535,7 @@ void DynarmicCPU::set_context(const CPUContext &ctx) {
+@@ -433,7 +581,7 @@ void DynarmicCPU::set_context(const CPUContext &ctx) {
      jit->ExtRegs() = std::bit_cast<std::array<uint32_t, 64>>(ctx.fpu_registers);
      jit->SetCpsr(ctx.cpsr);
      jit->SetFpscr(ctx.fpscr);
@@ -690,6 +825,21 @@ index 8bc368ed..0747ad21 100644
      bool is_frag_color_used() const {
          return (program_flags & SCE_GXM_PROGRAM_FLAG_FRAGCOLOR_USED);
      }
+diff --git a/vita3k/interface.cpp b/vita3k/interface.cpp
+index 58685136..f9a5e0df 100644
+--- a/vita3k/interface.cpp
++++ b/vita3k/interface.cpp
+@@ -546,6 +546,10 @@ static void load_cheats(EmuEnvState &emuenv, const SceKernelModuleInfo &module_i
+ }
+ 
+ static ExitCode load_app_impl(SceUID &main_module_id, EmuEnvState &emuenv, const AppLaunchRequest &launch_request) {
++#ifdef __EMSCRIPTEN__
++    CPUState::import_env = &emuenv;
++    CPUState::find_import = find_short_import;
++#endif
+     const auto call_import = [&emuenv](CPUState &cpu, uint32_t nid, SceUID thread_id) {
+         return ::call_import(emuenv, cpu, nid, thread_id);
+     };
 diff --git a/vita3k/io/src/io.cpp b/vita3k/io/src/io.cpp
 index e0160d8d..bf4651c2 100644
 --- a/vita3k/io/src/io.cpp
@@ -733,26 +883,94 @@ index 44389fef..34fc6135 100644
  enum class PhyMemPart {
      Game,
 diff --git a/vita3k/kernel/include/kernel/thread/thread_state.h b/vita3k/kernel/include/kernel/thread/thread_state.h
-index 9a9d3278..0cad7342 100644
+index 9a9d3278..a390e3d2 100644
 --- a/vita3k/kernel/include/kernel/thread/thread_state.h
 +++ b/vita3k/kernel/include/kernel/thread/thread_state.h
-@@ -293,6 +293,11 @@ private:
+@@ -293,6 +293,12 @@ private:
          remove,
      };
  
 +#ifdef __EMSCRIPTEN__
 +    // Runs an import that guest code calls, from inside CPUState::run()
-+    InlineImport run_import(uint32_t nid);
++    bool may_lock_now() const;
++    bool goes_on_after_import();
 +#endif
 +
      // The private methods are called with thread_mutex held, unless they say otherwise
      void update_status(ThreadStatus status);
      // Marks the thread deleted, takes its UID out of the object table, so no guest call finds it, and
 diff --git a/vita3k/kernel/src/load_self.cpp b/vita3k/kernel/src/load_self.cpp
-index 8b80ad76..9c1396cf 100644
+index 8b80ad76..d6008518 100644
 --- a/vita3k/kernel/src/load_self.cpp
 +++ b/vita3k/kernel/src/load_self.cpp
-@@ -231,8 +231,26 @@ static void link_stub(KernelState &kernel, MemState &mem, uint32_t nid, FuncBind
+@@ -37,11 +37,13 @@
+ #include <self.h>
+ 
+ #include <algorithm>
++#include <array>
+ #include <cassert>
+ #include <cstring>
+ #include <fstream>
+ #include <iomanip>
+ #include <iostream>
++#include <optional>
+ 
+ static constexpr uint32_t NID_MODULE_STOP = 0x79F8E492;
+ static constexpr uint32_t NID_MODULE_EXIT = 0x913482A9;
+@@ -175,13 +177,51 @@ static void unload_var_imports(const ImportEntry &import, KernelState &kernel, c
+     }
+ }
+ 
++#ifdef __EMSCRIPTEN__
++// Functions of SceGxm that only read a value, as in the console: the game runs these instructions, which the
++// translator puts inline, and not a call to the host. Persona 4 Golden makes up to 24000 of these calls per
++// frame, and each one counted as a kernel call in the clock. The offsets are checked in SceGxm.cpp.
++static std::optional<std::array<uint32_t, 3>> guest_getter(uint32_t nid) {
++    constexpr uint32_t LDR_R0_R0 = 0xE5900000, LDRB_R0_R0 = 0xE5D00000, AND_R0_R0 = 0xE2000000, LSR_R0_R0 = 0xE1A00020, LSL_R0_R0 = 0xE1A00000, BX_LR = 0xE12FFF1E;
++    constexpr uint32_t DEFAULT_UNIFORM_COUNT = 100;
++    switch (nid) {
++    case 0xDBA8D061: // sceGxmProgramParameterGetArraySize
++        return { { LDR_R0_R0 | 8, BX_LR } };
++    case 0x5C79D59A: // sceGxmProgramParameterGetResourceIndex
++        return { { LDR_R0_R0 | 12, BX_LR } };
++    case 0xBD2998D1: // sceGxmProgramParameterGetComponentCount
++        return { { LDRB_R0_R0 | 5, AND_R0_R0 | 15, BX_LR } };
++    case 0x7B9023C3: // sceGxmProgramParameterGetType
++        return { { LDRB_R0_R0 | 4, LSR_R0_R0 | 4 << 7, BX_LR } };
++    case 0xBE5A68EF: // sceGxmPrecomputedVertexStateGetDefaultUniformBuffer
++        return { { LDR_R0_R0 | 12, LDR_R0_R0, BX_LR } };
++    case 0xCECB584A: // sceGxmPrecomputedFragmentStateGetDefaultUniformBuffer
++        return { { LDR_R0_R0 | 12, LDR_R0_R0, BX_LR } };
++    case 0x8FA3F9C3: // sceGxmProgramGetDefaultUniformBufferSize
++        return { { LDR_R0_R0 | DEFAULT_UNIFORM_COUNT, LSL_R0_R0 | 2 << 7, BX_LR } };
++    default:
++        return std::nullopt;
++    }
++}
++#endif
++
+ // A stub that no library is linked to calls the HLE function of its NID
+-static bool is_unlinked(const uint32_t *stub) {
++static bool is_unlinked(const uint32_t *stub, uint32_t nid) {
++#ifdef __EMSCRIPTEN__
++    if (const auto getter = guest_getter(nid); getter && std::equal(getter->begin(), getter->end(), stub))
++        return true;
++#endif
+     return stub[0] == arm::ARM_SVC && stub[1] == arm::ARM_MOV_PC_LR;
+ }
+ 
+ // Points an import stub at a function, or at the HLE function of its NID for address 0
+ static void write_stub(uint32_t *stub, uint32_t nid, Address address) {
++#ifdef __EMSCRIPTEN__
++    if (const auto getter = guest_getter(nid); getter && !address) {
++        std::copy(getter->begin(), getter->end(), stub);
++        return;
++    }
++#endif
+     if (!address) {
+         stub[0] = arm::ARM_SVC; // Call our interrupt hook.
+         stub[1] = arm::ARM_MOV_PC_LR; // Return to the caller.
+@@ -231,8 +271,26 @@ static void link_stub(KernelState &kernel, MemState &mem, uint32_t nid, FuncBind
  
  // Gives each function stub the HLE form until the start links it, and relocates the uses of the
  // stubs' addresses
@@ -779,7 +997,16 @@ index 8b80ad76..9c1396cf 100644
          const uint32_t nid = import.func_nids[i];
          const Ptr<uint32_t> entry = import.func_entries[i];
  
-@@ -603,7 +621,7 @@ SceUID load_self(KernelState &kernel, MemState &mem, const void *self, const std
+@@ -411,7 +469,7 @@ static void link_unlinked_imports(KernelState &kernel, MemState &mem, const Expo
+         for (auto it = range.first; it != range.second; ++it) {
+             FuncBindingInfo &import = it->second;
+             uint32_t *const stub = Ptr<uint32_t>(import.entry_address).get(mem);
+-            if (import.library_nid != entry.library_nid || import.version > entry.version || !is_unlinked(stub) || !same_name(mem, import.library_name, entry.library_name))
++            if (import.library_nid != entry.library_nid || import.version > entry.version || !is_unlinked(stub, nids[i]) || !same_name(mem, import.library_name, entry.library_name))
+                 continue;
+             import.library = &library;
+             write_stub(stub, nids[i], entries[i].address());
+@@ -603,7 +661,7 @@ SceUID load_self(KernelState &kernel, MemState &mem, const void *self, const std
          }
  
          if (self_path == "app0:sce_module/steroid.suprx") {
@@ -808,7 +1035,7 @@ index 8dd69763..d16786f0 100644
      return partitions;
  }();
 diff --git a/vita3k/kernel/src/thread.cpp b/vita3k/kernel/src/thread.cpp
-index 2f59925d..47814f0b 100644
+index 2f59925d..a27e84d7 100644
 --- a/vita3k/kernel/src/thread.cpp
 +++ b/vita3k/kernel/src/thread.cpp
 @@ -138,7 +138,33 @@ ThreadState::ThreadState(SceUID id, KernelState &kernel, MemState &mem, CPUState
@@ -817,29 +1044,29 @@ index 2f59925d..47814f0b 100644
      uid = id;
 +#ifdef __EMSCRIPTEN__
 +    this->cpu->import_owner = this;
-+    this->cpu->run_import = [](void *owner, uint32_t nid) { return static_cast<ThreadState *>(owner)->run_import(nid); };
++    this->cpu->import_may_lock = [](void *owner) { return static_cast<const ThreadState *>(owner)->may_lock_now(); };
++    this->cpu->import_goes_on = [](void *owner) { return static_cast<ThreadState *>(owner)->goes_on_after_import(); };
 +#endif
 +}
 +
 +#ifdef __EMSCRIPTEN__
-+InlineImport ThreadState::run_import(uint32_t nid) {
-+    // The locks of a lightweight mutex, which wait only if another thread has it
-+    constexpr uint32_t LOCKS[] = { 0x46E7BE7B, 0xA7819967, 0x3148C6B6, 0x6F9C4CC1 };
-+    if (std::ranges::contains(LOCKS, nid)) {
-+        const Ptr<const SceKernelLwMutexWork> work(cpu->get_reg(0));
-+        if (work.address() % 8 || !is_valid_addr_len(mem, work.address(), sizeof(SceKernelLwMutexWork)))
-+            return InlineImport::refused;
-+        if (const SceUInt32 owner = work.get(mem)->owner; owner != 0 && owner != static_cast<SceUInt32>(id))
-+            return InlineImport::refused;
++bool ThreadState::may_lock_now() const {
++    // It waits only if another thread has it
++    const Ptr<const SceKernelLwMutexWork> work(cpu->get_reg(0));
++    if (work.address() % 8 || !is_valid_addr_len(mem, work.address(), sizeof(SceKernelLwMutexWork)))
++        return false;
++    const SceUInt32 owner = work.get(mem)->owner;
++    return owner == 0 || owner == static_cast<SceUInt32>(id);
++}
++
++bool ThreadState::goes_on_after_import() {
++    // As in run_guest. All threads share one host thread, which doesn't change here, so the mutex isn't needed
++    if (cpu->abort_pending.load(std::memory_order_relaxed)) {
++        if (const std::optional<Address> fault = cpu->take_abort())
++            dispatch_abort(*fault);
 +    }
-+    // As in run_guest
-+    cpu->write_call_result(kernel.call_import(*cpu, nid, id));
-+    cpu->clear_exclusive();
-+    if (const std::optional<Address> fault = cpu->take_abort())
-+        dispatch_abort(*fault);
-+    const std::lock_guard<std::mutex> lock(thread_mutex);
 +    stopped_after_kernel_call = true;
-+    return status == ThreadStatus::running && !exiting() && !run_start_callback && !step_requested && !held() ? InlineImport::done : InlineImport::leave;
++    return status == ThreadStatus::running && !exiting() && !run_start_callback && !step_requested && !held();
  }
 +#endif
  
@@ -955,6 +1182,22 @@ index 47a7e63a..d402300c 100644
              const auto out = *Ptr<T>(currentVaList).get(mem);
              currentVaList += sizeof(T);
              return out;
+diff --git a/vita3k/modules/SceGxm/SceGxm.cpp b/vita3k/modules/SceGxm/SceGxm.cpp
+index 327b8373..abcbc8fc 100644
+--- a/vita3k/modules/SceGxm/SceGxm.cpp
++++ b/vita3k/modules/SceGxm/SceGxm.cpp
+@@ -4095,6 +4095,11 @@ EXPORT(Ptr<SceGxmProgramParameter>, _sceGxmProgramFindParameterBySemantic, Ptr<c
+     return CALL_EXPORT(sceGxmProgramFindParameterBySemantic, program_ptr, semantic, index);
+ }
+ 
++// What guest_getter (load_self.cpp) reads from the guest's code
++static_assert(offsetof(SceGxmProgramParameter, array_size) == 8 && offsetof(SceGxmProgramParameter, resource_index) == 12 && offsetof(SceGxmProgramParameter, semantic) == 6);
++static_assert(offsetof(SceGxmPrecomputedVertexState, uniform_buffers) == 12 && offsetof(SceGxmPrecomputedFragmentState, uniform_buffers) == 12);
++static_assert(offsetof(SceGxmProgram, default_uniform_buffer_count) == 100 && SCE_GXM_DEFAULT_UNIFORM_BUFFER_CONTAINER_INDEX == 0 && sizeof(UniformBuffer) == 4);
++
+ EXPORT(uint32_t, sceGxmProgramGetDefaultUniformBufferSize, const SceGxmProgram *program) {
+     TRACY_FUNC(sceGxmProgramGetDefaultUniformBufferSize, program);
+     return program->default_uniform_buffer_count * sizeof(Ptr<const void>);
 diff --git a/vita3k/modules/SceLibc/SceLibc.cpp b/vita3k/modules/SceLibc/SceLibc.cpp
 index bc20d7e6..4b1bb6bd 100644
 --- a/vita3k/modules/SceLibc/SceLibc.cpp
@@ -2188,10 +2431,10 @@ index c8be0d4b..a24fe8fe 100644
  LIBRARY(SceSharedFb)
  LIBRARY(SceSysmem)
 diff --git a/vita3k/modules/include/modules/module_parent.h b/vita3k/modules/include/modules/module_parent.h
-index 265ae25a..71122032 100644
+index 265ae25a..17f0ba46 100644
 --- a/vita3k/modules/include/modules/module_parent.h
 +++ b/vita3k/modules/include/modules/module_parent.h
-@@ -31,6 +31,11 @@ struct KernelState;
+@@ -31,6 +31,13 @@ struct KernelState;
  void init_libraries(EmuEnvState &emuenv);
  void init_exported_vars(EmuEnvState &emuenv);
  CallResult call_import(EmuEnvState &emuenv, CPUState &cpu, uint32_t nid, SceUID thread_id);
@@ -2199,15 +2442,17 @@ index 265ae25a..71122032 100644
 +// Whether an import is short and doesn't wait, so translated code may call it directly. With a
 +// deferred context, some of GXM call the game for memory, which works from there too
 +bool is_short_import(uint32_t nid);
++// The same, as CPUState::run() wants it
++ShortImport find_short_import(uint32_t nid);
 +#endif
  
  // Returns true if the NID has an HLE (C++) implementation in nids.inc.
  // Used to determine if an LLE export should be overridden with HLE dispatch.
 diff --git a/vita3k/modules/module_parent.cpp b/vita3k/modules/module_parent.cpp
-index c647b324..dde3f6ad 100644
+index c647b324..bc485ce8 100644
 --- a/vita3k/modules/module_parent.cpp
 +++ b/vita3k/modules/module_parent.cpp
-@@ -174,6 +174,33 @@ CallResult call_import(EmuEnvState &emuenv, CPUState &cpu, uint32_t nid, SceUID
+@@ -174,6 +174,38 @@ CallResult call_import(EmuEnvState &emuenv, CPUState &cpu, uint32_t nid, SceUID
      return { .regs = { 0 }, .count = 1 };
  }
  
@@ -2236,12 +2481,17 @@ index c647b324..dde3f6ad 100644
 +bool is_short_import(uint32_t nid) {
 +    return resolve_import(nid) && is_short_import_name(import_name(nid));
 +}
++
++ShortImport find_short_import(uint32_t nid) {
++    const std::string_view name = import_name(nid);
++    return { .nid = nid, .fn = is_short_import(nid) ? *resolve_import(nid) : nullptr, .locks = name.starts_with("sceKernelLockLwMutex") };
++}
 +#endif
 +
  struct SceKernelBootimageModules {
      Ptr<const char> path;
      Ptr<const void> data;
-@@ -530,6 +557,19 @@ static bool is_skipped(uint8_t index) {
+@@ -530,6 +562,19 @@ static bool is_skipped(uint8_t index) {
      return module.flags & (SYSMODULE_MODULE_DEVELOPMENT | SYSMODULE_MODULE_DIPSW_D4 | SYSMODULE_MODULE_DIPSW_C2);
  }
  
@@ -2261,7 +2511,7 @@ index c647b324..dde3f6ad 100644
  // Loads and starts the modules of an id that aren't loaded yet. A failure keeps the modules loaded
  // so far and a later load goes on from the module that failed. result gets the start status of the
  // last module started.
-@@ -547,7 +587,7 @@ static SceInt32 load_sysmodule_id(EmuEnvState &emuenv, const SysmoduleId &id, Sy
+@@ -547,7 +592,7 @@ static SceInt32 load_sysmodule_id(EmuEnvState &emuenv, const SysmoduleId &id, Sy
          SysmoduleRecord &record = emuenv.kernel.sysmodules.records[index];
          if (record.count) {
              record.count++;

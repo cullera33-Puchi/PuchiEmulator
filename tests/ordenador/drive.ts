@@ -16,6 +16,8 @@ interface Fichero {
 export class DriveFalso {
   ficheros: Fichero[] = []
   permisos = 0
+  /** Sin conexión con Google */
+  caido = false
   private n = 0
   private subidas = new Map<string, { id?: string; ficha: Partial<Fichero> }>()
 
@@ -32,6 +34,7 @@ export class DriveFalso {
       return r.fulfill({ contentType: n.endsWith('.js') ? 'text/javascript' : n.endsWith('.css') ? 'text/css' : 'text/html', body: readFileSync(`public/${n}`) })
     })
     await c.route('https://www.googleapis.com/**', async (r) => {
+      if (this.caido) return r.abort()
       const p = r.request()
       const u = new URL(p.url())
       const cabeceras = { 'Access-Control-Allow-Origin': '*', 'Access-Control-Allow-Headers': '*', 'Access-Control-Allow-Methods': '*', 'Access-Control-Expose-Headers': '*' }

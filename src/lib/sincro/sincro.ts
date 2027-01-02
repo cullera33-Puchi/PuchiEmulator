@@ -55,6 +55,8 @@ const DIAS_ATRASADA = 14
 export function atrasadas(juegos: Juego[], fechas: Map<string, number>, sesiones: SesionJuego[], ahora: number): Atrasada[] {
   const porJuego = new Map<string, { ms: number; ultima: number }>()
   for (const s of sesiones) {
+    // Lo jugado en el otro aparato ya viene en su partida
+    if (s.deFuera) continue
     // Solo se sabe cuánto se ha jugado en la sesión, no en qué momentos: como mucho, lo que ha pasado desde que se guardó
     const ms = Math.min(s.ms, s.fin - (fechas.get(s.juegoId) ?? 0))
     if (ms <= 0) continue
@@ -179,8 +181,8 @@ export function juegoDe(p: JuegoSincro, juegos: Juego[]): Juego | undefined {
   )
 }
 
-/** Abre el fichero que ha elegido el usuario y mira qué pasaría con cada juego, sin cambiar nada */
-export async function abrirPaquete(b: Uint8Array): Promise<PaqueteAbierto> {
+/** Abre un paquete y mira qué pasaría con cada juego, sin cambiar nada. `aMano`, el fichero lo ha elegido el usuario */
+export async function abrirPaquete(b: Uint8Array, aMano = false): Promise<PaqueteAbierto> {
   const { indice, partidas, biblioteca } = leerPaquete(b)
   // Antes que las partidas: puede traer juegos nuevos. Solo suma, y de cada cosa manda lo más nuevo, así que no hay nada que preguntar
   const traido = biblioteca && (await importarCopia(new Blob([biblioteca as BlobPart]), undefined, true, undefined, true))
@@ -204,10 +206,22 @@ export async function abrirPaquete(b: Uint8Array): Promise<PaqueteAbierto> {
     const contenido = p && aFicheros(juego.sistema, p, juego.serie)
     // Una partida de aquí que no se entiende también es algo que se puede perder: se pregunta
     const aqui = contenido ? { huella: huella(juego.sistema, contenido), previas: h[juego.id] ?? [] } : p && !sinPartidaPropia(juego.sistema, p, juego.serie) ? { huella: 'desconocida', previas: [] } : null
-    llegadas.push({ juego, llega, decision: decidir(llega, aqui), fechaAqui: p?.fecha })
+    // Una que ya se tuvo aquí y se borró a propósito, para empezar de cero, no vuelve sola; pedida a mano, sí (v0.232.0)
+    const borrada = !aMano && !aqui && (h[juego.id] ?? []).includes(llega.huella)
+    llegadas.push({ juego, llega, decision: borrada ? 'queda' : decidir(llega, aqui), fechaAqui: p?.fecha })
   }
   registrar('info', 'Partidas de Windows abiertas', { origen: indice.origen, ...cuentas(llegadas), sinJuego: sinJuego.length })
   return { creado: indice.creado, origen: indice.origen, llegadas, sinJuego, ...(traido ? { biblioteca: { sesiones: traido.sesiones, juegos: traido.juegos } } : {}) }
+}
+
+/** Antes de borrar la partida de un juego: que la del otro aparato, si es la misma, no la devuelva */
+export async function recordarBorrada(juego: Juego): Promise<void> {
+  const p = await leerPartida(juego.id)
+  const c = p && !sinPartidaPropia(juego.sistema, p, juego.serie) && aFicheros(juego.sistema, p, juego.serie)
+  if (!c) return
+  const h = historias()
+  h[juego.id] = conHuella(h[juego.id] ?? [], huella(juego.sistema, c))
+  guardarHistorias(h)
 }
 
 export const cuentas = (l: Llegada[]): Record<Decision, number> => {
