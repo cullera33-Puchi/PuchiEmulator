@@ -55,6 +55,9 @@ func conFirmware(e *Emulador) bool {
 }
 
 // conRpcs3: RPCS3 haciendo algo sin ventana. Con «--no-gui» no instala nada: tiene que ser «--headless», que se cierra al acabar
+// pararPkg: la cancelación del juego que se está abriendo
+var pararPkg <-chan struct{}
+
 func conRpcs3(e *Emulador, plazo time.Duration, args ...string) error {
 	o := oculto(ejecutable(e), append([]string{"--headless"}, args...)...)
 	o.Dir = e.Exe
@@ -66,6 +69,10 @@ func conRpcs3(e *Emulador, plazo time.Duration, args ...string) error {
 	select {
 	case err := <-acaba:
 		return err
+	case <-pararPkg:
+		o.Process.Kill()
+		<-acaba
+		return errParado
 	case <-time.After(plazo):
 		o.Process.Kill()
 		<-acaba
@@ -147,6 +154,9 @@ func ponerPkg(e *Emulador, ruta string) (string, error) {
 		}
 		if err := instalarPkg(e, ruta); err != nil {
 			anotar("Instalando un .pkg: %v", err)
+			if errors.Is(err, errParado) {
+				return "", err
+			}
 			return "", errors.New("El juego no se ha instalado entero. Vuelve a abrirlo para probar otra vez.")
 		}
 		if !hay(x) {
@@ -175,6 +185,9 @@ func ponerPaquetesDe(c *Config, e *Emulador, serie string) {
 		}
 		if err := conRpcs3(e, 40*time.Minute, "--installpkg", f); err != nil {
 			anotar("Actualización de PlayStation 3 sin poner: %v", err)
+			if errors.Is(err, errParado) {
+				return
+			}
 			continue
 		}
 		puestos[filepath.Base(f)] = i.Size()

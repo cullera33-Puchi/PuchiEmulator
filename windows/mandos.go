@@ -151,7 +151,7 @@ func ficherosDelMando(e *Emulador) []string {
 	case "dolphin":
 		return []string{filepath.Join(e.Datos, "Config", "GCPadNew.ini"), filepath.Join(e.Datos, "Config", "Hotkeys.ini"), filepath.Join(e.Datos, "Config", "WiimoteNew.ini")}
 	case "cemu":
-		return []string{filepath.Join(e.Datos, "controllerProfiles", "controller0.xml"), filepath.Join(e.Datos, "settings.xml")}
+		return []string{filepath.Join(e.Datos, "controllerProfiles", "controller0.xml"), filepath.Join(e.Datos, "settings.xml"), filepath.Join(e.Datos, "controllerProfiles", "controller1.xml")}
 	case "ryujinx":
 		return []string{filepath.Join(e.Datos, "Config.json")}
 	case "rpcs3":
@@ -188,11 +188,15 @@ func ponerMando(e *Emulador, b Botones, m Imagen) error {
 		return cambiarIni(f[0], "InputSources", si, "true")
 	case "dolphin":
 		pad, teclas := mandoDolphin(b)
+		if m.Wii {
+			// Lo que manda la página no lleva la Z ni la A en su sitio: para los juegos de Wii que admiten el mando de GameCube, el de siempre
+			pad = mandoGc
+		}
 		if err := escribir(f[0], []byte(m.mando.dolphin(pad))); err != nil {
 			return err
 		}
 		if m.Wii {
-			if err := escribir(f[2], []byte(m.mando.dolphin(mandoWii()))); err != nil {
+			if err := escribir(f[2], []byte(m.mando.dolphin(m.mando.wiimote(m.MandoWii)))); err != nil {
 				return err
 			}
 		}
@@ -223,6 +227,11 @@ func ponerMando(e *Emulador, b Botones, m Imagen) error {
 				cambiar(func(m *Marcha) {
 					m.Avisos = append(m.Avisos, "No se ha podido subir la resolución: hace falta Internet la primera vez.")
 				})
+			}
+		}
+		if m.MandoWii == wiiReal || m.MandoWii == wiiRealNun {
+			if err := escribir(f[2], []byte(wiimoteCemu(m.MandoWii == wiiRealNun))); err != nil {
+				return err
 			}
 		}
 		return escribir(f[0], []byte(m.mando.cemu(b)))

@@ -2,7 +2,7 @@
  * La app dentro del programa de Windows (v0.222.0, `windows/`): la misma biblioteca, pero los juegos se abren en los emuladores del
  * ordenador. Aquí solo se habla con el programa, que es quien toca los ficheros.
  */
-import { leerAjustes } from './ajustes'
+import { cambiarAjustes, leerAjustes } from './ajustes'
 import { guardarJuego, guardarSesionJuego, leerJuego, leerTrucos, listarSesiones, ponerUltimaVez } from './almacen'
 import { codigoParaDolphin } from './codigosProgramas'
 import { importarCopia, prepararBiblioteca } from './copias'
@@ -34,11 +34,17 @@ export interface Marcha {
   fechaAlli?: number
   fechaAqui?: number
   avisos?: string[]
+  /** Se ha tocado otro mando de Xbox, que aquí se llama igual que el del juego */
+  otroMando?: boolean
+  /** Ya se le ha pedido que se cierre */
+  cerrando?: boolean
   /** El error es de no haber podido mirar Google Drive */
   sinMirar?: boolean
 }
 export interface EstadoPrograma {
   marcha: Marcha | null
+  /** Por qué no se pudo poner la versión nueva la última vez */
+  sinActualizar?: string
   jugadas: SesionJuego[]
   que: string
 }
@@ -76,6 +82,8 @@ export interface EmuladorPuesto {
 }
 export type SitioOrdenador = 'aqui' | 'icloud'
 
+export type MandoWii = 'clasico' | 'nunchuk' | 'horizontal' | 'real' | 'real-nunchuk'
+
 /** Lo elegido para un juego en el ordenador. Lo que no esté, como tenga el emulador */
 export interface ImagenOrdenador {
   escala?: 1 | 2 | 3 | 4
@@ -87,6 +95,8 @@ export interface ImagenOrdenador {
   emulador?: 'eden'
   /** Con su pack de texturas en HD */
   texturas?: boolean
+  /** Con qué se juega en la Wii y, el de verdad, también en la Wii U (v0.233.0) */
+  mandoWii?: MandoWii
 }
 
 const CLAVE = 'puchi-clave'
@@ -114,6 +124,12 @@ async function pedirCrudo(que: string, cuerpo?: BodyInit): Promise<Response> {
 const pedir = async <T>(que: string, cuerpo: unknown = {}): Promise<T> => (await pedirCrudo(`app-api/${que}`, JSON.stringify(cuerpo))).json() as Promise<T>
 /** Lo que ya hacía PuchiSincro */
 export const pedirSincro = async <T>(que: string, cuerpo: unknown = {}): Promise<T> => (await pedirCrudo(`api/${que}`, JSON.stringify(cuerpo))).json() as Promise<T>
+
+/** Sobre lo que haya en ese momento: mientras se pone un pack se puede haber cambiado otra cosa */
+export function ponerImagen(id: string, c: Partial<ImagenOrdenador>): void {
+  const todas = leerAjustes().imagenOrdenador
+  cambiarAjustes({ imagenOrdenador: { ...todas, [id]: { ...todas?.[id], ...c } } })
+}
 
 const paraElPrograma = (j: Juego) => ({ id: j.id, nombre: j.nombre, sistema: j.sistema, fichero: j.nombreFichero, tam: j.tam, ...(j.copiaNube?.fichero ? { copia: j.copiaNube.fichero } : {}), ...(j.serie ? { serie: j.serie } : {}) })
 
@@ -155,8 +171,12 @@ export interface Recomendado {
   imagen: ImagenOrdenador
   aprendido: { escala: number; grafica?: number; porHora?: number; portatil?: boolean; cambio?: 'sube' | 'baja' }
   activos: boolean
+  /** Wii: el mando con el que se empieza en ese juego */
+  mandoWii?: MandoWii
 }
 export const recomendadoPara = (j: Juego) => pedir<Recomendado>('recomendado', { juego: paraElPrograma(j) })
+/** Busca un mando de la Wii con el botón rojo pulsado, hasta medio minuto. «mirar»: solo dice si hay alguno conectado */
+export const emparejarMandoWii = (solo?: 'mirar' | 'olvidar') => pedir<{ bluetooth: boolean; emparejados: number; conectados: number; recordados: number }>('mando-wii', { clave: solo ?? '' })
 export const olvidarAprendido = (j: Juego) => pedir('olvidar-aprendido', { juego: paraElPrograma(j) })
 export const ponerRecomendados = (que: 'imagen' | 'sin-imagen' | 'pantalla' | 'sin-pantalla') => pedir('recomendados', { clave: que })
 

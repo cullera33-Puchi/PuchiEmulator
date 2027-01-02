@@ -4,7 +4,7 @@
  * los datos del que está marcado.
  */
 import { useState } from 'react'
-import { Star } from 'lucide-react'
+import { LibraryBig, Star } from 'lucide-react'
 import { BotonLargo } from '../componentes/BotonLargo'
 import { DibujoConsola } from '../componentes/Consolas'
 import { NubeJuego } from '../componentes/NubeJuego'
@@ -29,9 +29,11 @@ export interface InicioMandoProps {
   alOpciones: (j: Juego) => void
   alAbrirConsola: (c: Consola) => void
   alOpcionesConsola: (c: Consola) => void
+  /** Los de todas las consolas, con sus filtros y las listas (v0.233.0) */
+  alAbrirTodas: () => void
 }
 
-export function InicioMando({ recientes, consolas, foto, cuantos, tiempoDe, alJugar, alOpciones, alAbrirConsola, alOpcionesConsola }: InicioMandoProps) {
+export function InicioMando({ recientes, consolas, foto, cuantos, tiempoDe, alJugar, alOpciones, alAbrirConsola, alOpcionesConsola, alAbrirTodas }: InicioMandoProps) {
   const [marcado, setMarcado] = useState<string | null>(null)
   const actual = (recientes.find((r) => r.juego.id === marcado) ?? recientes[0])?.juego
   const ms = actual ? tiempoDe(actual.id) : 0
@@ -97,6 +99,14 @@ export function InicioMando({ recientes, consolas, foto, cuantos, tiempoDe, alJu
             </BotonLargo>
           )
         })}
+        {consolas.conJuegos.length > 1 && (
+          <button className="consola-mando" data-ayuda="Abrir" aria-label="Todos los juegos" onClick={alAbrirTodas}>
+            <span className="dibujo grid place-items-center text-zinc-400">
+              <LibraryBig size={40} strokeWidth={1.5} aria-hidden />
+            </span>
+            <span className="relative w-full truncate texto-12 font-semibold">Todos</span>
+          </button>
+        )}
       </div>
     </>
   )

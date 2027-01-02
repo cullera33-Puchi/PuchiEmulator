@@ -24,7 +24,7 @@ export const useHorizontal = (): boolean =>
   )
 
 /** Con un mando de los que se enganchan, o jugando en la tele, salvo que el usuario la haya quitado */
-export const quiereVistaMando = (a: Pick<Ajustes, 'mandoFisico' | 'tele'>): boolean => a.mandoFisico?.vista !== false && (EN_ORDENADOR || modeloDe(a.mandoFisico?.modelo).acoplado || !!a.tele?.activo)
+export const quiereVistaMando = (a: Pick<Ajustes, 'mandoFisico' | 'tele'>): boolean => EN_ORDENADOR || (a.mandoFisico?.vista !== false && (modeloDe(a.mandoFisico?.modelo).acoplado || !!a.tele?.activo))
 
 export function useVistaMando(): boolean {
   const a = useAjustes()

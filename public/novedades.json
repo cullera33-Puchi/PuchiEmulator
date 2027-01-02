@@ -1,5 +1,16 @@
 [
   {
+    "version": "0.233.0",
+    "fecha": "02/01/2027",
+    "cambios": [
+      "«¿A qué juego ahora?» mira toda tu biblioteca: con un rato, juegos cortos; y los que solo estás probando ya no cuentan.",
+      "Si borras un estado o guardas encima de uno, lo recuperas durante siete días en las opciones del juego.",
+      "Los «Ratos sueltos» del año pasado se pueden seguir en el nuevo.",
+      "En el ordenador: el mando de la Wii de verdad, «Todos los juegos» en el inicio y todo con el mando, sin ventanas de Windows.",
+      "Revisión a fondo de las partidas entre el iPhone y el ordenador: más protegidas si se va la luz o el reloj va mal."
+    ]
+  },
+  {
     "version": "0.232.0",
     "fecha": "02/01/2027",
     "cambios": [

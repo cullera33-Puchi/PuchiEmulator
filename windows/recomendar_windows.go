@@ -3,6 +3,7 @@ package main
 import (
 	"runtime"
 	"strings"
+	"sync"
 	"time"
 	"unsafe"
 
@@ -143,7 +144,11 @@ type sinVolverEnergia struct {
 }
 
 func ponerRendimiento() {
-	lee, pon := dPow.NewProc("PowerGetEffectiveOverlayScheme"), dPow.NewProc("PowerSetActiveOverlayScheme")
+	lee, pon := dPow.NewProc("PowerGetActualOverlayScheme"), dPow.NewProc("PowerSetActiveOverlayScheme")
+	if lee.Find() != nil {
+		// El que manda ahora, que con el ahorro de energía no es el elegido
+		lee = dPow.NewProc("PowerGetEffectiveOverlayScheme")
+	}
 	if lee.Find() != nil || pon.Find() != nil {
 		return
 	}
@@ -160,7 +165,19 @@ func ponerRendimiento() {
 	}
 }
 
+// esperaEnergia: uno solo a la vez
+var esperaEnergia struct {
+	sync.Mutex
+	t *time.Timer
+}
+
 func volverRendimiento() {
+	esperaEnergia.Lock()
+	defer esperaEnergia.Unlock()
+	if esperaEnergia.t != nil {
+		esperaEnergia.t.Stop()
+		esperaEnergia.t = nil
+	}
 	var x sinVolverEnergia
 	b, err := leerSiHay(propio(energiaSinVolver))
 	if err != nil || b == nil {
@@ -168,8 +185,16 @@ func volverRendimiento() {
 	}
 	leerJSON(energiaSinVolver, &x)
 	if x.Enchufada != situacion().Enchufada {
-		// Se ha desenchufado, o al revés: cuando vuelva a estar como entonces
-		time.AfterFunc(time.Minute, volverRendimiento)
+		// Se ha desenchufado, o al revés: cuando vuelva a estar como entonces y no se esté jugando a otra cosa
+		esperaEnergia.t = time.AfterFunc(time.Minute, func() {
+			if jugando() {
+				esperaEnergia.Lock()
+				esperaEnergia.t = time.AfterFunc(time.Minute, volverRendimiento)
+				esperaEnergia.Unlock()
+				return
+			}
+			volverRendimiento()
+		})
 		return
 	}
 	pon := dPow.NewProc("PowerSetActiveOverlayScheme")

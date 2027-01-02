@@ -4,6 +4,7 @@
 package main
 
 import (
+	"fmt"
 	"io"
 	"os"
 	"os/exec"
@@ -72,8 +73,19 @@ func quedarse(ruta string, si bool) error {
 
 func espacioLibre(string) int64 { return 0 }
 
+// buscarMandosWii: en las pruebas, lo que diga un fichero: «bluetooth emparejados conectados»
+func buscarMandosWii(que string) (m MandosWii) {
+	b, _ := os.ReadFile(filepath.Join(carpetaPropia(), "mandos-wii-prueba.txt"))
+	fmt.Sscan(string(b), &m.Bluetooth, &m.Emparejados, &m.Conectados, &m.Recordados)
+	if que == "olvidar" {
+		m.Recordados = 0
+	}
+	return m
+}
+
 func abrirVentanaApp(url string) error { return abrirVentana(url) }
 
+func quitarSdlViejas()                       {}
 func quitarPuchiSincro()                     {}
 func ponerEnergia(que string) error          { anotar("Energía: %s", que); return nil }
 func esAlly() bool                           { return false }

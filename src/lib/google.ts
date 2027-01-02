@@ -70,15 +70,17 @@ export function desconectar(): void {
   for (const k of [SESION, PEDIDO, VUELTA]) localStorage.removeItem(k)
 }
 
-function direccion(modo: 'ventana' | 'misma' | 'ordenador'): string {
+function direccion(modo: 'ventana' | 'misma' | 'ordenador', solo = false): string {
   const estado = `${modo}.${[...crypto.getRandomValues(new Uint8Array(16))].map((b) => b.toString(16).padStart(2, '0')).join('')}`
   localStorage.setItem(PEDIDO, estado)
   localStorage.removeItem(VUELTA)
   const cuenta = cuentaGoogle()
-  return `https://accounts.google.com/o/oauth2/v2/auth?${new URLSearchParams({ client_id: CLIENTE, redirect_uri: VUELTA_A, response_type: 'token', scope: PERMISO, state: estado, ...(cuenta ? { login_hint: cuenta } : {}) })}`
+  return `https://accounts.google.com/o/oauth2/v2/auth?${new URLSearchParams({ client_id: CLIENTE, redirect_uri: VUELTA_A, response_type: 'token', scope: PERMISO, state: estado, ...(cuenta ? { login_hint: cuenta } : {}), ...(solo ? { prompt: 'none' } : {}) })}`
 }
 
-const MOTIVOS: Record<string, string> = { access_denied: 'No has dado permiso a la app en Google. Vuelve a intentarlo y acepta.' }
+// Con «prompt=none» Google contesta al momento, sin enseñar nada: o da el permiso o dice que hace falta el usuario (v0.233.0)
+const ENTRA = 'Google pide que entres otra vez con tu cuenta: toca «Sincronizar ahora».'
+const MOTIVOS: Record<string, string> = { interaction_required: ENTRA, login_required: ENTRA, consent_required: ENTRA, account_selection_required: ENTRA, access_denied: 'No has dado permiso a la app en Google. Vuelve a intentarlo y acepta.' }
 
 /** Lo que ha dejado `conectar.html`, si es la respuesta a lo que se ha pedido. null, si aún no hay nada */
 export function recogerPermiso(): string | null {
@@ -113,7 +115,7 @@ export const dejarDeEsperar = () => cerrarVentana?.()
 export function pedirPermiso({ ordenador = false, solo = false } = {}): Promise<string> {
   const vale = permisoVigente()
   if (vale) return Promise.resolve(vale)
-  const v = window.open(direccion(ordenador ? 'ordenador' : 'ventana'), 'puchiemulator-google', 'popup,width=520,height=680')
+  const v = window.open(direccion(ordenador ? 'ordenador' : 'ventana', solo), 'puchiemulator-google', 'popup,width=520,height=680')
   if (!v) {
     const e = new ErrorGoogle('No se ha podido abrir la ventana de Google.')
     e.enLaMisma = true

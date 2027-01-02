@@ -162,7 +162,21 @@ func (s *servidor) accionApp(que string, cuerpo []byte) (res any, err error) {
 		pararJuego()
 		return hecho, nil
 	case "marcha":
-		return map[string]any{"marcha": marcha(), "jugadas": jugadas(), "que": s.que.Load()}, nil
+		m := marcha()
+		if m != nil && m.Fase == "jugando" {
+			u := ultimoXinput()
+			delJuego.Lock()
+			m.Cerrando = delJuego.cerrando && delJuego.queriendo
+			m.OtroMando = delJuego.xinput >= 0 && u >= 0 && u != delJuego.xinput
+			delJuego.Unlock()
+		}
+		r := map[string]any{"marcha": m, "jugadas": jugadas(), "que": s.que.Load()}
+		if f := filepath.Join(carpetaPropia(), sinActualizar); hay(f) {
+			b, _ := os.ReadFile(f)
+			os.Remove(f)
+			r["sinActualizar"] = string(b)
+		}
+		return r, nil
 	case "apuntadas":
 		return hecho, jugadasApuntadas(q.Inicios)
 	case "disco":
@@ -271,6 +285,8 @@ func (s *servidor) accionApp(que string, cuerpo []byte) (res any, err error) {
 		}
 		time.AfterFunc(time.Second, s.acabar)
 		return hecho, nil
+	case "mando-wii":
+		return emparejarWii(q.Clave)
 	case "ver-carpeta":
 		return verCarpeta(q.Ruta)
 	}

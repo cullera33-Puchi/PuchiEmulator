@@ -3,9 +3,10 @@
  * según la orientación). El menú pausa el juego; al pasar la app a segundo plano también se pausa y
  * se guarda todo.
  */
-import { BatteryMedium, LocateFixed, BedDouble, BookOpen, Check, ChevronRight, Disc, RotateCw, Wind, FastForward, Pencil, FolderOpen, Gamepad2, Menu, Monitor, Moon, NotebookPen, Palette, Play, Rewind, RotateCcw, Save, Upload, Volume1, Volume2, VolumeX, X, ScrollText, Sparkles, Camera, Share, FileCode, Gauge, Turtle, ArrowUpDown, Trash2, Tv } from 'lucide-react'
+import { BatteryMedium, History, LocateFixed, BedDouble, BookOpen, Check, ChevronRight, Disc, RotateCw, Wind, FastForward, Pencil, FolderOpen, Gamepad2, Menu, Monitor, Moon, NotebookPen, Palette, Play, Rewind, RotateCcw, Save, Upload, Volume1, Volume2, VolumeX, X, ScrollText, Sparkles, Camera, Share, FileCode, Gauge, Turtle, ArrowUpDown, Trash2, Tv } from 'lucide-react'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { BorrarEstados, elegibles } from '../componentes/BorrarEstados'
+import { EstadosBorrados } from '../componentes/EstadosBorrados'
 import { CapturaEstado } from '../componentes/CapturaEstado'
 import { Mando } from '../componentes/Mando'
 import { Hoja, Interruptor, Segmentado, useInterfaz } from '../componentes/Interfaz'
@@ -25,7 +26,7 @@ import { ANCHO_PANORAMICO, OPCION_PANORAMICO_GC, opcionesPanoramicoN64, panorami
 import { conMejora, OPCION_MEJORA, siempreSuave, textoImagenReal, valorMejora } from '../lib/mejora'
 import { apartarAutos } from '../lib/apartar'
 import { esDeNew3ds, OPCION_NEW3DS } from '../lib/consola3ds'
-import { hayEstado, leerEstado, modificarJuego, leerBiosDc, leerBiosPsx, leerBiosSaturn, leerJuego, leerTrucos, RANURAS_USUARIO, renombrarEstado, resumenEstados, type Ranura, type ResumenEstado } from '../lib/almacen'
+import { contarPapelera, hayEstado, leerEstado, modificarJuego, leerBiosDc, leerBiosPsx, leerBiosSaturn, leerJuego, leerTrucos, RANURAS_USUARIO, renombrarEstado, resumenEstados, type Ranura, type ResumenEstado } from '../lib/almacen'
 import { cuando, plural, tamano } from '../lib/formato'
 import { capturaDibujo } from '../lib/capturaPsx'
 import { compartirFichero, compartirFicheros, enZip, partirZip, prepararEstadosPorPartes, sellarFecha } from '../lib/copias'
@@ -176,6 +177,9 @@ export function Juego({ id, reanudar, cargar, alSalir }: Props) {
   const [estados, setEstados] = useState<ResumenEstado[] | null>(null)
   const [verEstados, setVerEstados] = useState(false)
   const [borrandoEstados, setBorrandoEstados] = useState(false)
+  // La papelera de estados (v0.233.0)
+  const [borrados, setBorrados] = useState(0)
+  const [viendoBorrados, setViendoBorrados] = useState(false)
   const [velocidad, setVelocidad] = useState<Velocidad>(1)
   const [rebobinando, setRebobinando] = useState(false)
   const [hayRapido, setHayRapido] = useState(false)
@@ -862,11 +866,15 @@ export function Juego({ id, reanudar, cargar, alSalir }: Props) {
     } else avisar('No se ha podido cambiar de disco')
   }
 
-  const cargarListaEstados = async () => setEstados(await resumenEstados(id))
+  const cargarListaEstados = async () => {
+    setEstados(await resumenEstados(id))
+    setBorrados(await contarPapelera(id))
+  }
 
   const abrirEstados = () => {
     setVerEstados(true)
     setBorrandoEstados(false)
+    setViendoBorrados(false)
     void cargarListaEstados()
   }
 
@@ -2101,8 +2109,17 @@ export function Juego({ id, reanudar, cargar, alSalir }: Props) {
         </div>
       </Hoja>
 
-      <Hoja oscura abierta={menu && verEstados} alCerrar={() => setVerEstados(false)} titulo={borrandoEstados ? 'Borrar estados' : 'Estados guardados'}>
-        {borrandoEstados ? (
+      <Hoja oscura abierta={menu && verEstados} alCerrar={() => setVerEstados(false)} titulo={viendoBorrados ? 'Borrados hace poco' : borrandoEstados ? 'Borrar estados' : 'Estados guardados'}>
+        {viendoBorrados ? (
+          <EstadosBorrados
+            id={id}
+            alCambiar={async () => {
+              await cargarListaEstados()
+              setHayRapido(await hayEstado(id, 'rapida'))
+            }}
+            alTerminar={() => setViendoBorrados(false)}
+          />
+        ) : borrandoEstados ? (
           <BorrarEstados
             estados={elegibles(estados ?? [])}
             alCambiar={async () => {
@@ -2146,6 +2163,16 @@ export function Juego({ id, reanudar, cargar, alSalir }: Props) {
           <div className="lista mt-4">
             <button className="fila text-red-600 dark:text-red-500" onClick={() => setBorrandoEstados(true)}>
               <Trash2 size={20} /> Borrar estados…
+            </button>
+          </div>
+        )}
+        {borrados > 0 && (
+          <div className="lista mt-4">
+            <button className="fila" onClick={() => setViendoBorrados(true)}>
+              <History size={20} className="text-acento dark:text-acento-oscuro" />
+              <span className="flex-1">Borrados hace poco</span>
+              <span className="texto-15 text-zinc-500">{borrados}</span>
+              <ChevronRight size={18} className="text-zinc-400" />
             </button>
           </div>
         )}

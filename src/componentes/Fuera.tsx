@@ -3,6 +3,7 @@
  * plataformas, para tener el registro completo. Se añaden uno a uno o pegando una lista (los de otros años, que a veces
  * vienen sin plataforma), y cada uno tiene su ficha. Los terminados y los abandonados salen en el diario, con los de la app.
  */
+import { EN_ORDENADOR } from '../lib/ordenador'
 import { ChevronRight } from 'lucide-react'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { guardarNota, leerCritica, leerNota, listarNotas, ponerFuera, type DatosCritica, type EntradaDiario, type EstadoFuera, type Juego, type JuegoFuera } from '../lib/almacen'
@@ -70,7 +71,7 @@ function SelectorPlataforma({ valor, alCambiar, etiqueta = 'Plataforma', vacio =
       <optgroup label="Otras">
         {!conocida && <option>{valor}</option>}
         {opciones(PLATAFORMAS_FUERA.slice(PLATAFORMAS_HABITUALES.length))}
-        <option value={OTRA}>Escribir otra…</option>
+        <option value={OTRA} data-sin-mando>Escribir otra…</option>
       </optgroup>
       <optgroup label="Las de la app, en su consola">{opciones(PLATAFORMAS_APP)}</optgroup>
     </select>
@@ -412,10 +413,14 @@ function PegarLista({ juegos, fuera, diario, alCambiar, alCerrar, alAcabar }: { 
     <div className="pb-2">
       <div className="lista">
         <textarea aria-label="Lista de juegos" className="block w-full resize-none bg-transparent px-4 py-3 font-mono texto-13 outline-none" rows={7} placeholder={`${EJEMPLO}\nHades | PC | terminado | 9,5 | 2021 | 60 | -`} autoCapitalize="off" autoCorrect="off" spellCheck={false} value={pegado} onChange={(e) => setPegado(e.target.value)} />
-        <div className="separador" />
-        <button className="fila text-acento dark:text-acento-oscuro" onClick={() => selector.current?.click()}>
-          Elegir un fichero de texto
-        </button>
+        {!EN_ORDENADOR && (
+          <>
+            <div className="separador" />
+            <button className="fila text-acento dark:text-acento-oscuro" onClick={() => selector.current?.click()}>
+              Elegir un fichero de texto
+            </button>
+          </>
+        )}
       </div>
       <input
         ref={selector}

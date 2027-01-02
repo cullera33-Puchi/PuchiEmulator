@@ -3,7 +3,7 @@ import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { zlibSync } from 'fflate'
 import { beforeEach, describe, expect, it } from 'vitest'
 import { desempaquetarTarjeta, empaquetarTarjeta } from '../../emulador/tarjetaCarpeta'
-import { _reiniciarConexion, borrarSoloPartida, guardarEstado, guardarJuego, guardarPartida, guardarSesionJuego, importarSesiones, leerEstado, listarSesiones, leerPartida, type Juego } from '../almacen'
+import { _reiniciarConexion, borrarSoloPartida, resumenEstados, guardarEstado, guardarJuego, guardarPartida, guardarSesionJuego, importarSesiones, leerEstado, listarSesiones, leerPartida, type Juego } from '../almacen'
 import type { Sistema } from '../sistemas'
 import { aFicheros, deFicheros, huella, type FicheroPartida } from './formas'
 import { conHuella, decidir, hacerPaquete, leerPaquete, rutaSegura, type PartidaSincro } from './paquete'
@@ -391,5 +391,61 @@ describe('jugado después de guardar dentro del juego', () => {
     const p = (await prepararLlevar())!
     expect(p.atrasadas.map((a) => [a.juego.id, a.ms])).toEqual([['gba-at', 30 * MIN]])
     expect(p.sinEntender).toEqual(['Rota'])
+  })
+})
+
+describe('lo que encontró la revisión de la v0.233.0', () => {
+  beforeEach(
+    () =>
+      new Promise<void>((resolver) => {
+        localStorage.clear()
+        _reiniciarConexion()
+        const p = indexedDB.deleteDatabase('puchiemulator')
+        p.onsuccess = p.onerror = p.onblocked = () => resolver()
+      }),
+  )
+  const id = 'a'.repeat(40)
+  const unBin = (t: string): FicheroPartida[] => [{ ruta: 'partida.bin', datos: t8(t) }]
+  const deWindows = (sistema: Sistema, contenido: FicheroPartida[], previas: string[], fecha: number, mas = {}): PartidaSincro => ({ id, nombre: 'Uno', sistema, base: 'Uno', fecha, huella: huella(sistema, contenido), previas, contenido, ...mas })
+
+  it('elegir la de aquí se sube aunque la lista de huellas esté llena', async () => {
+    await guardarJuego(juego(id, 'gba', 'Uno'))
+    await guardarPartida({ id, datos: buf(t8('la de aqui')), fecha: 1000 })
+    localStorage.setItem('puchiemulator-sincro', JSON.stringify({ [id]: Array.from({ length: 40 }, (_, i) => `v${i}`) }))
+    const antes = await prepararLlevar()
+    const a = await abrirPaquete(hacerPaquete('windows', [deWindows('gba', unBin('la de Windows'), ['otra'], 5)], 5))
+    await traerPartidas([], a.llegadas)
+    expect((await prepararLlevar())!.firma).not.toBe(antes!.firma)
+  })
+
+  it('una tarjeta vaciada desde el juego no pregunta cada vez', async () => {
+    await guardarJuego(juego(id, 'ps2', 'Uno', { serie: 'SLES-12345' }))
+    const llena = empaquetarTarjeta([{ ruta: 'mc0' }, { ruta: 'mc0/BESLES-12345' }, { ruta: 'mc0/BESLES-12345/D', datos: new Uint8Array([1, 2]) }])!
+    await guardarPartida({ id, datos: buf(llena), fecha: 1000 })
+    const suya = leerPaquete(new Uint8Array(await (await prepararLlevar())!.fichero.arrayBuffer())).partidas[0]
+    await guardarPartida({ id, datos: buf(empaquetarTarjeta([{ ruta: 'mc0' }], true)!), fecha: 2000 })
+    // Es la que ya tenía y ha borrado: no vuelve sola. Una nueva de allí, sí
+    expect((await abrirPaquete(hacerPaquete('windows', [suya], 5))).llegadas[0].decision).toBe('queda')
+    const nueva = [{ ruta: 'BESLES-12345/D', datos: new Uint8Array([3]) }]
+    expect((await abrirPaquete(hacerPaquete('windows', [deWindows('ps2', nueva, [suya.huella], 5, { serie: 'SLES-12345' })], 5))).llegadas[0].decision).toBe('entra')
+    expect((await prepararLlevar())?.sinEntender ?? []).toEqual([])
+    // Una que se corta a mitad no es una vacía
+    await guardarPartida({ id, datos: buf(llena.slice(0, -1)), fecha: 3000 })
+    expect((await abrirPaquete(hacerPaquete('windows', [deWindows('ps2', nueva, ['x'], 5, { serie: 'SLES-12345' })], 5))).llegadas[0].decision).toBe('choque')
+  })
+
+  it('con la hora de Windows adelantada, lo jugado aquí después se aparta antes de cambiar la partida', async () => {
+    const [ahora, H] = [Date.now(), 3_600_000]
+    await guardarJuego(juego(id, 'gba', 'Uno'))
+    const a = await abrirPaquete(hacerPaquete('windows', [deWindows('gba', unBin('primera'), [], ahora + 2 * H)], 5))
+    await traerPartidas(a.llegadas)
+    expect((await leerPartida(id))!.fecha).toBeLessThanOrEqual(Date.now())
+    await guardarPartida({ ...(await leerPartida(id))!, fecha: ahora - 2 * H })
+    await guardarEstado({ id, ranura: 'auto', datos: buf(t8('hora y media')), fecha: ahora })
+    await importarSesiones([{ juegoId: id, nombre: 'Uno', sistema: 'gba', inicio: ahora - 1.5 * H, fin: ahora, ms: 1.5 * H }])
+    const b = await abrirPaquete(hacerPaquete('windows', [deWindows('gba', unBin('segunda'), [huella('gba', unBin('primera'))], ahora + 3 * H)], 5))
+    const r = await traerPartidas(b.llegadas)
+    expect([r.puestas, r.apartados]).toEqual([1, ['Uno']])
+    expect((await resumenEstados(id)).map((e) => e.ranura)).toEqual(['1'])
   })
 })

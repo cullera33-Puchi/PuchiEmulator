@@ -3,7 +3,7 @@ import { beforeEach, describe, expect, it } from 'vitest'
 import { _reiniciarConexion, guardarJuego, leerNota, listarFuera, listarPlan, ponerFuera, ponerPlan, type DatosCritica, type Juego, type JuegoFuera, type JuegoPlan } from './almacen'
 import { importarCopia, prepararCopia } from './copias'
 import { cambiarEstado } from './diario'
-import { anadirAlPlan, apuntarFuera, cambiarASuelto, crearParaPlan, guardarDeFuera, guardarDelPlan, terminarDelPlan } from './enElPlan'
+import { anadirAlPlan, apuntarFuera, cambiarASuelto, crearParaPlan, guardarDeFuera, guardarDelPlan, seguirConRatos, terminarDelPlan } from './enElPlan'
 import type { SesionJuego } from './estadisticas'
 import { conHorasPuestas, horasDelMes } from './fuera'
 import { pasarALaApp, pendientesEnLaApp } from './pendientes'
@@ -376,6 +376,35 @@ describe('lo que se guarda', () => {
     expect(await ver(ahora)).toEqual([[0, 150]])
     await guardarDeFuera(conHorasPuestas((await listarFuera())[0], 152, dia(2027, 3, 25)), dia(2027, 3, 25))
     expect(await ver(dia(2027, 3, 25))).toEqual([[2, 152]])
+  })
+
+  it('seguir con los ratos sueltos del año anterior: cada año, con sus horas (v0.233.0)', async () => {
+    const ahora = dia(2028, 1, 10)
+    const b: JuegoFuera = { id: id('b'), nombre: 'B', estado: 'jugando', horas: 30, antesDelMes: { mes: '2028-01', horas: 28 }, anadido: 1, cambiado: 1 }
+    await ponerFuera([b])
+    await guardarJuego(juego('a'))
+    // A, de la app; B, de fuera, con 20 h al ponerlo; C ya no está en ningún sitio; D es del plan y no de ratos sueltos
+    const eran = [p('a', { suelto: true }), p('b', { suelto: true, sistema: undefined, llevaba: 20 }), p('c', { suelto: true }), p('d')]
+    await ponerPlan(eran)
+    const sesiones = [
+      { juegoId: id('a'), nombre: 'A', sistema: 'psx' as const, inicio: dia(2027, 5, 1), fin: dia(2027, 5, 1, 4), ms: 4 * 3_600_000 },
+      { juegoId: id('a'), nombre: 'A', sistema: 'psx' as const, inicio: dia(2028, 1, 5), fin: dia(2028, 1, 5, 1), ms: 3_600_000 },
+    ]
+    const ver = async (ano: number, t = ahora) => Object.fromEntries(ratosSueltos({ plan: await listarPlan(), ano, juegos: [juego('a')], fuera: await listarFuera(), sesiones, ahora: t }).map((x) => [x.p.nombre, x.ano]))
+    const deshacer = await seguirConRatos(2028, ahora)
+    expect(await ver(2027)).toEqual({ A: 4, B: 8, C: 0 })
+    expect(await ver(2028)).toEqual({ A: 1, B: 2 })
+    // Lo que se juega después solo suma en el año nuevo, también tras pasar por una copia
+    await ponerFuera([conHorasPuestas(b, 35, dia(2028, 3, 1))])
+    const copia = (await prepararCopia(true, 'x'))!.fichero
+    await ponerPlan([], (await listarPlan()).map((x) => x.clave))
+    await importarCopia(copia)
+    expect([(await ver(2027, dia(2028, 3, 1))).B, (await ver(2028, dia(2028, 3, 1))).B]).toEqual([8, 7])
+    // Otra vez no añade nada, y al deshacerlo queda como estaba
+    await (await seguirConRatos(2028, ahora))()
+    expect(Object.keys(await ver(2028))).toEqual(['B', 'A'])
+    await deshacer()
+    expect((await listarPlan()).sort((x, y) => x.orden - y.orden)).toEqual(eran)
   })
 
   it('de ratos sueltos al plan a mitad de mes, no va con retraso ese día (v0.218.0)', async () => {

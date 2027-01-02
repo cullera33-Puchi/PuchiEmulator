@@ -3,6 +3,7 @@
  * devuelve con la nota de Metacritic y las horas de HowLongToBeat, y se pega aquí. «A qué jugar ahora»: la biblioteca, las
  * estadísticas y las notas en un texto, que se ve entero antes de mandarlo. Nunca llevan juegos ni partidas.
  */
+import { EN_ORDENADOR } from '../lib/ordenador'
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { ChevronRight } from 'lucide-react'
 import { listarCritica, listarDiario, listarFuera, listarJuegos, listarNotas, listarSesiones, ponerCritica, type DatosCritica, type JuegoFuera } from '../lib/almacen'
@@ -104,10 +105,15 @@ function NotaYDuracion({ juegos, critica, alCambiar }: { juegos: JuegoDeLista[];
         <button className="fila text-acento disabled:opacity-40 dark:text-acento-oscuro" disabled={!juegos.length} onClick={() => void sacar.copiar(texto()).then((como) => como && registrar('info', 'Lista de juegos para el chat', { como, juegos: lista.length }))}>
           {soloLosQueFaltan ? `Copiar solo ${faltan.length === 1 ? 'el que falta' : `los ${faltan.length} que faltan`}` : 'Copiar la lista para el chat'}
         </button>
-        <div className="separador" />
-        <button className="fila text-acento disabled:opacity-40 dark:text-acento-oscuro" disabled={!juegos.length} onClick={() => void sacar.enviar(texto(), 'Juegos').then((como) => como && registrar('info', 'Lista de juegos para el chat', { como, juegos: lista.length }))}>
-          {soloLosQueFaltan ? 'Enviarlos como fichero' : 'Enviar la lista como fichero'}
-        </button>
+        {/* En el ordenador se copia: un fichero en Descargas pide ratón (v0.233.0) */}
+        {!EN_ORDENADOR && (
+          <>
+            <div className="separador" />
+            <button className="fila text-acento disabled:opacity-40 dark:text-acento-oscuro" disabled={!juegos.length} onClick={() => void sacar.enviar(texto(), 'Juegos').then((como) => como && registrar('info', 'Lista de juegos para el chat', { como, juegos: lista.length }))}>
+              {soloLosQueFaltan ? 'Enviarlos como fichero' : 'Enviar la lista como fichero'}
+            </button>
+          </>
+        )}
       </div>
       {conDatos > 0 && <p className="pie-grupo">{faltan.length ? 'Lleva solo los juegos que aún no has pasado, como los que añadas después. Para pedirlos todos otra vez, apaga «Solo los que faltan».' : 'No falta ninguno. Cuando añadas juegos, la lista llevará solo los nuevos; ahora los lleva todos.'}</p>}
       {deApp.length > 0 && (
@@ -124,10 +130,15 @@ function NotaYDuracion({ juegos, critica, alCambiar }: { juegos: JuegoDeLista[];
             <button className="fila text-acento dark:text-acento-oscuro" onClick={() => mandarTactil(sacar.copiar)}>
               {soloAlgunos ? `Copiar ${sinValorar.length === 1 ? 'el que falta' : `los ${sinValorar.length} que faltan`} por valorar` : 'Copiar la lista de controles'}
             </button>
-            <div className="separador" />
-            <button className="fila text-acento dark:text-acento-oscuro" onClick={() => mandarTactil((t) => sacar.enviar(t, 'Controles'))}>
-              Enviar la lista de controles como fichero
-            </button>
+            {/* En el ordenador se copia: un fichero en Descargas pide ratón (v0.233.0) */}
+            {!EN_ORDENADOR && (
+              <>
+                <div className="separador" />
+                <button className="fila text-acento dark:text-acento-oscuro" onClick={() => mandarTactil((t) => sacar.enviar(t, 'Controles'))}>
+                  Enviar la lista de controles como fichero
+                </button>
+              </>
+            )}
           </div>
           <p className="pie-grupo">Claude dice de 1 a 5 lo fácil que es cada juego solo con la pantalla, y en las bibliotecas podrás ver los que van bien sin mando. Los de fuera de la app no van.</p>
         </>
@@ -199,10 +210,15 @@ export function ParaRecomendar() {
         <button className="fila text-acento disabled:opacity-40 dark:text-acento-oscuro" disabled={!listo} onClick={() => void sacar.copiar(texto).then(anotar)}>
           Copiar para el chat
         </button>
-        <div className="separador" />
-        <button className="fila text-acento disabled:opacity-40 dark:text-acento-oscuro" disabled={!listo} onClick={() => void sacar.enviar(texto, 'Biblioteca').then(anotar)}>
-          Enviar o guardar como fichero
-        </button>
+        {/* En el ordenador se copia: un fichero en Descargas pide ratón (v0.233.0) */}
+        {!EN_ORDENADOR && (
+          <>
+            <div className="separador" />
+            <button className="fila text-acento disabled:opacity-40 dark:text-acento-oscuro" disabled={!listo} onClick={() => void sacar.enviar(texto, 'Biblioteca').then(anotar)}>
+              Enviar o guardar como fichero
+            </button>
+          </>
+        )}
       </div>
       <p className="pie-grupo">
         {datos && !listo

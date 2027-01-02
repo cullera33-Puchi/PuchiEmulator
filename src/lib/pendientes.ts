@@ -117,9 +117,9 @@ export async function pasarALaApp(parejas: Pareja[]): Promise<() => Promise<void
     const acabados = new Set((await listarDiario()).map((e) => e.id))
     const puestos = suyos.flatMap((p) => {
       const j = nuevoId.get(p.id)!
-      const { plataforma: _p, llevaba: _l, ...resto } = p
+      const { plataforma: _p, llevaba: _l, hasta, ...resto } = p
       // En ratos sueltos se suma todo, y `llevaba` dice cuáles son de este año (v0.218.0)
-      const horasFuera = p.otraVez && !p.suelto ? 0 : ahora.get(p.id)?.horas
+      const horasFuera = p.otraVez && !p.suelto ? 0 : (hasta ?? ahora.get(p.id)?.horas)
       const clave = clavePlan(p.ano, j.id)
       return plan.some((x) => x.clave === clave) ? [] : [{ ...resto, ...(horasFuera ? { horasFuera } : {}), ...(p.suelto && p.llevaba !== undefined ? { llevaba: p.llevaba } : {}), ...(acabados.has(j.id) ? { otraVez: true as const } : {}), clave, id: j.id, nombre: j.nombre, sistema: j.sistema, cambiado }]
     })

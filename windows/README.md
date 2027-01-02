@@ -22,6 +22,9 @@ abre los juegos en los emuladores de Windows.
   por SDL.
 - `recomendar.go`, `recomendar_windows.go`: los ajustes que pone la app en «Auto» según dónde se juega y cómo ha ido cada juego, la pantalla a 60
   y el máximo rendimiento mientras se juega. Lo aprendido, en `ajustes-aprendidos.json`.
+- `mando_wii.go`, `mando_wii_windows.go`: el mando de la Wii de verdad. Emparejarlo va en otro proceso (`PuchiEmulator.exe mando-wii`), para que el
+  Bluetooth de Windows no pueda parar el programa, y los ajustes se ponen en Dolphin (`WiimoteNew.ini`) y Cemu (`controller1.xml`). Cómo se empareja
+  (la clave es la dirección del adaptador al revés) se ha aprendido de Dolphin (GPLv2 o posterior).
 - `menu.go`: el menú encima del juego. La ventana de la app va por delante de todas solo mientras está abierto.
 - `switch.go`, `ps3.go`, `wiiu.go`, `wiiu_imagen.go`, `xbox.go`, `carpetas.go`: lo propio de cada consola.
 - `partidas_juego.go`: una copia de la partida al cerrar cada juego, y volver a una de antes.
@@ -48,6 +51,13 @@ abre los juegos en los emuladores de Windows.
   fichero que había (`antes/ficheros`). Un error al leer nunca es «no hay partida»: con `leerSiHay` y `listar`.
 - Si el emulador está abierto se pregunta justo antes de cada escritura (`seguroCerrado`); si Windows no lo dice, no se escribe.
 - Dos juegos del iPhone que en Windows son la misma partida (`sitioDe`): solo va el que se jugó el último.
+- Lo que se está cambiando se apunta antes (`AMedias`) y se acaba o se devuelve al arrancar y antes de leer ninguna partida (`acabarCambio`,
+  v0.233.0): si se va la luz a mitad, media partida no se toma por una nueva.
+- Los juegos que guardan en el mismo fichero (`sitiosDe`) van juntos, y dos consolas con el mismo fichero de RetroArch se preguntan (`Mezclada`).
+- Las fechas que salen de aquí nunca van por delante de la hora de ahora, y un fichero nuevo nunca se llama como uno que ya está (`siguienteNombre`).
+- Si la lista de lo que se sabe (`estado.json`) no se puede leer, no se escribe encima (`ilegible`).
+- Lo que se baja de Internet, solo por https, también tras una redirección, y comprobado con la suma que da GitHub. Falta firmar la lista de
+  versiones del propio programa con una clave que no esté en GitHub.
 - Cambiar los ajustes de un emulador (`Preparar`) solo cuando lo pide el usuario; la tarjeta de antes no se toca.
 - Nintendo Switch: las claves y el firmware los pone el usuario, de su consola. La app nunca los busca en internet ni los nombra con una
   dirección. El firmware de PlayStation 3, solo de la web de PlayStation. El `keys.txt` de Wii U, también del usuario.

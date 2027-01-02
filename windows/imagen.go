@@ -29,6 +29,8 @@ type Imagen struct {
 	// Wii: el juego es de Wii y lleva su mando y el idioma de la consola
 	Wii     bool `json:"-"`
 	sistema string
+	// MandoWii: con qué se juega en la Wii («clasico», «nunchuk», «horizontal» o «real») y en la Wii U («real» o «real-nunchuk»)
+	MandoWii string `json:"mandoWii,omitempty"`
 	// Texturas: con su pack en HD, si lo tiene
 	Texturas bool `json:"texturas,omitempty"`
 	// De los trucos: los ficheros que se escriben
@@ -102,6 +104,10 @@ func argsDolphin(m Imagen) []string {
 	if m.Wii {
 		// La Wii, en español y a 16:9, como estaría en casa
 		r = append(r, "-C", "SYSCONF.IPL.LNG=4", "-C", "SYSCONF.IPL.AR=True")
+		if m.MandoWii == wiiReal {
+			// Que encuentre el mando aunque se encienda con el juego ya abierto
+			r = append(r, "-C", "Dolphin.Core.WiimoteContinuousScanning=True")
+		}
 	}
 	switch m.Panoramico {
 	case "no":
@@ -213,7 +219,7 @@ func ponerJuego(e *Emulador, m Imagen, b Botones) ([]string, error) {
 	if err := volverImagen(); err != nil {
 		return nil, err
 	}
-	if err := b.valido(); err != nil {
+	if err := errors.Join(b.valido(), m.mandoWiiValido()); err != nil {
 		return nil, err
 	}
 	var cambios []cambioIni
@@ -240,6 +246,12 @@ func ponerJuego(e *Emulador, m Imagen, b Botones) ([]string, error) {
 	case "eden":
 		cambios = cambiosEden(e, b, m)
 	case "pcsx2":
+		if f := filepath.Join(e.Datos, "inis", "PCSX2.ini"); !hay(f) {
+			// Instalado y sin abrir nunca: con un fichero a medias pregunta si lo restablece, en una ventana que pide ratón
+			if err := escribir(f, []byte(iniPcsx2())); err != nil {
+				return nil, err
+			}
+		}
 		cambios = append(cambiosPcsx2(e, m), cambioIni{filepath.Join(e.Datos, "inis", "PCSX2.ini"), "UI", "PauseOnFocusLoss", "true"}, cambioIni{filepath.Join(e.Datos, "inis", "PCSX2.ini"), "UI", "ConfirmShutdown", "false"})
 	case "retroarch":
 		// Se para al perder el foco, y las órdenes del menú le llegan por sus teclas (menu.go). Sin puerto abierto, el cortafuegos no pregunta

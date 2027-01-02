@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"sync"
+	"sync/atomic"
 	"time"
 	"unsafe"
 
@@ -47,6 +48,16 @@ func abrirSdl() (*windows.DLL, error) {
 		}
 	}
 	return windows.LoadDLL(r)
+}
+
+// quitarSdlViejas: la que dejó cada versión de antes. Las que estén en uso, otro día
+func quitarSdlViejas() {
+	l, _ := filepath.Glob(filepath.Join(carpetaPropia(), "SDL3-*.dll"))
+	for _, r := range l {
+		if filepath.Base(r) != fmt.Sprintf("SDL3-%s.dll", version) {
+			os.Remove(r)
+		}
+	}
 }
 
 // ajeno: una dirección de la memoria de SDL, que Go no mueve
@@ -173,6 +184,8 @@ func hiloSdl(d *windows.DLL, piden chan chan []Mando, parar chan struct{}) {
 			r <- lista()
 		case <-toca.C:
 			u("SDL_UpdateGamepads")
+			// Se pregunta por cada botón: los avisos que va dejando no los recoge nadie
+			u("SDL_FlushEvents", 0, 0xFFFF)
 			// Uno que se conecte a media partida
 			if i%200 == 199 {
 				lista()
@@ -253,27 +266,59 @@ func dejarSdl() {
 	}
 }
 
-// ultimoXinput: de los mandos de Xbox, el que tiene algo pulsado ahora; si no, el primero que haya, o -1
-func ultimoXinput() int {
-	r := -1
+// tocado: el último mando de Xbox en el que se ha pulsado algo, más uno
+var tocado atomic.Int32
+
+// mirarXinput mira en cuál de los cuatro sitios hay mando, y si tiene algo pulsado
+func mirarXinput(mira func(i uintptr) bool, hay func(i uintptr, si bool)) {
 	if pLee.Find() != nil {
-		return r
+		return
 	}
 	for i := uintptr(0); i < 4; i++ {
+		if !mira(i) {
+			continue
+		}
 		var e struct {
 			paquete uint32
 			botones uint16
 			resto   [10]byte
 		}
-		if x, _, _ := pLee.Call(i, uintptr(unsafe.Pointer(&e))); x != 0 {
-			continue
-		}
-		if e.botones != 0 {
-			return int(i)
-		}
-		if r < 0 {
-			r = int(i)
+		x, _, _ := pLee.Call(i, uintptr(unsafe.Pointer(&e)))
+		hay(i, x == 0)
+		if x == 0 && e.botones != 0 {
+			tocado.Store(int32(i) + 1)
 		}
 	}
+}
+
+// ultimoXinput: de los mandos de Xbox que hay, el último que se ha tocado; si no se sabe, el primero, o -1
+func ultimoXinput() int {
+	r, sigue := -1, false
+	mirarXinput(func(uintptr) bool { return true }, func(i uintptr, si bool) {
+		if si && r < 0 {
+			r = int(i)
+		}
+		sigue = sigue || si && int32(i)+1 == tocado.Load()
+	})
+	if t := int(tocado.Load()) - 1; t >= 0 && sigue {
+		return t
+	}
 	return r
+}
+
+// seguirMandos: con la app delante. La página ve dos mandos de Xbox con el mismo nombre, y para abrir el juego hay que saber cuál es
+func seguirMandos(fin <-chan struct{}, viva func() bool) {
+	var hay [4]bool
+	for v := 0; ; v++ {
+		select {
+		case <-fin:
+			return
+		case <-time.After(40 * time.Millisecond):
+		}
+		if jugando() || !viva() {
+			continue
+		}
+		// Preguntar por un sitio vacío es lento: de vez en cuando
+		mirarXinput(func(i uintptr) bool { return hay[i] || v%50 == 0 }, func(i uintptr, si bool) { hay[i] = si })
+	}
 }

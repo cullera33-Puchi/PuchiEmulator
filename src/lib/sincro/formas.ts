@@ -12,7 +12,7 @@
  * Lo mismo hace el programa de Windows (`windows/`): un cambio aquí va también allí. Cada mitad
  * prueba con un paquete hecho por la otra (`windows/testdata`).
  */
-import { desempaquetarTarjeta, empaquetarTarjeta, type EntradaTarjeta } from '../../emulador/tarjetaCarpeta'
+import { desempaquetarTarjeta, empaquetarTarjeta, esTarjetaCarpeta, type EntradaTarjeta } from '../../emulador/tarjetaCarpeta'
 import { Sha1 } from '../sha1'
 import type { Sistema } from '../sistemas'
 import { codigoGci, esGci, gciSinTarjeta, partidasDeTarjeta, tarjetaConPartidas } from './tarjetaGc'
@@ -61,9 +61,17 @@ export function aFicheros(sistema: Sistema, partida: { datos: ArrayBuffer | Uint
   return salida.length ? salida.sort((x, y) => (x.ruta < y.ruta ? -1 : x.ruta > y.ruta ? 1 : 0)) : null
 }
 
-/** Una tarjeta de GameCube que se entiende y en la que el juego aún no tiene nada suyo */
+/** Una tarjeta de carpetas entera y sin ninguna partida: el juego la ha vaciado desde su menú (v0.233.0) */
+const arbolVacio = (sistema: Sistema, b: Uint8Array): boolean => {
+  if (!EN_ARBOL.includes(sistema) || !esTarjetaCarpeta(b)) return false
+  const e = desempaquetarTarjeta(b)
+  // Si al leerla se ha quedado algo sin entender, no se da por vacía
+  return empaquetarTarjeta(e, true)?.length === b.length && !aFicheros(sistema, { datos: b })
+}
+
+/** Una tarjeta que se entiende y en la que el juego aún no tiene nada suyo */
 export const sinPartidaPropia = (sistema: Sistema, partida: { datos: ArrayBuffer | Uint8Array }, serie?: string): boolean =>
-  sistema === 'gc' && !!serie && !!partidasDeTarjeta(new Uint8Array(partida.datos)) && !aFicheros(sistema, partida, serie)
+  arbolVacio(sistema, new Uint8Array(partida.datos)) || sistema === 'gc' && !!serie && !!partidasDeTarjeta(new Uint8Array(partida.datos)) && !aFicheros(sistema, partida, serie)
 
 /**
  * La partida de la app con los ficheros que llegan. `actual` es la que hay: de ella se conserva lo que no viaja (la segunda

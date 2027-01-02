@@ -137,6 +137,7 @@ const (
 	// Dentro de la versión guardada: de dónde salió, y los ajustes que llevaba, que otra más nueva puede haber cambiado de forma
 	deDonde  = "puchi-version.txt"
 	entonces = "puchi-ajustes"
+	apartado = "puchi-apartado"
 )
 
 var ajustesDeVersion = map[string]string{"ryujinx": "portable/Config.json", "eden": "user/config/qt-config.ini", "pcsx2": "inis/PCSX2.ini"}
@@ -194,9 +195,17 @@ func terminarCambio() error {
 		if !existe(de) {
 			continue
 		}
-		// El que trae la versión nueva, de fábrica: manda el del usuario
-		if err := os.RemoveAll(a); err != nil {
-			return err
+		// El que trae la versión nueva, de fábrica: manda el del usuario. No se borra: si el cambio se quedó a medias, el emulador se ha
+		// podido abrir por su cuenta y guardar ahí
+		if existe(a) {
+			b := filepath.Join(antes, apartado, x)
+			os.RemoveAll(b)
+			if err := os.MkdirAll(filepath.Dir(b), 0o755); err != nil {
+				return err
+			}
+			if err := mover(a, b); err != nil {
+				return err
+			}
 		}
 		if err := mover(de, a); err != nil {
 			return err
@@ -220,7 +229,7 @@ func cambiarVersion(clave, nueva, d string) error {
 	j := cambioPendiente{clave, nueva, d, []string{}}
 	for _, x := range es {
 		// Lo que no viene en la otra tampoco es suyo: algo que ha dejado el usuario, o un núcleo que puso la app
-		if n := x.Name(); n != entonces && n != deDonde && (esDelUsuario(clave, n) || !existe(filepath.Join(nueva, n))) {
+		if n := x.Name(); n != entonces && n != deDonde && n != apartado && (esDelUsuario(clave, n) || !existe(filepath.Join(nueva, n))) {
 			j.Pasar = append(j.Pasar, n)
 		}
 	}

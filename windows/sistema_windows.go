@@ -222,7 +222,7 @@ func soloUno() (io.Closer, error) {
 func avisoGrave(titulo, texto string) {
 	a, _ := windows.UTF16PtrFromString(titulo)
 	b, _ := windows.UTF16PtrFromString(texto)
-	windows.MessageBox(0, b, a, windows.MB_ICONERROR)
+	windows.MessageBox(0, b, a, windows.MB_ICONERROR|windows.MB_TOPMOST|windows.MB_SETFOREGROUND)
 }
 
 const (

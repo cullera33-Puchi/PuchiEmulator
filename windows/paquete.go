@@ -144,6 +144,10 @@ func leerPaquete(b []byte) (*Indice, []Partida, error) {
 			continue
 		}
 		p := Partida{Juego: j}
+		// Con él se hace el nombre del fichero en la carpeta del emulador: no puede llevar a otra
+		if strings.ContainsAny(j.Base, `/\`) {
+			p.Mal = "lleva un nombre de fichero que Windows no admite"
+		}
 		for _, ruta := range j.Ficheros {
 			if !rutaSegura(enWindows(j.Sistema, ruta)) {
 				p.Mal = "lleva un nombre de fichero que Windows no admite"

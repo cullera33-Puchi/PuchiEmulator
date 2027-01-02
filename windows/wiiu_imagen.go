@@ -50,7 +50,27 @@ func traerPaquetes(e *Emulador) error {
 		if err := bajarFichero(a.URL, f); err != nil {
 			return err
 		}
-		return sacarZip(f, d)
+		// Aparte hasta que estén todos: a medias, los que faltan no se volverían a pedir
+		medio := d + ".a-medias"
+		os.RemoveAll(medio)
+		if err := sacarZip(f, medio); err != nil {
+			os.RemoveAll(medio)
+			return err
+		}
+		if !existe(d) {
+			return renombrar(medio, d)
+		}
+		es, err := os.ReadDir(medio)
+		if err != nil {
+			return err
+		}
+		for _, x := range es {
+			os.RemoveAll(filepath.Join(d, x.Name()))
+			if err := renombrar(filepath.Join(medio, x.Name()), filepath.Join(d, x.Name())); err != nil {
+				return err
+			}
+		}
+		return os.RemoveAll(medio)
 	}
 	return errors.New("no encuentro los paquetes gráficos de Cemu")
 }

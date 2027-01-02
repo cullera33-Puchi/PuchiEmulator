@@ -11,7 +11,7 @@ import { cambiarAjustes, leerAjustes, useAjustes } from '../lib/ajustes'
 import { CAMBIABLES, DE_CONDUCIR, DE_NINTENDO, destinosDe, deSiempre, loFijo, modeloDe, nombreFisico, repartoBase, repartoDe, textoDestino, type Destino, type Reparto } from '../lib/mandoFisico'
 import { cambiarMandoJuego, mandoDe } from '../lib/mandoJuego'
 import { registrar } from '../lib/registro'
-import { DEL_ORDENADOR, EN_ORDENADOR } from '../lib/ordenador'
+import { DEL_ORDENADOR, EN_ORDENADOR, SIN_RAPIDOS } from '../lib/ordenador'
 import { CONSOLAS, CONSOLAS_APP, CONSOLAS_ORDENADOR, consolaDe, SISTEMAS, type Consola, type Sistema } from '../lib/sistemas'
 import { Glifo } from './AyudaMando'
 import { DibujoMando, useEstadoMando } from './DibujoMando'
@@ -106,8 +106,8 @@ function Esquema({ id, sistema }: { id?: string; sistema: Sistema }) {
       </button>
     )
   }
-  const conEstados = !SISTEMAS[sistema].sinEstados
-  const atajos: [number, string][] = [[9, 'menú'], ...(conEstados ? ([[4, 'guardar'], [5, 'cargar']] as [number, string][]) : []), [7, 'avance rápido'], [6, 'cámara lenta']]
+  const conEstados = !SISTEMAS[sistema].sinEstados && !(EN_ORDENADOR && SIN_RAPIDOS.includes(sistema))
+  const atajos: [number, string][] = [[9, 'menú'], ...(conEstados ? ([[4, 'guardar'], [5, 'cargar']] as [number, string][]) : []), ...((conEstados || !EN_ORDENADOR ? [[7, 'avance rápido']] : []) as [number, string][]), ...((EN_ORDENADOR ? [] : [[6, 'cámara lenta']]) as [number, string][])]
   return (
     <>
       {id && (

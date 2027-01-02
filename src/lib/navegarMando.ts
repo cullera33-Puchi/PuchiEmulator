@@ -36,8 +36,8 @@ const MS_REPETIR = 400
 const MS_CADA = 120
 
 /** En el ordenador (v0.222.0), también los campos de texto: se escribe con `TecladoMando` */
-export const CAMPO_TEXTO = 'input:not([type]), input[type="text"], input[type="search"], input[type="number"], textarea'
-const SELECTOR = `button:not([disabled]), [role="radio"], [role="switch"], input[type="range"], a[href]${EN_ORDENADOR ? `, ${CAMPO_TEXTO}` : ''}`
+export const CAMPO_TEXTO = 'input:not([type]), input[type="text"], input[type="search"], input[type="number"], input[type="date"], textarea'
+const SELECTOR = `button:not([disabled]), [role="radio"], [role="switch"], input[type="range"], select:not([disabled])${EN_ORDENADOR ? `, ${CAMPO_TEXTO}` : ', a[href]'}`
 
 /** Lo pulsado en todos los mandos, con la palanca izquierda como cruceta */
 export function leerPulsados(mandos: readonly (Gamepad | null)[], tabla?: readonly number[]): number {
@@ -75,11 +75,14 @@ function eligeBoton(capa: HTMLElement, nuevos: number, aceptar: number, volver: 
 }
 
 /** Lo que hacen los botones en una hoja, para la barra de ayuda */
+/** Lo que cambia a los lados: deslizadores, controles segmentados y listas desplegables (v0.233.0), que un mando no puede abrir */
+const deLado = (e: HTMLElement | null): boolean => e?.getAttribute('role') === 'radio' || (e instanceof HTMLInputElement && e.type === 'range') || e instanceof HTMLSelectElement
+
 function ayudaDeHoja(capa: HTMLElement, foco: HTMLElement | null): Ayuda[] {
-  const lados = foco?.getAttribute('role') === 'radio' || (foco instanceof HTMLInputElement && foco.type === 'range')
+  const lados = deLado(foco)
   return [
     ...(lados ? [{ boton: 'cruceta', texto: 'Cambiar' } as const] : []),
-    { boton: 'aceptar', texto: foco?.dataset.ayuda ?? 'Elegir' },
+    ...(foco instanceof HTMLSelectElement ? [] : [{ boton: 'aceptar', texto: foco?.dataset.ayuda ?? 'Elegir' } as const]),
     { boton: 'volver', texto: capa.matches('[role="alertdialog"]') ? 'Cancelar' : 'Cerrar' },
   ]
 }
@@ -118,6 +121,12 @@ function marcar(el: HTMLElement | null): void {
 
 /** El pie de una hoja (`data-pie`, v0.137.0): su resumen y su botón, siempre a la vista. Para el mando, va detrás de todo lo demás */
 const pieDe = (hoja: Element | null): HTMLElement | null => hoja?.querySelector<HTMLElement>('[data-pie]') ?? null
+
+/** Escribe en un campo como si se tecleara: React no ve el valor puesto a mano */
+export function escribirEn(c: HTMLInputElement | HTMLTextAreaElement, t: string): void {
+  Object.getOwnPropertyDescriptor(c instanceof HTMLTextAreaElement ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype, 'value')!.set!.call(c, t)
+  c.dispatchEvent(new Event('input', { bubbles: true }))
+}
 
 /** Mueve un deslizador como si se arrastrara (React escucha el evento «input») */
 function moverDeslizador(el: HTMLInputElement, sentido: number): void {
@@ -184,7 +193,11 @@ function escucharMandos(alPulsar: Pulsaciones, desplaza: () => HTMLElement | nul
     const hay = mandos.some(Boolean)
     siguiente(hay)
     // En el ordenador, con un juego delante, el mando es del juego (v0.222.0)
-    if (EN_ORDENADOR && !document.hasFocus()) return
+    if (EN_ORDENADOR && !document.hasFocus()) {
+      // Lo que llegue pulsado al recuperarlo es del juego: con Select y Start aún abajo, el menú se cerraba nada más salir (v0.233.0)
+      antes = -1
+      return
+    }
     if (!hay) {
       antes = -1
       return
@@ -205,6 +218,13 @@ function escucharMandos(alPulsar: Pulsaciones, desplaza: () => HTMLElement | nul
     antes = pulsados
     // Midiendo el retraso de la tele (v0.83.0) o configurando los botones, las pulsaciones son para eso
     if (document.querySelector('[data-prueba-mando]')) return
+    // El botón de un aviso («Deshacer») no está en ninguna hoja: con Select (v0.233.0)
+    const accion = nuevos & MANDO.SELECT ? document.querySelector<HTMLElement>('[data-accion-aviso]') : null
+    if (accion) {
+      ponerUso(true)
+      accion.click()
+      return
+    }
     if (dir || nuevos) {
       anotarUltimoMando(mandos)
       alPulsar(nuevos, dir, ahora)
@@ -227,13 +247,30 @@ function alLado(foco: HTMLElement, lado: number): HTMLElement | null {
     moverDeslizador(foco, lado)
     return foco
   }
+  if (foco instanceof HTMLSelectElement) {
+    // La de escribirla a mano no: con el mando no hay teclado
+    const valen = Array.from(foco.options).filter((o) => !o.disabled && (EN_ORDENADOR || o.dataset.sinMando === undefined))
+    const o = valen[valen.indexOf(foco.selectedOptions[0]) + lado]
+    if (!o) return foco
+    foco.value = o.value
+    foco.dispatchEvent(new Event('change', { bubbles: true }))
+    return foco
+  }
+  if (foco instanceof HTMLInputElement && foco.type === 'date') {
+    const [a, m, d] = (foco.value || foco.max).split('-').map(Number)
+    if (!a) return foco
+    const t = new Date(Date.UTC(a, m - 1, d + (foco.value ? lado : 0))).toISOString().slice(0, 10)
+    if (!foco.max || t <= foco.max) escribirEn(foco, t)
+    return foco
+  }
   if (foco.getAttribute('role') !== 'radio') return null
   const grupo = foco.closest('[role="radiogroup"]')
   const radios = grupo ? Array.from(grupo.querySelectorAll<HTMLElement>('[role="radio"]')) : []
   const siguiente = radios[radios.indexOf(foco) + lado]
   if (!siguiente) return foco
   marcar(siguiente)
-  siguiente.click()
+  // Donde pasar por encima ya cambia algo que no se quería tocar, solo con la A (v0.233.0)
+  if (!grupo!.hasAttribute('data-solo-a')) siguiente.click()
   return siguiente
 }
 
@@ -497,9 +534,8 @@ export function useMandoEnLaApp(activo: boolean, avisar: (texto: string) => void
     /** Lo que hacen los botones con lo marcado, para la barra de ayuda (v0.95.0) */
     const explicarBotones = (el: HTMLElement, capa: HTMLElement) => {
       if (esHoja(capa)) return ponerAyuda(ayudaDeHoja(capa, el))
-      const lados = el.getAttribute('role') === 'radio' || (el instanceof HTMLInputElement && el.type === 'range')
       const ayuda: Ayuda[] = [{ boton: 'aceptar', texto: el.dataset.ayuda ?? 'Elegir' }]
-      if (lados) ayuda.unshift({ boton: 'cruceta', texto: 'Cambiar' })
+      if (deLado(el)) ayuda.unshift({ boton: 'cruceta', texto: 'Cambiar' })
       if (volverDe(capa)) ayuda.push({ boton: 'volver', texto: 'Volver' })
       if (el.dataset.juego || el.dataset.conOpciones !== undefined || conOpciones(el)) ayuda.push({ boton: 'opciones', texto: 'Opciones' })
       if (el.dataset.juego) ayuda.push({ boton: 'favorito', texto: 'Favorito' })

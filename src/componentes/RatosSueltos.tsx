@@ -2,7 +2,7 @@
  * «Ratos sueltos» del plan (v0.214.0, pedido por el usuario): los juegos a los que echa un rato de vez en cuando, como los de
  * carreras. Van sumando lo que juega, sin mes, sin duración y sin contar para el reparto del año. Las cuentas, `ratosSueltos`.
  */
-import { ChevronRight, Plus } from 'lucide-react'
+import { ChevronRight, History, Plus } from 'lucide-react'
 import { useState } from 'react'
 import { plural } from '../lib/formato'
 import { lugarDe, MAXIMO_HORAS } from '../lib/fuera'
@@ -50,6 +50,9 @@ interface Props {
   /** Es el año de ahora: se dice lo de este mes */
   esEste: boolean
   caratulas: Map<string, string>
+  /** Los del año anterior con los que aún no se ha seguido (v0.233.0) */
+  deAntes: number
+  alSeguir: () => void
   alAnadir: () => void
   alPasarAlPlan: (r: RatoSuelto) => void
   alQuitar: (r: RatoSuelto) => void
@@ -58,7 +61,7 @@ interface Props {
   ponerJugadas: (r: RatoSuelto) => ((horas: number | undefined) => void) | undefined
 }
 
-export function RatosSueltos({ ratos, ano, pasado, esEste, caratulas, alAnadir, alPasarAlPlan, alQuitar, abrirFicha, ponerJugadas }: Props) {
+export function RatosSueltos({ ratos, ano, pasado, esEste, caratulas, deAntes, alSeguir, alAnadir, alPasarAlPlan, alQuitar, abrirFicha, ponerJugadas }: Props) {
   const [abierto, setAbierto] = useState<string | null>(null)
   if (pasado && !ratos.length) return null
   const total = ratos.reduce((n, r) => n + r.ano, 0)
@@ -89,6 +92,15 @@ export function RatosSueltos({ ratos, ano, pasado, esEste, caratulas, alAnadir, 
             {!pasado && <div className="separador" />}
           </div>
         ))}
+        {!pasado && deAntes > 0 && (
+          <>
+            <button className="fila gap-2 text-acento dark:text-acento-oscuro" onClick={alSeguir}>
+              <History size={20} aria-hidden />
+              {deAntes === 1 ? `Seguir con el de ${ano - 1}` : `Seguir con los ${deAntes} de ${ano - 1}`}
+            </button>
+            <div className="separador" />
+          </>
+        )}
         {!pasado && (
           <button className="fila gap-2 text-acento dark:text-acento-oscuro" onClick={alAnadir}>
             <Plus size={20} aria-hidden />

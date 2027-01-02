@@ -127,6 +127,10 @@ func escribirFechado(ruta string, datos []byte, fecha time.Time) error {
 		return err
 	}
 	if !fecha.IsZero() {
+		// Con la hora del otro aparato adelantada parecería guardada después de todo lo que se guarde aquí
+		if a := time.Now(); fecha.After(a) {
+			fecha = a
+		}
 		os.Chtimes(ruta, fecha, fecha)
 	}
 	return nil

@@ -1,9 +1,9 @@
 /** Poner y quitar juegos del plan de un año (v0.207.0). Las cuentas, en `plan.ts`; aquí, lo que se guarda. */
-import { borrarCaratulaSiEs, guardarCaratulaSiFalta, leerCaratula, leerCritica, listarFuera, listarPlan, ponerCritica, ponerFuera, ponerPlan, type Juego, type JuegoFuera, type JuegoPlan } from './almacen'
+import { borrarCaratulaSiEs, guardarCaratulaSiFalta, leerCaratula, leerCritica, listarFuera, listarJuegos, listarPlan, ponerCritica, ponerFuera, ponerPlan, type Juego, type JuegoFuera, type JuegoPlan } from './almacen'
 import { cambiarEstado } from './diario'
 import { horasDelMes, idNuevo, MAXIMO_NOMBRE } from './fuera'
 import { esFinal } from './notaJuego'
-import { anoDelPlan, clavePlan, paraElPlan, siguienteOrden, type Previsto } from './plan'
+import { anoDelPlan, clavePlan, paraElPlan, ratosDelAnterior, siguienteOrden, type Previsto } from './plan'
 import { registrar } from './registro'
 import { SISTEMAS, type Sistema } from './sistemas'
 
@@ -26,9 +26,11 @@ export async function anadirAlPlan(juegos: ParaPlan[], ano: number, ahora = Date
       const suyo = deFuera.find((x) => x.id === j.id)
       return { ...paraElPlan({ ...j, acabado: esFinal(j.estado) }, ano, orden++, ahora), ...(suyo ? { llevaba: suyo.horas ?? 0 } : {}), ...(suelto ? { suelto: true as const } : {}) }
     })
-  await ponerPlan(nuevos)
+  // De los de fuera solo se sabe el total: en los ratos sueltos de otro año, lo que se juegue desde ahora ya no cuenta (v0.233.0)
+  const eran = ano > new Date(ahora).getFullYear() ? [] : plan.filter((p) => p.suelto && p.ano < ano && p.hasta === undefined && nuevos.some((n) => n.id === p.id && n.llevaba !== undefined))
+  await ponerPlan([...nuevos, ...eran.map((p) => ({ ...p, hasta: nuevos.find((n) => n.id === p.id)!.llevaba, cambiado: ahora }))])
   registrar('info', 'Juegos añadidos al plan', { ano, cuantos: nuevos.length, suelto, deFuera: nuevos.filter((p) => !p.sistema).length })
-  return () => ponerPlan([], nuevos.map((p) => p.clave))
+  return () => ponerPlan(eran, nuevos.map((p) => p.clave))
 }
 
 /** Uno que no está en ninguna lista: entra en los pendientes de fuera y en el plan */
@@ -72,6 +74,16 @@ export async function cambiarASuelto(p: JuegoPlan, suelto: boolean, ahora = Date
   await guardarDelPlan(p, suelto ? { suelto: true, mes: undefined, ...llevaba } : { suelto: undefined, orden: siguienteOrden(plan, p.ano), entra: ahora, ...(p.otraVez ? { horasFuera: undefined } : {}) })
   registrar('info', 'Juego del plan cambiado de sitio', { suelto })
   return () => guardarDelPlan(p, { suelto: p.suelto, mes: p.mes, orden: p.orden, llevaba: p.llevaba, entra: p.entra, horasFuera: p.horasFuera })
+}
+
+/** Sigue en `ano` con los de ratos sueltos del anterior (v0.233.0). Devuelve cómo dejarlo como estaba */
+export async function seguirConRatos(ano: number, ahora = Date.now()): Promise<() => Promise<void>> {
+  const [plan, juegos, fuera] = await Promise.all([listarPlan(), listarJuegos(), listarFuera()])
+  const { poner, antes } = ratosDelAnterior({ plan, ano, juegos, fuera, ahora })
+  await ponerPlan([...poner, ...antes])
+  registrar('info', 'Ratos sueltos del año anterior', { ano, cuantos: poner.length })
+  const eran = plan.filter((p) => antes.some((x) => x.clave === p.clave))
+  return () => ponerPlan(eran, poner.map((p) => p.clave))
 }
 
 const mismoDia = (a: number, b: number) => new Date(a).toDateString() === new Date(b).toDateString()

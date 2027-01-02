@@ -26,7 +26,7 @@ import {
   packsDeTexturas,
   ponerPack,
   quitarPack,
-  firmaElegido, otroMando,
+  firmaElegido, otroMando, ponerImagen,
   biosHalladas,
   equipo,
   EN_ORDENADOR,
@@ -67,8 +67,9 @@ import {
 } from '../lib/ordenador'
 import { registrar, textoRegistro } from '../lib/registro'
 import { CONSOLAS_APP, consolaDe, SISTEMAS } from '../lib/sistemas'
-import { cambiarAjustes, useAjustes } from '../lib/ajustes'
+import { useAjustes } from '../lib/ajustes'
 import { BotonesMando, BotonesPorConsola } from './BotonesMando'
+import { MandoDeLaWii } from './MandoDeLaWii'
 import { conectado, pedirPermiso } from '../lib/google'
 import { sincronizar } from '../lib/sincro/drive'
 import { AjustesSincronizar } from './Sincronizar'
@@ -108,7 +109,8 @@ export function useOrdenador() {
     if (!EN_ORDENADOR || trabajando.current) return
     trabajando.current = true
     try {
-      const { jugadas } = await estadoPrograma()
+      const { jugadas, sinActualizar } = await estadoPrograma()
+      if (sinActualizar) avisar(`No se ha podido actualizar, y sigues con la versión de antes: ${sinActualizar}`)
       const horas = await apuntarJugadas(jugadas)
       const t = await traerBiblioteca()
       if (horas || t) avisarJuegosCambiados()
@@ -138,7 +140,7 @@ export function useOrdenador() {
 }
 
 /** Instala la versión nueva: esta ventana se cierra y se abre la suya */
-async function actualizar() {
+export async function actualizar() {
   await actualizarPrograma()
   setTimeout(() => window.close(), 300)
 }
@@ -207,6 +209,8 @@ export function JugarEnOrdenador({ juego, soloBajar, yaAbierto, alCerrar, alAcab
    */
   const [pedido, setPedido] = useState(false)
   const vez = useRef(0)
+  /** La imagen, los botones y los trucos con los que está abierto el juego */
+  const abiertoCon = useRef('')
   const empezar = useCallback(
     async (elegida: '' | 'iphone' | 'windows' | 'aqui' = '', sinMirar = false) => {
       if (!juego) return
@@ -220,7 +224,9 @@ export function JugarEnOrdenador({ juego, soloBajar, yaAbierto, alCerrar, alAcab
         const motivo = soloBajar || elegida ? null : await traerAntesDeJugar()
         if (esta !== vez.current) return
         if (motivo) return setMarcha({ id: juego.id, fase: 'elegir', hecho: 0, ms: 0, error: motivo, sinMirar: true })
+        const con = await firmaElegido(juego)
         await jugarAqui(juego, elegida, soloBajar)
+        abiertoCon.current = con
         if (esta === vez.current) setPedido(true)
       } catch (e) {
         if (esta === vez.current) setFallo((e as Error).message)
@@ -283,20 +289,26 @@ export function JugarEnOrdenador({ juego, soloBajar, yaAbierto, alCerrar, alAcab
       avisar((e as Error).message)
     }
   }
-  // Con qué se abrió el menú: si al seguir ha cambiado algo, el juego se abre otra vez en el mismo punto
+  // Si al seguir ha cambiado algo desde que se abrió, el juego se abre otra vez en el mismo punto. Se compara con cómo está abierto y no con
+  // cómo estaba el menú al salir (v0.233.0): cambiar algo, tocar «Guardar» y volver al menú lo daba por puesto
   const menu = !!marcha?.menu
-  const antes = useRef('')
   useEffect(() => {
-    if (menu && juego) void firmaElegido(juego).then((f) => (antes.current = f))
+    // Con la ventana recién abierta no se sabe: lo que haya ahora
+    if (menu && juego && !abiertoCon.current) void firmaElegido(juego).then((f) => (abiertoCon.current = f))
   }, [menu, juego])
   const hacer = async (que: Parameters<typeof enElJuego>[1]) => {
     if (!juego) return
     const rapidos = !SIN_RAPIDOS.includes(juego.sistema)
     // También si se sigue con otro mando: el emulador solo escucha al que tenía al abrirse
-    const otra = que === 'seguir' && rapidos && (otroMando() || (await firmaElegido(juego)) !== antes.current)
-    if (que === 'seguir' && !rapidos && otroMando()) avisar('Este juego sigue con el mando con el que se abrió. Para cambiar, guarda dentro del juego, ciérralo y ábrelo con el otro')
+    const con = await firmaElegido(juego)
+    const cambiaMando = otroMando() || !!marcha?.otroMando
+    const otra = que === 'seguir' && rapidos && (cambiaMando || (!!abiertoCon.current && con !== abiertoCon.current))
+    if (que === 'seguir' && !rapidos && cambiaMando) avisar('Este juego sigue con el mando con el que se abrió. Para cambiar, guarda dentro del juego, ciérralo y ábrelo con el otro')
     if (otra) avisar('Abriendo el juego otra vez en el mismo punto…')
-    void enElJuego(juego, otra ? 'reabrir' : que).catch((e: Error) => avisar(e.message))
+    void enElJuego(juego, otra ? 'reabrir' : que).then(
+      () => otra && (abiertoCon.current = con),
+      (e: Error) => avisar(e.message),
+    )
   }
   const m = marcha
   const seVa = m?.fase === 'trayendo' || m?.fase === 'sacando'
@@ -309,7 +321,7 @@ export function JugarEnOrdenador({ juego, soloBajar, yaAbierto, alCerrar, alAcab
       clase={telon ? 'telon' : ''}
       alCerrar={() => {
         if (m?.fase === 'jugando' && !fallo) {
-          if (m.menu) void hacer('seguir')
+          if (m.menu && !m.cerrando) void hacer('seguir')
           return
         }
         vez.current++
@@ -374,6 +386,10 @@ export function JugarEnOrdenador({ juego, soloBajar, yaAbierto, alCerrar, alAcab
               </button>
             </div>
           </>
+        ) : m?.fase === 'jugando' && m.cerrando ? (
+          <p className="texto-15 text-zinc-500" role="status">
+            Cerrando el juego y guardando la partida…
+          </p>
         ) : m?.fase === 'jugando' && m.menu && juego ? (
           <MenuDelJuego juego={juego} alHacer={(q) => void hacer(q)} />
         ) : m?.fase === 'jugando' ? (
@@ -435,6 +451,7 @@ function MenuDelJuego({ juego, alHacer }: { juego: Juego; alHacer: (que: Paramet
       {juego.sistema === 'wiiu' && <p className="pie-grupo">Con ella puesta, la palanca derecha mueve el puntero y, al apretarla, se toca. En la pantalla de la Ally, también con el dedo.</p>}
       {estados && <ImagenEnOrdenador juego={juego} enElJuego />}
       <ExtrasDelJuego juego={juego} enElJuego />
+      {juego.sistema === 'wii' && <MandoDeLaWii juego={juego} />}
       {estados && juego.sistema !== 'wii' && (
         <>
           <p className="cabecera-grupo mt-5">Mando</p>
@@ -489,7 +506,8 @@ export function OpcionesEnOrdenador({ juego, alBajar }: { juego: Juego; alBajar:
     <>
       <ImagenEnOrdenador juego={juego} />
       <ExtrasDelJuego juego={juego} />
-      <p className="cabecera-grupo mt-5">Mando</p>
+      {juego.sistema === 'wii' && <MandoDeLaWii juego={juego} />}
+      {juego.sistema !== 'wii' && <p className="cabecera-grupo mt-5">Mando</p>}
       {juego.sistema === 'x360' ? (
         <p className="pie-grupo">Cada botón en su sitio. Select con Start, el menú. Sin guardados rápidos: guarda dentro del juego.</p>
       ) : SIN_RAPIDOS.includes(juego.sistema) ? (
@@ -497,10 +515,11 @@ export function OpcionesEnOrdenador({ juego, alBajar }: { juego: Juego; alBajar:
           <div className="lista">
             <BotonesMando id={juego.id} sistema={juego.sistema} />
           </div>
-          <p className="pie-grupo">Select con Start, el menú. Sin guardados rápidos: guarda dentro del juego.{juego.sistema === 'wiiu' ? ' Lo que pida tocar la pantalla del mando, pendiente.' : ''}</p>
+          <p className="pie-grupo">Select con Start, el menú. Sin guardados rápidos: guarda dentro del juego.{juego.sistema === 'wiiu' ? ' Con Select y R3 sale la pantalla del mando.' : ''}</p>
+          {juego.sistema === 'wiiu' && <MandoDeLaWii juego={juego} />}
         </>
       ) : juego.sistema === 'wii' ? (
-        <p className="pie-grupo">Con mando normal: el juego lo ve como el mando clásico de la Wii y como el de GameCube. Los que piden apuntar o mover el mando, pendientes. {ATAJOS}</p>
+        <p className="pie-grupo">{ATAJOS}</p>
       ) : (
         <>
           <div className="lista">
@@ -553,11 +572,11 @@ function ExtrasDelJuego({ juego, enElJuego }: { juego: Juego; enElJuego?: boolea
   }, [conTrucos, conTexturas, mirar])
   if (!conTrucos && !conTexturas) return null
   const suya: ImagenOrdenador = imagenOrdenador?.[juego.id] ?? {}
-  const poner = (texturas: boolean) => cambiarAjustes({ imagenOrdenador: { ...imagenOrdenador, [juego.id]: { ...suya, texturas } } })
+  const poner = (texturas: boolean) => ponerImagen(juego.id, { texturas })
   const pack = async () => {
     const { packs, carpeta } = await packsDeTexturas()
     if (!packs.length) return avisar(`Deja el pack, en .zip, .7z o .rar, en «${carpeta}» o en iCloud Drive, PuchiEmulator, Texturas`)
-    const i = await elegir({ primera: true, titulo: 'Pack de texturas', opciones: packs.slice(0, 12).map((p) => `${p.nombre}, ${tamano(p.tam)}`) })
+    const i = await elegir({ primera: true, titulo: 'Pack de texturas', opciones: packs.map((p) => `${p.nombre}, ${tamano(p.tam)}`) })
     if (i === null || i < 0) return
     if (disco?.texturas && !(await confirmar({ titulo: '¿Cambiar las texturas?', mensaje: 'Se quitan las que tiene este juego ahora.', aceptar: 'Cambiar' }))) return
     setOcupado(true)
@@ -635,7 +654,7 @@ function ImagenEnOrdenador({ juego, enElJuego }: { juego: Juego; enElJuego?: boo
   const [rec, setRec] = useState<Recomendado | null>(null)
   const mirar = useCallback(() => void recomendadoPara(juego).then(setRec, () => undefined), [juego])
   useEffect(mirar, [mirar])
-  const poner = (c: Partial<ImagenOrdenador>) => cambiarAjustes({ imagenOrdenador: { ...imagenOrdenador, [juego.id]: { ...suya, ...c } } })
+  const poner = (c: Partial<ImagenOrdenador>) => ponerImagen(juego.id, c)
   const fila = <T extends string>(titulo: string, valor: T, opciones: [T, string][], alCambiar: (v: T) => void) => (
     <div className="fila flex-col items-stretch gap-2 py-3">
       <span>{titulo}</span>
@@ -745,7 +764,7 @@ export function useBuscarBios() {
     if (!l.length && s === 'ps3') return 'Descarga PS3UPDAT.PUP de la web de PlayStation (Soporte, actualización del software de PS3), déjalo en la carpeta de juegos o en iCloud Drive y vuelve a tocar'
     if (!l.length) return `No encuentro la BIOS de ${SISTEMAS[s].nombre}. Déjala en iCloud Drive o en la carpeta de juegos y vuelve a buscar`
     const nombre = (r: string) => r.split(/[\\/]/).pop()!
-    const cual = l.length === 1 ? 0 : await elegir({ primera: true, titulo: `BIOS de ${SISTEMAS[s].nombre}`, opciones: l.slice(0, 8).map(nombre) })
+    const cual = l.length === 1 ? 0 : await elegir({ primera: true, titulo: `BIOS de ${SISTEMAS[s].nombre}`, opciones: l.map(nombre) })
     if (cual === null || cual < 0) return
     await ponerBios(s, l[cual])
     return s === 'ps3' ? 'Firmware de PlayStation 3 instalado' : `BIOS puesta: ${nombre(l[cual])}`
@@ -918,9 +937,10 @@ export function EsteOrdenador() {
           <span>Tamaño de la app</span>
           <Segmentado
             etiqueta="Tamaño de la app"
+            soloA
             valor={e.tamano}
             opciones={[['auto', 'Auto'], ['normal', 'Normal'], ['grande', 'Grande']]}
-            alCambiar={(v) => void otraVentana(v).then(() => window.close(), (x: Error) => avisar(x.message))}
+            alCambiar={(v) => v !== e.tamano && void otraVentana(v).then(() => window.close(), (x: Error) => avisar(x.message))}
           />
         </div>
       </div>
@@ -1077,7 +1097,7 @@ export function EmpezarEnOrdenador({ alTraer }: { alTraer: () => void }) {
   const traer = async () => {
     setHaciendo(true)
     try {
-      const r = await importarCopia(await bajarCopia(copia!.nombre), undefined, true)
+      const r = await importarCopia(await bajarCopia(copia!.nombre), undefined, true, undefined, false, true)
       avisar(`Tu biblioteca: ${plural(r.juegos, 'juego', 'juegos')}${r.sesiones ? ` y ${plural(r.sesiones, 'rato jugado', 'ratos jugados')}` : ''}`)
       setCerrada(true)
       avisarJuegosCambiados()

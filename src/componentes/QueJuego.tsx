@@ -4,11 +4,13 @@ import { useEffect, useMemo, useState } from 'react'
 import { altavoz } from '../emulador/audio'
 import { leerAjustes } from '../lib/ajustes'
 import { hayEstado, listarCritica, listarDiario, listarFuera, listarJuegos, listarPlan, listarSesiones, type DatosCritica, type Juego } from '../lib/almacen'
+import { horasDe } from '../lib/critica'
 import { duracion, type SesionJuego } from '../lib/estadisticas'
 import { mandoConectado } from '../lib/mandoFisico'
 import { DEL_ORDENADOR, EN_ORDENADOR } from '../lib/ordenador'
 import { planificar, ratosSueltos, ritmoValido, type PlanAno, type RatoSuelto } from '../lib/plan'
-import { proponer, RATOS, type Propuesta, type Rato } from '../lib/queJuego'
+import { proponer, RATOS, sinDuracion, type Propuesta, type Rato } from '../lib/queJuego'
+import { plural } from '../lib/formato'
 import { registrar } from '../lib/registro'
 import { SISTEMAS, soloOrdenador } from '../lib/sistemas'
 import { direccionesDeCaratulas } from '../lib/urlsCaratulas'
@@ -63,6 +65,11 @@ export function HojaQueJuego({ abierta, alCerrar, alJugar }: { abierta: boolean;
     void hayEstado(j.id, 'auto').then((hay) => alJugar(j, hay))
   }
   const tiempo = (j: Juego) => datos?.sesiones.reduce((n, s) => n + (s.juegoId === j.id ? s.ms : 0), 0) ?? 0
+  const dura = (j: Juego) => {
+    const h = horasDe(datos?.critica.get(j.id))
+    return h === undefined ? '' : `unas ${Math.max(1, Math.round(h))} h`
+  }
+  const sinHoras = datos && rato !== 'largo' ? sinDuracion(datos.juegos, datos.critica) : 0
   const imagen = (j: Juego, clase: string) => (
     <span className={`relative block shrink-0 overflow-hidden ${clase}`} style={datos?.caratulas.get(j.id) ? undefined : { background: SISTEMAS[j.sistema].color }}>
       {datos?.caratulas.get(j.id) ? <img src={datos.caratulas.get(j.id)} alt="" className="h-full w-full object-contain" /> : <span className="grid h-full place-items-center texto-13 font-bold text-white">{SISTEMAS[j.sistema].corto}</span>}
@@ -95,7 +102,7 @@ export function HojaQueJuego({ abierta, alCerrar, alJugar }: { abierta: boolean;
               {imagen(uno.juego, 'size-32 rounded-2xl')}
               <div className="min-w-0 flex-1">
                 <p className="line-clamp-3 texto-20 leading-tight font-bold">{uno.juego.nombre}</p>
-                <p className="mt-1 texto-13 text-zinc-500">{[SISTEMAS[uno.juego.sistema].nombre, tiempo(uno.juego) >= 60_000 ? `${duracion(tiempo(uno.juego))} jugado` : ''].filter(Boolean).join(', ')}</p>
+                <p className="mt-1 texto-13 text-zinc-500">{[SISTEMAS[uno.juego.sistema].nombre, dura(uno.juego), tiempo(uno.juego) >= 60_000 ? `${duracion(tiempo(uno.juego))} jugado` : ''].filter(Boolean).join(', ')}</p>
                 <ul className="mt-2 list-none space-y-0.5 texto-15">
                   {uno.razones.map((r) => (
                     <li key={r}>{r}</li>
@@ -124,7 +131,7 @@ export function HojaQueJuego({ abierta, alCerrar, alJugar }: { abierta: boolean;
                             {imagen(p.juego, 'size-11 rounded-lg')}
                             <span className="min-w-0 flex-1">
                               <span className="block truncate">{p.juego.nombre}</span>
-                              <span className="block truncate texto-13 text-zinc-500">{p.razones[0]}</span>
+                              <span className="block truncate texto-13 text-zinc-500">{[p.razones[0], p.razones[0].includes(' h') ? '' : dura(p.juego)].filter(Boolean).join(', ')}</span>
                             </span>
                             <Play size={18} className="shrink-0 text-acento dark:text-acento-oscuro" fill="currentColor" />
                           </button>
@@ -134,8 +141,13 @@ export function HojaQueJuego({ abierta, alCerrar, alJugar }: { abierta: boolean;
                 </div>
               </>
             )}
-            <p className="pie-grupo">Sale de lo que tienes a medias, de tu plan, de tus ratos sueltos y de los datos de cada juego.</p>
+            <p className="pie-grupo">Sale de toda tu biblioteca: lo que tienes en «Jugando», tu plan, tus ratos sueltos, lo que dura cada juego y su nota. Haberlo probado no cuenta.</p>
           </>
+        )}
+        {sinHoras > 0 && (
+          <p className="pie-grupo">
+            De {plural(sinHoras, 'juego no se sabe cuánto dura, y sale', 'juegos no se sabe cuánto duran, y salen')} detrás. Se rellena en Ajustes, Tu biblioteca y Claude.
+          </p>
         )}
       </div>
       )}

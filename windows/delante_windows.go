@@ -35,6 +35,9 @@ func botonesDelMando() uint32 {
 		if x, _, _ := pLee.Call(i, uintptr(unsafe.Pointer(&e))); x != 0 {
 			continue
 		}
+		if e.botones != 0 {
+			tocado.Store(int32(i) + 1)
+		}
 		for b, n := range de {
 			if n >= 0 && e.botones&(1<<b) != 0 {
 				r |= 1 << n
@@ -102,14 +105,16 @@ func delante(h uintptr) {
 	}
 	u := func(f string, a ...uintptr) uintptr { r, _, _ := dUser.NewProc(f).Call(a...); return r }
 	if u("IsIconic", h) != 0 {
-		u("ShowWindow", h, 9)
+		u("ShowWindowAsync", h, 9)
 	}
 	for i := 0; i < 10 && u("GetForegroundWindow") != h; i++ {
 		// Windows solo deja cambiar de ventana a quien acaba de recibir una tecla: una que no hace nada
 		enviarTecla(0xE8, true)
 		enviarTecla(0xE8, false)
 		u("SetForegroundWindow", h)
-		u("BringWindowToTop", h)
+		if sinEsperar(h) == 0 {
+			u("BringWindowToTop", h)
+		}
 		time.Sleep(30 * time.Millisecond)
 	}
 	if u("GetForegroundWindow") != h {
@@ -136,22 +141,34 @@ func traerApp(encima bool) bool {
 	return true
 }
 
+// sinEsperar: con una ventana que no contesta, lo que se le pida se quedaría esperando con ella, y con él el menú
+func sinEsperar(h uintptr) uintptr {
+	if r, _, _ := dUser.NewProc("IsHungAppWindow").Call(h); r != 0 {
+		return 0x4000 // SWP_ASYNCWINDOWPOS
+	}
+	return 0
+}
+
 // ponerEncima: o deja de estarlo. Sin moverla, sin cambiar su tamaño y sin quitar el foco a nadie
 func ponerEncima(h uintptr, si bool) {
 	donde := ^uintptr(1) // HWND_NOTOPMOST
 	if si {
 		donde = ^uintptr(0) // HWND_TOPMOST
 	}
-	dUser.NewProc("SetWindowPos").Call(h, donde, 0, 0, 0, 0, 0x1|0x2|0x10)
+	dUser.NewProc("SetWindowPos").Call(h, donde, 0, 0, 0, 0, 0x1|0x2|0x10|sinEsperar(h))
 }
 
 // soltarApp: la app, otra vez como cualquier ventana, para que el juego se vea
 func soltarApp() {
+	var l []uintptr
 	ventanas(func(x uintptr, _ uint32, _ int) {
 		if textoDe(x, "GetClassNameW") == "Chrome_WidgetWin_1" && textoDe(x, "GetWindowTextW") == "PuchiEmulator" {
-			ponerEncima(x, false)
+			l = append(l, x)
 		}
 	})
+	for _, x := range l {
+		ponerEncima(x, false)
+	}
 }
 
 func hayVentana(pid int) bool { return ventanaDe(pid) != 0 }

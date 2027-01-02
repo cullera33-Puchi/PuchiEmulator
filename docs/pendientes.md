@@ -4,7 +4,8 @@ Lista viva, pedida el 31/12/2026. Lo que se confirma se quita de aquí y queda e
 
 ## Por decir
 
-- «¿A qué juego ahora?», las notas al volver a un juego olvidado (dos semanas), las listas y el resumen como imagen (v0.229.0): si las propuestas cuadran y qué cambiaría.
+- «¿A qué juego ahora?», rehecho el 2/1 (v0.233.0): si con «Un rato» ya salen juegos que apetecen. Necesita la duración de cada juego.
+- Las notas al volver a un juego olvidado (dos semanas), las listas y el resumen como imagen (v0.229.0): si sirven y qué cambiaría.
 - Capturas en la ficha de los juegos (v0.214.0): cuántas faltan tras buscarlas todas en Ajustes, Carátulas, y si aparecen las carátulas que faltaban.
 - Juegos de la app apuntados fuera (v0.207.0): si era lo que pedía.
 - «Intermedia» y botón de disposiciones en DS y 3DS: si el tamaño y Select con la palanca derecha resultan cómodos.
@@ -54,6 +55,9 @@ Lista viva, pedida el 31/12/2026. Lo que se confirma se quita de aquí y queda e
 - En la Ally, el menú encima del juego (Select con Start), cambiar la resolución desde él, y el modo consola en la pantalla y en la tele (v0.223.0).
 - Un juego de Wii con mando normal, otro de Wii U en .wua (con la pantalla del mando: Select y R3, y la palanca derecha; v0.230.0), un truco y un pack de texturas en la Ally (v0.223.0).
 - En la Ally, un juego de Xbox 360, otro de PlayStation 3 (antes, su firmware, de la web de PlayStation) y otro de Switch: la app instala Ryubing y Eden; las claves y el firmware de tu consola, en la carpeta «Switch» de los juegos (v0.225.0).
+- En la Ally, el mando de la Wii de verdad (v0.233.0): emparejarlo desde «Con qué se juega» de un juego de Wii o de Wii U (botón rojo, debajo de la tapa de las pilas) y que siga emparejado al día siguiente. Hace falta una barra de sensores delante de la tele.
+- En la Ally, un juego de Wii con el mando de PlayStation 5 y «Nunchuk» o «De lado»: apuntar con la palanca y moverlo (v0.233.0).
+- Borrar un estado a propósito y recuperarlo desde «Estados borrados hace poco», en las opciones del juego (v0.233.0).
 - Final Fantasy IX de PlayStation: falta un `.sbi` por disco, con el mismo nombre que el disco.
 - Lista de juegos para la nota, la duración y el impacto, y carátulas de los de fuera.
 - Lista de «Fáciles sin mando» (v0.212.0): pasarla al otro proyecto, pegar la respuesta y ver si los valores cuadran.
@@ -62,12 +66,10 @@ Lista viva, pedida el 31/12/2026. Lo que se confirma se quita de aquí y queda e
 
 ## Después
 
-- Wii en la Ally: el mando de la Wii de verdad (apuntar, moverlo y el Nunchuk), aparcado por el usuario el 1/1/2027: la mayoría se juegan con mando normal.
 - AYN Thor (Android): aparcada por el usuario el 1/1/2027. Lo más rápido, probar la app en su Chrome; lo mejor, la misma app con los emuladores de Android.
 - El resto de consolas del iPhone en la Ally (PSP, DS, 3DS, Dreamcast, Saturn y las clásicas): más adelante, porque las juega en el móvil.
 - Que la app se abra sola con Windows en la Ally: cuando esté estable (decisión del usuario del 1/1).
 - Rendimiento de las consolas: en pausa hasta que lleguen los registros de arriba (decisión del usuario del 1/1).
-- Ideas de la revisión del 1/1, sin decidir: la última nota a la vista al abrir un juego que llevas semanas sin tocar, el resumen del año como imagen, «¿A qué juego ahora?» dentro de la app, listas propias, pasar los «Ratos sueltos» de un año a otro y una papelera de estados.
 - Persona 4 Golden: seguir cuando el usuario juegue más. Dejar en la tarjeta gráfica las mallas que no cambian, mirado el 2/1 y descartado: un 2 o un 3 % por bastante riesgo.
 - Leve: elegir la plataforma con el mando en la ficha de un juego de fuera, y la cola del filtro de sonido de PS Vita.
 

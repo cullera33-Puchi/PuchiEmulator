@@ -40,8 +40,15 @@ func (m *enMarcha) pedir(que string) error {
 	if err != nil {
 		return err
 	}
-	r.Body.Close()
+	defer r.Body.Close()
 	if r.StatusCode != 200 {
+		// Lo que dice el otro: con un juego abierto no se va
+		var x struct {
+			Error string `json:"error"`
+		}
+		if json.NewDecoder(io.LimitReader(r.Body, 1<<16)).Decode(&x) == nil && x.Error != "" {
+			return errors.New(x.Error)
+		}
 		return errors.New(r.Status)
 	}
 	return nil
@@ -118,6 +125,7 @@ func servir(conVentana bool) error {
 	if instalado() {
 		os.Remove(rutaInstalado() + ".viejo")
 		os.Remove(filepath.Join(carpetaPropia(), producto+"-nuevo.exe"))
+		quitarSdlViejas()
 	}
 	seguirElDeAntes()
 	// Si el ordenador se apagó con un juego abierto, sus ajustes de siempre. Con el emulador abierto, no: los escribe él al cerrarse
@@ -134,6 +142,9 @@ func servir(conVentana bool) error {
 	// Adelantado: lo primero que se pida ya sabe dónde está cada emulador
 	go func() { buscarEmuladores(leerConfig()) }()
 	abrirApp = func() { s.ventana() }
+	if laApp != nil {
+		go seguirMandos(s.fin, func() bool { return time.Since(time.UnixMilli(s.pulso.Load())) < 150*time.Second })
+	}
 	vigia := make(chan struct{})
 	go func() {
 		s.vigilar()
@@ -196,6 +207,14 @@ func (s *servidor) vigilar() {
 			}
 		}
 		antes = abiertos
+		if len(abiertos) == 0 && !jugando() && hay(propio(sinVolver)) {
+			// El programa se cayó con un juego abierto y hasta ahora no se ha cerrado: sus ajustes de siempre
+			s.hacer("", func(*Programa) {
+				if !jugando() {
+					volverImagen()
+				}
+			})
+		}
 		// Con otro emulador abierto se espera: su partida puede estar a medio escribir
 		if !pendiente.IsZero() && len(abiertos) == 0 && !jugando() && time.Since(pendiente) >= pausa/2 {
 			pendiente = time.Time{}
@@ -493,7 +512,13 @@ func (s *servidor) accion(que string, cuerpo []byte) (res any, err error) {
 			}
 			res = hecho
 		case "desinstalar":
-			err = desinstalarDeWindows()
+			if jugando() {
+				err = errors.New(conJuego)
+				return
+			}
+			if err = desinstalarDeWindows(); err != nil {
+				return
+			}
 			time.AfterFunc(time.Second, s.acabar)
 			res = hecho
 		default:

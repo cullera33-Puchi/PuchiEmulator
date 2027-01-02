@@ -101,8 +101,10 @@ export async function renombrarLista(lista: string, nombre: string, ahora = Date
 export async function borrarLista(lista: string, ahora = Date.now()): Promise<() => Promise<void>> {
   const l = await leerUna(lista)
   if (!l) return async () => undefined
-  await ponerListas([{ ...l, juegos: {}, borrada: true, cambiada: despues(ahora, l.cambiada) }])
-  return () => ponerListas([{ ...l, cambiada: despues(Date.now(), despues(ahora, l.cambiada)) }])
+  // Después también de lo último que se hizo con sus juegos, que puede venir de un aparato con la hora adelantada
+  const borrada = despues(ahora, Math.max(l.cambiada, ...Object.values(l.juegos).map(Math.abs)))
+  await ponerListas([{ ...l, juegos: {}, borrada: true, cambiada: borrada }])
+  return () => ponerListas([{ ...l, cambiada: despues(Date.now(), borrada) }])
 }
 
 /** Las de una copia, comprobadas */

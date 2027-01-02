@@ -3,6 +3,7 @@
  * seguridad, registro, aspecto y versión. Es una pantalla apilada: «‹ Juegos» o deslizar desde el
  * borde izquierdo para volver.
  */
+import { Enlace } from '../componentes/Enlace'
 import { ArchiveRestore, ChevronLeft, ChevronRight, Disc, FolderOpen, Gamepad2, HardDrive, Joystick, Image as ImageIcon, Info, Laptop, Lightbulb, ListChecks, Monitor, Moon, Palette, ScrollText, SunMoon, Tv, Volume2, type LucideIcon } from 'lucide-react'
 import { Fragment, useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
@@ -24,7 +25,7 @@ import { NOMBRE_REGION_MCD, problemaBiosNeoGeo, problemaBiosPsx, validarBiosDc, 
 import { quitarDeLaBiblioteca } from '../lib/biblioteca'
 import { calcularSobrante, guardadoSinJuego, ocupacionPorJuego, type JuegoQuitado, type OcupacionJuego } from '../lib/ocupacion'
 import { aplicarLetra } from '../lib/letra'
-import { type Juego, borrarEstadosDe, borrarProgreso, espacioUsado, estadosCopiados, liberarEspacio, listarSesiones, moverRomsAFicheros, olvidarCopiados, OtraVentana, pesoDelResto, guardarBiosDc, guardarBiosMcd, guardarBiosNeoGeo, guardarBiosPsx, guardarBiosSaturn, listarFuera, listarJuegos, ocupacionGuardada, listarPartidas, pedirPersistencia } from '../lib/almacen'
+import { type Juego, contarPapelera, DIAS_PAPELERA, pesoPapelera, vaciarPapelera, borrarEstadosDe, borrarProgreso, espacioUsado, estadosCopiados, liberarEspacio, listarSesiones, moverRomsAFicheros, olvidarCopiados, OtraVentana, pesoDelResto, guardarBiosDc, guardarBiosMcd, guardarBiosNeoGeo, guardarBiosPsx, guardarBiosSaturn, listarFuera, listarJuegos, ocupacionGuardada, listarPartidas, pedirPersistencia } from '../lib/almacen'
 import { ErrorArchivo, importarCopias, mirarCopia } from '../lib/copias'
 import { cuando, cuandoCorto, plural, tamano } from '../lib/formato'
 import { borrarRegistro, copiarTexto, enviarTexto, leerRegistro, registrar, suscribirRegistro, textoRegistro } from '../lib/registro'
@@ -36,8 +37,8 @@ import { DatosN3ds } from '../componentes/DatosN3ds'
 import { DatosVita } from '../componentes/DatosVita'
 import { ParaRecomendar } from '../componentes/ParaRecomendar'
 import { PartidasWindows } from '../componentes/PartidasWindows'
-import { EsteOrdenador } from '../componentes/Ordenador'
-import { EN_ORDENADOR } from '../lib/ordenador'
+import { actualizar, EsteOrdenador } from '../componentes/Ordenador'
+import { EN_ORDENADOR, versionNueva } from '../lib/ordenador'
 import { aplicarActualizacion, buscarActualizacion, useActualizacionPendiente } from '../lib/actualizacion'
 
 function useRegistro() {
@@ -111,6 +112,7 @@ export function Ajustes({ alVolver }: { alVolver: () => void }) {
   const [copias, setCopias] = useState<MetaCopia[] | null>(null)
   const [copiaElegida, setCopiaElegida] = useState<MetaCopia | null>(null)
   // Almacenamiento por juego (v0.38.0): se calcula al abrir el apartado
+  const [papelera, setPapelera] = useState(0)
   const [ocupacion, setOcupacion] = useState<{ juegos: OcupacionJuego[]; sinJuego: JuegoQuitado[] } | null>(null)
   // Lo de los juegos quitados y los huecos de lo ya borrado (v0.82.0)
   const [verQuitados, setVerQuitados] = useState(false)
@@ -125,6 +127,19 @@ export function Ajustes({ alVolver }: { alVolver: () => void }) {
   const [buscando, setBuscando] = useState(false)
   const buscar = async () => {
     setBuscando(true)
+    if (EN_ORDENADOR) {
+      // El programa de Windows lleva la app dentro: se actualizan juntos (v0.233.0)
+      try {
+        const v = await versionNueva()
+        if (v.hay) avisar(`Hay una versión nueva, la ${v.version}`, { texto: 'Actualizar', fn: () => void actualizar().catch((e: Error) => avisar(e.message)) })
+        else avisar(`Tienes la última versión (${APP_VERSION})`)
+      } catch (e) {
+        avisar((e as Error).message)
+      } finally {
+        setBuscando(false)
+      }
+      return
+    }
     const r = await buscarActualizacion()
     setBuscando(false)
     registrar('info', 'Buscar actualización', { resultado: r })
@@ -274,9 +289,11 @@ export function Ajustes({ alVolver }: { alVolver: () => void }) {
     const [juegos, guardado, sesiones] = await Promise.all([listarJuegos(), ocupacionGuardada(), listarSesiones()])
     setOcupacion({ juegos: ocupacionPorJuego(juegos, guardado), sinJuego: guardadoSinJuego(juegos, guardado, sesiones) })
     const [uso, resto, copiasBytes] = await Promise.all([espacioUsado(), pesoDelResto(), tamanoCopias().catch(() => 0)])
+    const tirados = await pesoPapelera()
     setEspacio(uso)
+    setPapelera(tirados)
     if (!uso) return
-    const enBase = [...guardado.values()].reduce((s, g) => s + g.bytesEstados + g.partida, resto)
+    const enBase = [...guardado.values()].reduce((s, g) => s + g.bytesEstados + g.partida, resto + tirados)
     setSobrante({ bytes: await calcularSobrante(uso.usado, enBase + copiasBytes), enBase })
   }, [])
   useEffect(() => {
@@ -289,13 +306,15 @@ export function Ajustes({ alVolver }: { alVolver: () => void }) {
   const borrarEstadosDeJuego = async (o: OcupacionJuego) => {
     const ok = await confirmar({
       titulo: `¿Borrar los estados guardados de «${o.juego.nombre}»?`,
-      mensaje: 'La partida del juego no se toca. Los estados no se pueden recuperar después.',
+      mensaje: `La partida del juego no se toca. Los estados no se pueden recuperar después${(await contarPapelera(o.juego.id)) ? ', tampoco los que borraste hace poco' : ''}.`,
       aceptar: 'Borrar estados',
       destructivo: true,
     })
     if (!ok) return
     setOcupacionElegida(null)
+    // Aquí se borra para hacer sitio: sin pasar por la papelera
     const borrados = await borrarEstadosDe(o.juego.id)
+    await vaciarPapelera(o.juego.id)
     registrar('info', 'Estados de un juego borrados', { estados: borrados })
     await calcularOcupacion()
     void espacioUsado().then(setEspacio)
@@ -315,13 +334,29 @@ export function Ajustes({ alVolver }: { alVolver: () => void }) {
     if (!ok) return
     try {
       if (lista.some((q) => q.hayPartida)) await crearCopia('previa')
-      for (const q of lista) await borrarProgreso(q.id)
+      for (const q of lista) {
+        await borrarProgreso(q.id)
+        await vaciarPapelera(q.id)
+      }
       registrar('info', 'Borrado lo guardado de juegos quitados', { juegos: lista.length, mb: Math.round(bytes / 1e6) })
       recargarCopias()
       if (lista.length === ocupacion?.sinJuego.length) setVerQuitados(false)
       avisar(`${tamano(bytes)} borrados`)
     } catch (e) {
       registrar('error', 'No se pudo borrar lo de los juegos quitados', (e as Error).message)
+      avisar('No se ha podido borrar')
+    }
+    await calcularOcupacion()
+  }
+
+  const vaciarBorrados = async () => {
+    if (!(await confirmar({ titulo: '¿Borrar del todo los estados borrados?', mensaje: `Son ${tamano(papelera)}. Si no haces nada, se borran solos a los ${DIAS_PAPELERA} días.`, aceptar: 'Borrar del todo', destructivo: true }))) return
+    try {
+      await vaciarPapelera()
+      registrar('info', 'Papelera de estados vaciada', { mb: Math.round(papelera / 1e6) })
+      avisar(`${tamano(papelera)} borrados`)
+    } catch (e) {
+      registrar('error', 'No se pudo vaciar la papelera de estados', (e as Error)?.message)
       avisar('No se ha podido borrar')
     }
     await calcularOcupacion()
@@ -1000,6 +1035,15 @@ export function Ajustes({ alVolver }: { alVolver: () => void }) {
                   <ChevronRight size={18} className="text-zinc-400" />
                 </span>
               </button>
+              {papelera > 0 && (
+                <>
+                  <div className="separador" />
+                  <button className="fila justify-between" onClick={() => void vaciarBorrados()}>
+                    <span>Estados borrados hace poco</span>
+                    <span className="text-zinc-500">{tamano(papelera)}</span>
+                  </button>
+                </>
+              )}
               {!!ocupacion?.sinJuego.length && (
                 <>
                   <div className="separador" />
@@ -1148,6 +1192,8 @@ export function Ajustes({ alVolver }: { alVolver: () => void }) {
                 </button>
               )}
             </div>
+            {!EN_ORDENADOR && (
+              <>
             <div className="lista mt-6">
               <div className="fila justify-between">
                 <span>Emulación en un hilo aparte</span>
@@ -1155,61 +1201,63 @@ export function Ajustes({ alVolver }: { alVolver: () => void }) {
               </div>
             </div>
             <p className="pie-grupo">Déjalo activado: el juego va en su propio hilo y no compite con la app. Desactívalo solo si un juego no se ve o va peor que antes; vuelve a ir como hasta la versión 0.30. Cuenta al abrir el siguiente juego.</p>
+              </>
+            )}
             <p className="cabecera-grupo mt-6">Núcleos de emulación</p>
             <div className="lista">
               {NUCLEOS.map(([consolas, nombre, licencia, url], i) => (
                 <div key={nombre}>
                   {i > 0 && <div className="separador" />}
-                  <a className="fila justify-between gap-3" href={url} target="_blank" rel="noreferrer">
+                  <Enlace className="fila justify-between gap-3" href={url}>
                     <span className="min-w-0">
                       <span className="block">{nombre}</span>
                       <span className="block texto-13 text-zinc-500">{consolas}</span>
                     </span>
                     <span className="shrink-0 text-zinc-500">{licencia}</span>
-                  </a>
+                  </Enlace>
                 </div>
               ))}
               <div className="separador" />
-              <a className="fila justify-between" href="https://github.com/libretro-thumbnails/libretro-thumbnails" target="_blank" rel="noreferrer">
+              <Enlace className="fila justify-between" href="https://github.com/libretro-thumbnails/libretro-thumbnails">
                 <span>Carátulas</span>
                 <span className="text-zinc-500">libretro-thumbnails</span>
-              </a>
+              </Enlace>
               <div className="separador" />
-              <a className="fila justify-between gap-3" href="https://github.com/libretro/retroarch-assets" target="_blank" rel="noreferrer">
+              <Enlace className="fila justify-between gap-3" href="https://github.com/libretro/retroarch-assets">
                 <span className="min-w-0">
                   <span className="block">Iconos de las consolas</span>
                   <span className="block texto-13 text-zinc-500">Tema Systematic, de baxysquare y colaboradores</span>
                 </span>
                 <span className="shrink-0 text-zinc-500">CC BY 4.0</span>
-              </a>
+              </Enlace>
               <div className="separador" />
-              <a className="fila justify-between gap-3" href="https://github.com/dolphin-emu/dolphin/tree/master/Data/Sys/GC" target="_blank" rel="noreferrer">
+              <Enlace className="fila justify-between gap-3" href="https://github.com/dolphin-emu/dolphin/tree/master/Data/Sys/GC">
                 <span className="min-w-0">
                   <span className="block">Letra del sistema de GameCube</span>
                   <span className="block texto-13 text-zinc-500">De Dolphin, basada en Droid Sans de Google</span>
                 </span>
                 <span className="shrink-0 text-zinc-500">Apache 2.0</span>
-              </a>
+              </Enlace>
               <div className="separador" />
-              <a className="fila justify-between gap-3" href="https://github.com/GPUOpen-Effects/FidelityFX-FSR" target="_blank" rel="noreferrer">
+              <Enlace className="fila justify-between gap-3" href="https://github.com/GPUOpen-Effects/FidelityFX-FSR">
                 <span className="min-w-0">
                   <span className="block">Escalado de la imagen</span>
                   <span className="block texto-13 text-zinc-500">FidelityFX Super Resolution 1.0, de AMD</span>
                 </span>
                 <span className="shrink-0 text-zinc-500">MIT</span>
-              </a>
+              </Enlace>
               <div className="separador" />
-              <a className="fila justify-between" href="https://github.com/libretro/libretro-database" target="_blank" rel="noreferrer">
+              <Enlace className="fila justify-between" href="https://github.com/libretro/libretro-database">
                 <span>Trucos</span>
                 <span className="text-zinc-500">libretro-database, CC BY-SA 4.0</span>
-              </a>
+              </Enlace>
               {EN_ORDENADOR && (
                 <>
                   <div className="separador" />
-                  <a className="fila justify-between" href="https://github.com/libsdl-org/SDL" target="_blank" rel="noreferrer">
+                  <Enlace className="fila justify-between" href="https://github.com/libsdl-org/SDL">
                     <span>Mandos por Bluetooth</span>
                     <span className="text-zinc-500">SDL 3, zlib</span>
-                  </a>
+                  </Enlace>
                 </>
               )}
             </div>

@@ -144,7 +144,7 @@ export async function prepararLlevar(ahora = new Date()): Promise<ParaLlevar | n
   const atras = atrasadas(juegos, fechas, sesiones, ahora.getTime())
   registrar('info', 'Partidas preparadas para Windows', { partidas: n, sinEntender: sinEntender.length, atrasadas: atras.length, kb: Math.round(datos.length / 1024) })
   // Lo que lleva, sin la hora: si no cambia, no hay nada que volver a subir
-  const firma = await resumen([lista.map((x) => [x.id, x.serie, 'contenido' in x ? [x.huella, x.previas?.length] : 0]), biblioteca?.firma])
+  const firma = await resumen([lista.map((x) => [x.id, x.serie, 'contenido' in x ? [x.huella, x.previas] : 0]), biblioteca?.firma])
   return { fichero: new File([datos as BlobPart], siguienteNombre(ahora), { type: 'application/zip' }), partidas: n, atrasadas: atras, sinEntender, firma }
 }
 
@@ -205,13 +205,13 @@ export async function abrirPaquete(b: Uint8Array, aMano = false): Promise<Paquet
     const p = await leerPartida(juego.id)
     const contenido = p && aFicheros(juego.sistema, p, juego.serie)
     // Una partida de aquí que no se entiende también es algo que se puede perder: se pregunta
-    const aqui = contenido ? { huella: huella(juego.sistema, contenido), previas: h[juego.id] ?? [] } : p && !sinPartidaPropia(juego.sistema, p, juego.serie) ? { huella: 'desconocida', previas: [] } : null
+    const aqui = contenido ? { huella: huella(juego.sistema, contenido), previas: h[juego.id] ?? [] } : p && !sinPartidaPropia(juego.sistema, p, juego.serie) ? { huella: 'desconocida', previas: h[juego.id] ?? [] } : null
     // Una que ya se tuvo aquí y se borró a propósito, para empezar de cero, no vuelve sola; pedida a mano, sí (v0.232.0)
     const borrada = !aMano && !aqui && (h[juego.id] ?? []).includes(llega.huella)
     llegadas.push({ juego, llega, decision: borrada ? 'queda' : decidir(llega, aqui), fechaAqui: p?.fecha })
   }
   registrar('info', 'Partidas de Windows abiertas', { origen: indice.origen, ...cuentas(llegadas), sinJuego: sinJuego.length })
-  return { creado: indice.creado, origen: indice.origen, llegadas, sinJuego, ...(traido ? { biblioteca: { sesiones: traido.sesiones, juegos: traido.juegos } } : {}) }
+  return { creado: indice.creado, origen: indice.origen, llegadas, sinJuego, ...(traido ? { biblioteca: { sesiones: traido.sesiones, juegos: traido.juegos, listas: traido.listas } } : {}) }
 }
 
 /** Antes de borrar la partida de un juego: que la del otro aparato, si es la misma, no la devuelva */
@@ -261,7 +261,8 @@ export async function traerPartidas(elegidas: Llegada[], seQuedan: Llegada[] = [
       nombres.push(juego.nombre)
     }
     try {
-      nuevas.push({ id: juego.id, fecha: llega.fecha, ...deFicheros(juego.sistema, llega.contenido, antes) })
+      // Con la hora del otro aparato adelantada, lo que se juegue aquí después parecería de antes (v0.233.0)
+      nuevas.push({ id: juego.id, fecha: Math.min(llega.fecha, Date.now()), ...deFicheros(juego.sistema, llega.contenido, antes) })
     } catch (e) {
       registrar('aviso', 'Partida de Windows que no se entiende', { sistema: juego.sistema, motivo: (e as Error).message })
       fallos.push(juego.nombre)

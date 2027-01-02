@@ -248,10 +248,13 @@ function Pantallas() {
   // Abierto desde «Todos los juegos», se vuelve a ella (v0.191.0)
   const deTodas = useRef(false)
   deTodas.current = vista.actual.tipo === 'biblioteca' && vista.actual.consola === 'todas'
-  const sinJuego = useCallback(() => !enJuego.current, [])
+  // En el ordenador el juego no es una pantalla de la app (v0.233.0)
+  const jugandoAqui = useRef(false)
+  const sinJuego = useCallback(() => !enJuego.current && !jugandoAqui.current, [])
   const copiaDiaria = useCopiaDiaria(sinJuego)
   const enviarAlSalir = useEnviarAlSalir(sinJuego)
   const [aqui, setAqui] = useState<{ juego: TipoJuego; soloBajar?: boolean; yaAbierto?: boolean } | null>(null)
+  jugandoAqui.current = !!aqui
   // La ventana se ha vuelto a abrir con un juego en marcha (v0.225.0): su menú, otra vez a mano
   useEffect(() => {
     if (!EN_ORDENADOR) return

@@ -1,5 +1,4 @@
-// La Wii, con un mando normal: el juego lo ve como el mando clásico y como el de GameCube. Apuntar y mover el mando de la Wii,
-// pendiente
+// La Wii con el mando clásico, que es un mando normal, y lo que dice la cabecera de un disco. Los demás mandos, en mando_wii.go
 package main
 
 import (

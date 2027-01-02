@@ -3,7 +3,7 @@
  * estados, favorito, notas, estado, carátula, nombre, partida en un fichero y quitarlo. Se abren al mantener
  * pulsada su carátula en el inicio o en la biblioteca, con «…» o con X o Y en el mando.
  */
-import { CalendarPlus, Check, ChevronRight, ListPlus, NotebookPen, Play, Star, Trash2 } from 'lucide-react'
+import { CalendarPlus, Check, ChevronRight, History, ListPlus, NotebookPen, Play, Star, Trash2 } from 'lucide-react'
 import { useEffect, useRef, useState, type ReactElement } from 'react'
 import { altavoz } from '../emulador/audio'
 import { leerAjustes } from '../lib/ajustes'
@@ -25,6 +25,7 @@ import {
   listarListas,
   listarSesiones,
   pesoDeMas,
+  contarPapelera,
   resumenEstados,
   type DatosCritica,
   type EntradaDiario,
@@ -46,7 +47,8 @@ import { enLista, vivas } from '../lib/listas'
 import { registrar } from '../lib/registro'
 import { crearCopia } from '../lib/seguridad'
 import { SISTEMAS, soloOrdenador } from '../lib/sistemas'
-import { BorrarEstados, elegibles, nombreDeRanura } from './BorrarEstados'
+import { BorrarEstados, cuantoDura, elegibles, nombreDeRanura, useTirarEstados } from './BorrarEstados'
+import { EstadosBorrados } from './EstadosBorrados'
 import { CapturaEstado } from './CapturaEstado'
 import { CapturasJuego } from './CapturasJuego'
 import { hayPanel, InsigniaMia, PanelCritica } from './Critica'
@@ -82,6 +84,8 @@ interface Detalle {
   listas: string[]
   /** Los estados guardados por el usuario, sin sus datos (v0.86.0): el rápido y las ranuras */
   estados: ResumenEstado[]
+  /** Los que hay en la papelera (v0.233.0) */
+  borrados: number
 }
 
 interface Opciones {
@@ -99,7 +103,8 @@ export function useOpcionesJuego({ alJugar, alCambiar }: Opciones): { abrir: (ju
   const [verEstados, setVerEstados] = useState(false)
   const [borrando, setBorrando] = useState(false)
   // Sin ninguno (se acaban de borrar todos), de vuelta a las opciones del juego
-  const enEstados = verEstados && (borrando || !!detalle?.estados.length)
+  const [viendoBorrados, setViendoBorrados] = useState(false)
+  const enEstados = verEstados && (borrando || viendoBorrados || !!detalle?.estados.length)
   const [notasDe, setNotasDe] = useState<Juego | null>(null)
   const [puntuando, setPuntuando] = useState<EntradaDiario | null>(null)
   const [listasDe, setListasDe] = useState<Juego | null>(null)
@@ -113,10 +118,11 @@ export function useOpcionesJuego({ alJugar, alCambiar }: Opciones): { abrir: (ju
   }
 
   const abrirDetalle = async (juego: Juego) => {
-    const [p, estados, c, n, sesiones, diario, critica, enPlan, listas] = await Promise.all([leerPartida(juego.id), resumenEstados(juego.id), leerCaratula(juego.id), leerNota(juego.id), listarSesiones(), leerDiario(juego.id), leerCritica(juego.id), sitioEnElPlan(juego.id), listarListas()])
+    const [p, estados, c, n, sesiones, diario, critica, enPlan, listas, borrados] = await Promise.all([leerPartida(juego.id), resumenEstados(juego.id), leerCaratula(juego.id), leerNota(juego.id), listarSesiones(), leerDiario(juego.id), leerCritica(juego.id), sitioEnElPlan(juego.id), listarListas(), contarPapelera(juego.id)])
     const t = porJuego(sesiones.filter((s) => s.juegoId === juego.id))[0]
     setVerEstados(false)
     setBorrando(false)
+    setViendoBorrados(false)
     setDetalle({
       juego,
       partida: p?.fecha,
@@ -131,7 +137,13 @@ export function useOpcionesJuego({ alJugar, alCambiar }: Opciones): { abrir: (ju
       imagen: c && URL.createObjectURL(new Blob([c.datos], { type: 'image/jpeg' })),
       // Los que se pueden abrir desde aquí; el de seguir donde se dejó ya es «Seguir donde lo dejé»
       estados: elegibles(estados),
+      borrados,
     })
+  }
+
+  const releerEstados = async (id: string) => {
+    const [estados, borrados] = await Promise.all([resumenEstados(id), contarPapelera(id)])
+    setDetalle((d) => (d?.juego.id === id ? { ...d, estados: elegibles(estados), borrados } : d))
   }
 
   const cambiarFavorito = async (j: Juego) => {
@@ -163,8 +175,10 @@ export function useOpcionesJuego({ alJugar, alCambiar }: Opciones): { abrir: (ju
     await alCambiar()
   }
 
+  const [renombrando, setRenombrando] = useState<{ juego: Juego; nombre: string } | null>(null)
   const renombrar = async (j: Juego) => {
-    const nombre = window.prompt('Nombre del juego', j.nombre)?.trim()
+    const nombre = renombrando?.nombre.trim()
+    setRenombrando(null)
     if (!nombre || nombre === j.nombre) return
     await modificarJuego(j.id, (x) => ({ ...x, nombre }))
     await olvidarSiNoHay(j.id).catch(() => undefined)
@@ -259,25 +273,27 @@ export function useOpcionesJuego({ alJugar, alCambiar }: Opciones): { abrir: (ju
     })
   }
 
+  const tirarEstados = useTirarEstados()
   const borrarPartida = async (j: Juego) => {
     // Con confirmación (v0.105.0): bastaba un toque, con un aviso de 4 segundos para deshacerlo, que además leía todos los estados
     const [conPartida, estados] = await Promise.all([hayPartida(j.id), contarEstados(j.id)])
     const que = [conPartida ? 'la partida' : '', estados ? (estados === 1 ? 'un estado guardado' : `${estados} estados guardados`) : ''].filter(Boolean).join(' y ')
     const ok = await confirmar({
       titulo: '¿Borrar la partida y los estados?',
-      mensaje: `Se borra lo guardado de «${j.nombre}»: ${que}.${estados ? ' Los estados no se pueden recuperar.' : ''}${conPartida ? ' De la partida se guarda antes una copia, en Ajustes, Copias de seguridad.' : ''}`,
+      mensaje: `Se borra lo guardado de «${j.nombre}»: ${que}.${estados ? ` ${cuantoDura(0).replace('Se quedan', 'Los estados se quedan')}` : ''}${conPartida ? ' De la partida se guarda antes una copia, en Ajustes, Copias de seguridad.' : ''}`,
       aceptar: 'Borrar',
       destructivo: true,
     })
     if (!ok) return
     try {
       if (conPartida) await crearCopia('previa')
-      if (conPartida) await recordarBorrada(j)
     } catch (e) {
       registrar('error', 'Partida sin borrar: no se pudo guardar la copia', (e as Error)?.message)
       avisar('No se ha podido guardar la copia: no se ha borrado nada')
       return
     }
+    if (estados && !(await tirarEstados(j.id))) return
+    if (conPartida) await recordarBorrada(j)
     await borrarProgreso(j.id)
     setDetalle(null)
     registrar('info', 'Partida borrada', { estados })
@@ -315,10 +331,11 @@ export function useOpcionesJuego({ alJugar, alCambiar }: Opciones): { abrir: (ju
               <>
             <div className="lista" data-foco-inicial>
               <button className="fila" onClick={() => jugar(detalle.juego, !!detalle.estado)}>
-                <span className="flex-1 text-acento dark:text-acento-oscuro">{detalle.estado ? 'Seguir donde lo dejé' : 'Jugar'}</span>
+                <span className="flex-1 text-acento dark:text-acento-oscuro">{detalle.estado && !EN_ORDENADOR ? 'Seguir donde lo dejé' : 'Jugar'}</span>
                 <ChevronRight size={18} className="text-zinc-400" />
               </button>
-              {detalle.estado && (
+              {/* Los estados y el punto donde se dejó son del iPhone: el emulador de aquí lleva los suyos (v0.233.0) */}
+              {detalle.estado && !EN_ORDENADOR && (
                 <>
                   <div className="separador" />
                   <button className="fila" onClick={() => jugar(detalle.juego, false)}>
@@ -327,7 +344,23 @@ export function useOpcionesJuego({ alJugar, alCambiar }: Opciones): { abrir: (ju
                   </button>
                 </>
               )}
-              {detalle.estados.length > 0 && (
+              {!EN_ORDENADOR && !detalle.estados.length && detalle.borrados > 0 && (
+                <>
+                  <div className="separador" />
+                  <button
+                    className="fila"
+                    onClick={() => {
+                      setViendoBorrados(true)
+                      setVerEstados(true)
+                    }}
+                  >
+                    <span className="flex-1 text-acento dark:text-acento-oscuro">Estados borrados hace poco</span>
+                    <span className="texto-15 text-zinc-500">{detalle.borrados}</span>
+                    <ChevronRight size={18} className="text-zinc-400" />
+                  </button>
+                </>
+              )}
+              {!EN_ORDENADOR && detalle.estados.length > 0 && (
                 <>
                   <div className="separador" />
                   <button className="fila" onClick={() => setVerEstados(true)}>
@@ -340,8 +373,8 @@ export function useOpcionesJuego({ alJugar, alCambiar }: Opciones): { abrir: (ju
             </div>
             <p className="pie-grupo">
               {detalle.juego.enNube && !EN_ORDENADOR ? 'El juego no está en el iPhone: al abrirlo, la app te pide su fichero. ' : ''}
-              {detalle.estado ? `Lo dejaste ${cuando(detalle.estado)}. ` : ''}
-              {detalle.estado ? 'Arrancar desde el principio carga la partida que guardaste dentro del juego.' : ''}
+              {detalle.estado && !EN_ORDENADOR ? `Lo dejaste ${cuando(detalle.estado)}. ` : ''}
+              {detalle.estado && !EN_ORDENADOR ? 'Arrancar desde el principio carga la partida que guardaste dentro del juego.' : ''}
             </p>
               </>
             )}
@@ -389,7 +422,7 @@ export function useOpcionesJuego({ alJugar, alCambiar }: Opciones): { abrir: (ju
             </div>
 
             <p className="cabecera-grupo mt-5">Estado</p>
-            <div className="flex flex-wrap gap-2" role="radiogroup" aria-label="Estado del juego">
+            <div className="flex flex-wrap gap-2" role="radiogroup" aria-label="Estado del juego" data-solo-a="">
               {ESTADOS.map((e) => {
                 const puesto = estadoDe(detalle.juego) === e
                 return (
@@ -436,7 +469,10 @@ export function useOpcionesJuego({ alJugar, alCambiar }: Opciones): { abrir: (ju
                 <ChevronRight size={18} className="text-zinc-400" />
               </button>
               <div className="separador" />
-              <button className="fila text-acento dark:text-acento-oscuro" onClick={() => void renombrar(detalle.juego)}>
+              <button className="fila text-acento dark:text-acento-oscuro" onClick={() => {
+                    setRenombrando({ juego: detalle.juego, nombre: detalle.juego.nombre })
+                    setDetalle(null)
+                  }}>
                 Cambiar el nombre
               </button>
             </div>
@@ -565,7 +601,7 @@ export function useOpcionesJuego({ alJugar, alCambiar }: Opciones): { abrir: (ju
               <button className="fila text-red-600 dark:text-red-500" onClick={() => void quitar(detalle.juego)}>
                 Quitar de la biblioteca
               </button>
-              {(detalle.partida || detalle.estado) && (
+              {!EN_ORDENADOR && (detalle.partida || detalle.estado) && (
                 <>
                   <div className="separador" />
                   <button className="fila text-red-600 dark:text-red-500" onClick={() => void borrarPartida(detalle.juego)}>
@@ -579,20 +615,43 @@ export function useOpcionesJuego({ alJugar, alCambiar }: Opciones): { abrir: (ju
         )}
       </Hoja>
 
-      <Hoja abierta={!!detalle && enEstados} alCerrar={() => setDetalle(null)} titulo={borrando ? 'Borrar estados' : 'Estados guardados'}>
-        {detalle && borrando && (
+      <Hoja abierta={!!renombrando} alCerrar={() => setRenombrando(null)} titulo="Cambiar el nombre">
+        {renombrando && (
+          <form
+            onSubmit={(e) => {
+              e.preventDefault()
+              void renombrar(renombrando.juego)
+            }}
+          >
+            <input
+              className="h-12 w-full rounded-xl bg-white px-4 texto-17 outline-none dark:bg-zinc-800"
+              aria-label="Nombre del juego"
+              value={renombrando.nombre}
+              maxLength={200}
+              autoCapitalize="sentences"
+              autoCorrect="off"
+              enterKeyHint="done"
+              onChange={(e) => setRenombrando({ ...renombrando, nombre: e.target.value })}
+            />
+            <button className="boton-lleno mt-4 w-full disabled:opacity-40" disabled={!renombrando.nombre.trim()}>
+              Guardar
+            </button>
+          </form>
+        )}
+      </Hoja>
+
+      <Hoja abierta={!!detalle && enEstados} alCerrar={() => setDetalle(null)} titulo={viendoBorrados ? 'Borrados hace poco' : borrando ? 'Borrar estados' : 'Estados guardados'}>
+        {detalle && viendoBorrados && <EstadosBorrados id={detalle.juego.id} alCambiar={() => releerEstados(detalle.juego.id)} alTerminar={() => setViendoBorrados(false)} />}
+        {detalle && !viendoBorrados && borrando && (
           <BorrarEstados
             estados={detalle.estados}
-            alCambiar={async () => {
-              const estados = elegibles(await resumenEstados(detalle.juego.id))
-              setDetalle((d) => (d?.juego.id === detalle.juego.id ? { ...d, estados } : d))
-            }}
+            alCambiar={() => releerEstados(detalle.juego.id)}
             alTerminar={() => {
               setBorrando(false)
             }}
           />
         )}
-        {detalle && !borrando && (
+        {detalle && !viendoBorrados && !borrando && (
           <>
             <p className="pie-grupo mb-2">Toca uno para abrir el juego en ese momento. Una vez dentro, «Deshacer» te lleva a donde lo dejaste.</p>
             <div className="lista">
@@ -619,6 +678,16 @@ export function useOpcionesJuego({ alJugar, alCambiar }: Opciones): { abrir: (ju
                   <Trash2 size={20} /> Borrar estados…
                 </button>
               </div>
+            )}
+            {detalle.borrados > 0 && (
+              <div className="lista mt-4">
+              <button className="fila" onClick={() => setViendoBorrados(true)}>
+                <History size={20} className="text-acento dark:text-acento-oscuro" />
+                <span className="flex-1">Borrados hace poco</span>
+                <span className="texto-15 text-zinc-500">{detalle.borrados}</span>
+                <ChevronRight size={18} className="text-zinc-400" />
+              </button>
+            </div>
             )}
             <button className="boton-texto mt-4 w-full py-2" onClick={() => setVerEstados(false)}>
               Volver

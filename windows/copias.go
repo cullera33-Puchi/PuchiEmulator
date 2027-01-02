@@ -102,7 +102,7 @@ func (p *Programa) copiarTodo() (*CopiaHecha, error) {
 	if len(lista) == 0 || (firma == p.e.FirmaCopia && len(p.copias()) > 0) {
 		return r, p.guardar()
 	}
-	destino := filepath.Join(d, nombreCopia+ahora.Format(formaFecha)+".zip")
+	destino := filepath.Join(d, siguienteNombre(d, nombreCopia, ahora))
 	if err := os.MkdirAll(d, 0o755); err != nil {
 		return nil, err
 	}
@@ -338,12 +338,7 @@ func guardarPrevias(gs []guardada, ahora time.Time) error {
 	if err != nil {
 		return err
 	}
-	f := filepath.Join(carpetaPrevias(), "Antes "+ahora.Format(formaFecha)+".zip")
-	// Dos en el mismo segundo: la segunda, con el siguiente
-	for hay(f) {
-		ahora = ahora.Add(time.Second)
-		f = filepath.Join(carpetaPrevias(), "Antes "+ahora.Format(formaFecha)+".zip")
-	}
+	f := filepath.Join(carpetaPrevias(), siguienteNombre(carpetaPrevias(), "Antes ", ahora))
 	if err := escribir(f, b); err != nil {
 		return err
 	}
@@ -426,12 +421,7 @@ func (p *Programa) deshacer(procesos Procesos) (*Deshecho, error) {
 	if len(pasos) == 0 {
 		return r, nil
 	}
-	// Con una fecha posterior, para que sea la última aunque se haga en el mismo segundo
-	cuando := time.Now()
-	for "Antes "+cuando.Format(formaFecha)+".zip" <= n {
-		cuando = cuando.Add(time.Second)
-	}
-	if err := guardarPrevias(ahora, cuando); err != nil {
+	if err := guardarPrevias(ahora, time.Now()); err != nil {
 		return nil, err
 	}
 	for _, x := range pasos {
@@ -444,6 +434,9 @@ func (p *Programa) deshacer(procesos Procesos) (*Deshecho, error) {
 		}
 		// La del iPhone se queda entre las de antes: así no vuelve a entrar sola
 		x.k.Previas = conHuella(x.k.Previas, x.j.Huella)
+		if x.k.Borrada = ""; len(fs) == 0 {
+			x.k.Borrada = x.j.Base
+		}
 		r.Partidas++
 	}
 	os.Remove(ruta)

@@ -3,6 +3,7 @@
  * quitarla. Las miniaturas de la búsqueda se cargan de internet solo mientras la hoja está abierta.
  * Para un juego de fuera de la app (v0.192.0), la búsqueda es en la Wikipedia (`portadas.ts`).
  */
+import { EN_ORDENADOR } from '../lib/ordenador'
 import { Search } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
 import { borrarCaratula, guardarCaratula, leerCaratula, modificarJuego, type Caratula, type Juego, type JuegoFuera } from '../lib/almacen'
@@ -144,7 +145,7 @@ export function HojaCaratula({ juego, alCerrar, alCambiar }: Props) {
       {estado === 'buscando' && <p className="py-6 text-center texto-15 text-zinc-500">Buscando…</p>}
       {estado === 'error' && <p className="py-6 text-center texto-15 text-zinc-500">No se ha podido buscar. Comprueba la conexión.</p>}
       {estado === 'listo' && candidatos && candidatos.length === 0 && (
-        <p className="py-6 text-center texto-15 text-zinc-500">No hay carátulas con ese nombre. Prueba con otras palabras o elige una foto.</p>
+        <p className="py-6 text-center texto-15 text-zinc-500">No hay carátulas con ese nombre. Prueba con otras palabras{EN_ORDENADOR ? '' : ' o elige una foto'}.</p>
       )}
       {estado === 'listo' && candidatos && candidatos.length > 0 && (
         <div className="grid grid-cols-3 gap-3" data-testid="candidatos">
@@ -165,12 +166,15 @@ export function HojaCaratula({ juego, alCerrar, alCambiar }: Props) {
       </p>
 
       <div className="lista mt-4">
-        <button className="fila text-acento dark:text-acento-oscuro" onClick={() => selector.current?.click()}>
-          Elegir una foto
-        </button>
+        {/* En el ordenador saldría la ventana de Windows, que pide ratón: las fotos, desde el iPhone (v0.233.0) */}
+        {!EN_ORDENADOR && (
+          <button className="fila text-acento dark:text-acento-oscuro" onClick={() => selector.current?.click()}>
+            Elegir una foto
+          </button>
+        )}
         {tieneCaratula && (
           <>
-            <div className="separador" />
+            {!EN_ORDENADOR && <div className="separador" />}
             <button className="fila text-red-600 dark:text-red-500" onClick={() => void quitar()}>
               Quitar la carátula
             </button>

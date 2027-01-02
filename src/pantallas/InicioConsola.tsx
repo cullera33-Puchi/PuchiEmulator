@@ -3,7 +3,7 @@
  * marcado a la derecha fundida con el negro, su nombre en grande y dos filas, los juegos y las consolas.
  */
 import { useState } from 'react'
-import { Star } from 'lucide-react'
+import { LibraryBig, Star } from 'lucide-react'
 import { BotonLargo } from '../componentes/BotonLargo'
 import { DibujoConsola } from '../componentes/Consolas'
 import { NubeJuego } from '../componentes/NubeJuego'
@@ -13,21 +13,21 @@ import { cuando, plural } from '../lib/formato'
 import { CONSOLAS_APP, SISTEMAS, type Consola } from '../lib/sistemas'
 import type { InicioMandoProps } from './InicioMando'
 
-export function InicioConsola({ recientes, consolas, foto, cuantos, tiempoDe, alJugar, alOpciones, alAbrirConsola, alOpcionesConsola }: InicioMandoProps) {
-  const [marcado, setMarcado] = useState<{ juego?: string; consola?: Consola }>({})
+export function InicioConsola({ recientes, consolas, foto, cuantos, tiempoDe, alJugar, alOpciones, alAbrirConsola, alOpcionesConsola, alAbrirTodas }: InicioMandoProps) {
+  const [marcado, setMarcado] = useState<{ juego?: string; consola?: Consola; todas?: boolean }>({})
   const todas = [...consolas.conJuegos, ...consolas.sinJuegos]
-  const r = recientes.find((x) => x.juego.id === marcado.juego) ?? (marcado.consola ? undefined : recientes[0])
-  const c = r ? undefined : (marcado.consola ?? todas[0])
+  const r = recientes.find((x) => x.juego.id === marcado.juego) ?? (marcado.consola || marcado.todas ? undefined : recientes[0])
+  const c = r || marcado.todas ? undefined : (marcado.consola ?? todas[0])
   const fondo = useFondo(r?.juego.id, r?.caratula)
   const ms = r ? tiempoDe(r.juego.id) : 0
-  const n = c ? cuantos(c) : 0
+  const n = c ? cuantos(c) : marcado.todas ? consolas.conJuegos.reduce((t, x) => t + cuantos(x), 0) : 0
   return (
     <div className="inicio-consola">
       <div className="fondo-consola" aria-hidden>
         {fondo && <img key={fondo.url} src={fondo.url} alt="" className={fondo.captura ? '' : 'borrosa'} />}
       </div>
       <div className="titular-consola" data-testid="detalle-mando">
-        <p className="nombre">{r ? r.juego.nombre : c ? CONSOLAS_APP[c].nombre : ''}</p>
+        <p className="nombre">{r ? r.juego.nombre : c ? CONSOLAS_APP[c].nombre : marcado.todas ? 'Todos los juegos' : ''}</p>
         <p className="datos">
           {r
             ? [SISTEMAS[r.juego.sistema].nombre, r.juego.ultimaVez ? cuando(r.juego.ultimaVez) : '', ms > 0 ? `${duracion(ms)} jugado` : ''].filter(Boolean).join(', ')
@@ -72,10 +72,10 @@ export function InicioConsola({ recientes, consolas, foto, cuantos, tiempoDe, al
           return (
             <BotonLargo
               key={x}
-              alMantener={() => alOpcionesConsola(x)}
+              alMantener={() => f && alOpcionesConsola(x)}
               className={`consola-mando ${cuantos(x) ? '' : 'vacia'}`}
               data-ayuda="Abrir"
-              data-con-opciones=""
+              data-con-opciones={f ? '' : undefined}
               aria-label={`${CONSOLAS_APP[x].nombre}, ${cuantos(x) ? plural(cuantos(x), 'juego', 'juegos') : 'sin juegos'}`}
               onFocus={() => setMarcado({ consola: x })}
               onClick={() => alAbrirConsola(x)}
@@ -85,6 +85,14 @@ export function InicioConsola({ recientes, consolas, foto, cuantos, tiempoDe, al
             </BotonLargo>
           )
         })}
+        {consolas.conJuegos.length > 1 && (
+          <button className="consola-mando" data-ayuda="Abrir" aria-label="Todos los juegos" onFocus={() => setMarcado({ todas: true })} onClick={alAbrirTodas}>
+            <span className="dibujo grid place-items-center text-zinc-400">
+              <LibraryBig size={40} strokeWidth={1.5} aria-hidden />
+            </span>
+            <span className="relative w-full truncate texto-12 font-semibold">Todos</span>
+          </button>
+        )}
       </div>
     </div>
   )

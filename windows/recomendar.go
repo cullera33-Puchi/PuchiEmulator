@@ -89,6 +89,8 @@ type Recomendado struct {
 	Aprendido Aprendido `json:"aprendido"`
 	// Activos: los ajustes recomendados no se han quitado en Ajustes
 	Activos bool `json:"activos"`
+	// MandoWii con el que se empieza en ese juego, si es de Wii
+	MandoWii string `json:"mandoWii,omitempty"`
 }
 
 // topeDe: a más líneas que la pantalla no se ve mejor
@@ -127,7 +129,11 @@ func recomendado(c *Config, j *JuegoApp) Recomendado {
 	cerrojoAprendido.Lock()
 	ap := leerAprendido()[j.ID][s.clave()]
 	cerrojoAprendido.Unlock()
-	return Recomendado{Situacion: s, Donde: s.clave(), Imagen: recomendar(j, s, ap), Aprendido: ap, Activos: !c.SinRecomendados}
+	r := Recomendado{Situacion: s, Donde: s.clave(), Imagen: recomendar(j, s, ap), Aprendido: ap, Activos: !c.SinRecomendados}
+	if j.Sistema == "wii" {
+		r.MandoWii = mandoWiiDe(j.Serie)
+	}
+	return r
 }
 
 // completar pone lo recomendado en lo que el usuario ha dejado en «Auto». Dice si la resolución la ha puesto la app, que es cuando aprende

@@ -273,6 +273,8 @@ export interface Ajustes {
   vistaBiblioteca: 'cuadricula' | 'lista'
   /** Horas que juega al día, para el plan de cada año (v0.207.0): de lunes a viernes y los fines de semana */
   ritmoPlan: { semana: number; finde: number; aLaVez: number }
+  /** El último año en el que se ha seguido con los ratos sueltos del anterior (v0.233.0): no se vuelve a ofrecer */
+  ratosSeguidos?: number
   /**
    * Rebobinar (v0.37.3): desactivado por decisión del usuario, que no lo usa. El código sigue; sin
    * esto, no sale el botón, no se guardan estados cada 10 fotogramas ni arranca su hilo. No tiene

@@ -10,6 +10,7 @@
  * añadir, encuentra su partida.
  */
 import { apuntarBorrado } from './borrados'
+import { registrar } from './registro'
 import type { Disco, FormaDisco } from './discos'
 import type { SesionJuego } from './estadisticas'
 import { borrarRomFichero, ficheroDeRom, guardarRomFichero, leerRomFichero, listarRomsFichero } from './romsFichero'
@@ -194,6 +195,8 @@ export interface JuegoPlan {
   llevaba?: number
   /** De la app: las que llevaba fuera cuando se pasó aquí (v0.214.0) */
   horasFuera?: number
+  /** De fuera y de ratos sueltos: las que llevaba al seguir con él el año siguiente (v0.233.0), para que este no siga sumando */
+  hasta?: number
   /** Marcado como terminado aquí: el que se vuelve a jugar ya estaba en el diario */
   hecho?: number
   anadido: number
@@ -318,7 +321,7 @@ interface Marca {
  * 8: juegos de fuera de la app (v0.192.0). 9: plan de juegos de cada año (v0.207.0).
  * 10: listas del usuario (v0.229.0); lo demás no se toca.
  */
-const VERSION = 10
+const VERSION = 11
 
 /**
  * Al pasar a la versión 6, en la misma transacción que crea el diario: los juegos que estaban en «jugando» (lo estaban con
@@ -365,6 +368,7 @@ function abrirBase(nombre: NombreBase, copia = false): Promise<IDBDatabase> {
       if (!bd.objectStoreNames.contains('fuera')) bd.createObjectStore('fuera', { keyPath: 'id' })
       if (!bd.objectStoreNames.contains('plan')) bd.createObjectStore('plan', { keyPath: 'clave' })
       if (!bd.objectStoreNames.contains('listas')) bd.createObjectStore('listas', { keyPath: 'id' })
+      if (!bd.objectStoreNames.contains('papelera')) bd.createObjectStore('papelera', { keyPath: 'clave' })
       if (e.oldVersion > 0 && e.oldVersion < 6) pasarAlDiario(peticion.transaction!)
       if (copia) peticion.transaction!.objectStore('roms').put({ completa: false, n: 0 } satisfies Marca, CLAVE_MARCA)
     }
@@ -531,6 +535,18 @@ async function poner(almacen: string, valor: unknown, clave?: IDBValidKey): Prom
   const tx = bd.transaction(almacen, 'readwrite')
   tx.objectStore(almacen).put(valor, clave)
   await terminar(tx)
+}
+
+/** Escribir lo que no se puede perder: si no cabe, se vacía antes la papelera de estados, que es lo que sobra (v0.233.0) */
+async function conSitio(escribir: () => Promise<void>): Promise<void> {
+  try {
+    await escribir()
+  } catch (e) {
+    if (!esSinEspacio(e) || !(await pesoPapelera().catch(() => 0))) throw e
+    registrar('aviso', 'Sin espacio: papelera de estados vaciada')
+    await vaciarPapelera()
+    await escribir()
+  }
 }
 
 /* ---- Juegos ---- */
@@ -841,7 +857,6 @@ export async function guardarSesionJuego(s: SesionJuego): Promise<number> {
   return p.result as number
 }
 
-/** Añade sesiones de una copia sin repetir las que ya están (mismo juego y misma hora de inicio). */
 /**
  * La última vez que se jugó, también con lo jugado en el otro aparato (v0.230.0): sin eso, un juego de ayer en el ordenador seguía «hace
  * cinco semanas»
@@ -851,16 +866,17 @@ export async function ponerUltimaVez(sesiones: Pick<SesionJuego, 'juegoId' | 'fi
   for (const s of sesiones) fin.set(s.juegoId, Math.max(fin.get(s.juegoId) ?? 0, s.fin))
   for (const j of fin.size ? await listarJuegos() : []) {
     const t = fin.get(j.id) ?? 0
-    if (t > (j.ultimaVez ?? 0)) await modificarJuego(j.id, (x) => (t > (x.ultimaVez ?? 0) ? { ...x, ultimaVez: t, estado: x.estado === 'pendiente' ? 'probando' : x.estado } : x))
+    if (t > (j.ultimaVez ?? 0)) await modificarJuego(j.id, (x) => (t > (x.ultimaVez ?? 0) ? { ...x, ultimaVez: t, estado: x.estado === 'pendiente' && t > (x.fichaCambiada ?? 0) ? 'probando' : x.estado } : x))
   }
 }
 
+/** Añade sesiones de una copia sin repetir las que ya están (mismo juego y misma hora de inicio). */
 export async function importarSesiones(sesiones: SesionJuego[]): Promise<number[]> {
   const existentes = new Map((await listarSesiones()).map((s) => [`${s.juegoId}:${s.inicio}`, s]))
   const nuevas = sesiones.filter((s) => !existentes.has(`${s.juegoId}:${s.inicio}`))
   // Una que volvió del otro aparato y era de este, según su propia copia: cuenta otra vez como jugada aquí (v0.232.0)
   const deAqui = sesiones.flatMap((s) => (s.deFuera ? [] : (existentes.get(`${s.juegoId}:${s.inicio}`) ?? []))).filter((s) => s.deFuera)
-  await ponerUltimaVez(sesiones)
+  await ponerUltimaVez(nuevas)
   if (!nuevas.length && !deAqui.length) return []
   const bd = await abrir()
   const tx = bd.transaction('sesiones', 'readwrite')
@@ -905,7 +921,7 @@ export async function contarPartidas(): Promise<number> {
 }
 
 export function guardarPartida(partida: Partida): Promise<void> {
-  return poner('partidas', partida)
+  return conSitio(() => poner('partidas', partida))
 }
 
 /** Sustituye todas las partidas (restaurar una copia de seguridad o deshacerlo). */
@@ -929,9 +945,24 @@ export function leerEstado(id: string, ranura: Ranura): Promise<Estado | undefin
 /** Guarda un estado. Si no trae nombre, conserva el que tuviera la ranura. */
 export async function guardarEstado(estado: Omit<Estado, 'clave'>): Promise<void> {
   const clave = claveEstado(estado.id, estado.ranura)
-  const nombre = estado.nombre ?? (await leer<Estado>('estados', clave))?.nombre
+  const antes = estado.nombre === undefined || estado.ranura !== 'auto' ? await leer<Estado>('estados', clave) : undefined
+  const nombre = estado.nombre ?? antes?.nombre
   olvidarCopiado(clave)
-  return poner('estados', { ...estado, nombre, clave })
+  const nuevo: Estado = { ...estado, nombre, clave }
+  // Uno de hace rato que se pisa queda unos días en la papelera (v0.233.0), en la misma operación. Si no caben los dos, manda el nuevo
+  if (antes && estado.ranura !== 'auto' && estado.fecha - antes.fecha > MS_PISADO) {
+    try {
+      const tx = (await abrir()).transaction(['estados', 'papelera'], 'readwrite')
+      tx.objectStore('papelera').put(enPapelera(antes, 'pisado', estado.fecha))
+      tx.objectStore('estados').put(nuevo)
+      await terminar(tx)
+      await limpiarPapelera(estado.fecha).catch(() => 0)
+      return
+    } catch (e) {
+      registrar('aviso', 'El estado de antes no cabe en la papelera', (e as Error)?.message)
+    }
+  }
+  return conSitio(() => poner('estados', nuevo))
 }
 
 /** Pone o quita (vacío) el nombre de una ranura. */
@@ -1052,7 +1083,7 @@ function olvidarCopiado(clave: string): void {
 /** Pone un estado tal cual, con su clave (v0.60.0, recuperar una copia estado a estado). */
 export function ponerEstado(estado: Estado): Promise<void> {
   olvidarCopiado(estado.clave)
-  return poner('estados', estado)
+  return conSitio(() => poner('estados', estado))
 }
 
 export async function borrarEstado(id: string, ranura: Ranura): Promise<void> {
@@ -1142,6 +1173,147 @@ export async function borrarProgreso(id: string): Promise<void> {
   const claves = tx.objectStore('estados').index('id').getAllKeys(IDBKeyRange.only(id))
   claves.onsuccess = () => claves.result.forEach((k) => tx.objectStore('estados').delete(k))
   await terminar(tx)
+}
+
+/* ---- Papelera de estados (v0.233.0): lo borrado y lo pisado, unos días ---- */
+
+/** Lo que dura un estado en la papelera, lo que cabe en total y cuántos pisados se guardan de cada juego */
+export const DIAS_PAPELERA = 7
+export const TOPE_PAPELERA = 400e6
+const PISADOS_POR_JUEGO = 3
+/** Guardar encima de uno más nuevo que esto es seguir jugando: no se guarda el de antes */
+const MS_PISADO = 10 * 60_000
+
+export type Tirado = Estado & {
+  /** El juego, la ranura, por qué está aquí, cuándo entró y lo que ocupa: con las claves basta para hacer limpieza sin leer los estados */
+  clave: string
+  motivo: 'borrado' | 'pisado'
+  tirado: number
+}
+export type ResumenTirado = Omit<Tirado, 'datos'> & { bytes: number }
+
+const enPapelera = (e: Estado, motivo: Tirado['motivo'], cuando: number): Tirado => ({ ...e, clave: `${e.id}:${e.ranura}:${motivo}:${cuando}:${e.datos.byteLength}:${e.fecha}`, motivo, tirado: cuando })
+
+interface ClaveTirado {
+  clave: string
+  id: string
+  motivo: string
+  tirado: number
+  bytes: number
+  fecha: number
+}
+async function clavesPapelera(): Promise<ClaveTirado[]> {
+  const bd = await abrir()
+  return ((await esperar(bd.transaction('papelera').objectStore('papelera').getAllKeys())) as string[]).map((clave) => {
+    const [id, , motivo, tirado, bytes, fecha] = clave.split(':')
+    return { clave, id, motivo, tirado: Number(tirado), bytes: Number(bytes), fecha: Number(fecha) }
+  })
+}
+
+/** Pasa a la papelera esos estados de un juego, o todos. Van en la misma operación: nunca se pierde uno por el camino. Devuelve sus claves allí */
+export async function tirarEstados(id: string, ranuras?: readonly Ranura[], ahora = Date.now()): Promise<string[]> {
+  const bd = await abrir()
+  const tx = bd.transaction(['estados', 'papelera'], 'readwrite')
+  const puestas: string[] = []
+  // De uno en uno: juntos pueden pasar de 400 MB
+  const p = tx.objectStore('estados').index('id').openCursor(IDBKeyRange.only(id))
+  p.onsuccess = () => {
+    const c = p.result
+    if (!c) return
+    const e = c.value as Estado
+    if (!ranuras || ranuras.includes(e.ranura)) {
+      const t = enPapelera(e, 'borrado', ahora)
+      puestas.push(t.clave)
+      tx.objectStore('papelera').put(t)
+      c.delete()
+    }
+    c.continue()
+  }
+  await terminar(tx)
+  // Ya están allí: que no se pueda hacer limpieza no es que no se hayan borrado
+  await limpiarPapelera(ahora).catch(() => 0)
+  return puestas
+}
+
+/** Lo que hay de un juego, lo último primero, sin los datos */
+export async function listarPapelera(id: string): Promise<ResumenTirado[]> {
+  const bd = await abrir()
+  const lista: ResumenTirado[] = []
+  return new Promise((resolver, rechazar) => {
+    const p = bd.transaction('papelera').objectStore('papelera').openCursor(IDBKeyRange.bound(`${id}:`, `${id};`, false, true))
+    p.onerror = () => rechazar(p.error)
+    p.onsuccess = () => {
+      const c = p.result
+      if (!c) return resolver(lista.sort((a, b) => b.tirado - a.tirado || a.ranura.localeCompare(b.ranura)))
+      const { datos, ...resto } = c.value as Tirado
+      lista.push({ ...resto, bytes: datos.byteLength })
+      c.continue()
+    }
+  })
+}
+
+export const contarPapelera = async (id: string): Promise<number> => (await clavesPapelera()).filter((c) => c.id === id).length
+export const pesoPapelera = async (): Promise<number> => (await clavesPapelera()).reduce((n, c) => n + c.bytes, 0)
+
+/**
+ * Devuelve uno a su ranura o, si está ocupada, a una libre, con un nombre que dice de dónde viene. Null si no queda sitio; undefined si ya
+ * no está en la papelera.
+ */
+export async function recuperarEstado(clave: string): Promise<Ranura | null | undefined> {
+  // Mirar qué ranura está libre y ponerlo, en la misma operación: dos a la vez iban a la misma y uno se perdía
+  const tx = (await abrir()).transaction(['estados', 'papelera'], 'readwrite')
+  let puesto: Ranura | null | undefined
+  const p = tx.objectStore('papelera').get(clave)
+  p.onsuccess = () => {
+    const t = p.result as Tirado | undefined
+    if (!t) return
+    const hay = tx.objectStore('estados').index('id').getAllKeys(IDBKeyRange.only(t.id))
+    hay.onsuccess = () => {
+      const ocupadas = new Set(hay.result.map(String))
+      const libre = (r: Ranura) => !ocupadas.has(claveEstado(t.id, r))
+      const suya = t.ranura !== 'auto' && libre(t.ranura)
+      const ranura = suya ? t.ranura : RANURAS_USUARIO.find(libre)
+      puesto = ranura ?? null
+      if (!ranura) return
+      const { motivo: _m, tirado: _t, ...e } = t
+      const nombre = e.nombre ?? (suya ? undefined : e.ranura === 'auto' ? 'Donde lo dejaste' : e.ranura === 'rapida' ? 'Guardado rápido de antes' : `Ranura ${e.ranura} de antes`)
+      const nueva = claveEstado(e.id, ranura)
+      olvidarCopiado(nueva)
+      tx.objectStore('estados').put({ ...e, clave: nueva, ranura, nombre } satisfies Estado)
+      tx.objectStore('papelera').delete(clave)
+    }
+  }
+  await terminar(tx)
+  return puesto
+}
+
+/** La de un juego o, sin él, entera */
+export async function vaciarPapelera(id?: string): Promise<void> {
+  const bd = await abrir()
+  const tx = bd.transaction('papelera', 'readwrite')
+  if (id) tx.objectStore('papelera').delete(IDBKeyRange.bound(`${id}:`, `${id};`, false, true))
+  else tx.objectStore('papelera').clear()
+  await terminar(tx)
+}
+
+/** Quita lo que lleva más días de la cuenta, los pisados que sobran de cada juego y, si no cabe, lo más antiguo: de los borrados a la vez, los guardados antes */
+export async function limpiarPapelera(ahora = Date.now()): Promise<number> {
+  const sobran: string[] = []
+  const pisados = new Map<string, number>()
+  let total = 0
+  for (const c of (await clavesPapelera()).sort((a, b) => b.tirado - a.tirado || b.fecha - a.fecha)) {
+    const n = c.motivo === 'pisado' ? (pisados.get(c.id) ?? 0) + 1 : 0
+    if (n) pisados.set(c.id, n)
+    // Lo que no entra por tamaño no quita sitio a uno más pequeño de después
+    if (ahora - c.tirado > DIAS_PAPELERA * 86_400_000 || n > PISADOS_POR_JUEGO || total + c.bytes > TOPE_PAPELERA) sobran.push(c.clave)
+    else total += c.bytes
+  }
+  if (!sobran.length) return 0
+  const bd = await abrir()
+  const tx = bd.transaction('papelera', 'readwrite')
+  for (const k of sobran) tx.objectStore('papelera').delete(k)
+  await terminar(tx)
+  return sobran.length
 }
 
 /** Sustituye o añade partidas y estados en una sola transacción (importar una copia). */

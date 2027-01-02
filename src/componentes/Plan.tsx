@@ -7,7 +7,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { listarPlan, ponerPlan, type DatosCritica, type EntradaDiario, type Juego, type JuegoFuera, type JuegoPlan, type Ranura } from '../lib/almacen'
 import { cambiarAjustes, useAjustes } from '../lib/ajustes'
 import { horasDe, textoHoras } from '../lib/critica'
-import { anadirAlPlan, cambiarASuelto, crearParaPlan, guardarDeFuera, guardarDelPlan, terminarDelPlan } from '../lib/enElPlan'
+import { anadirAlPlan, cambiarASuelto, crearParaPlan, guardarDeFuera, guardarDelPlan, seguirConRatos, terminarDelPlan } from '../lib/enElPlan'
 import type { SesionJuego } from '../lib/estadisticas'
 import { juntarJuegos } from '../lib/explorar'
 import { plural } from '../lib/formato'
@@ -24,6 +24,7 @@ import {
   pasarDeAno,
   planificar,
   porPlataforma,
+  ratosDelAnterior,
   ratosSueltos,
   ritmoReal,
   ritmoValido,
@@ -422,6 +423,7 @@ export function Plan({ juegos, fuera, critica, diario, sesiones, caratulas, ahor
   const ano = elegido ?? anoDelPlan(plan ?? [], ahora)
   const r = useMemo(() => planificar({ plan: plan ?? [], ano, ritmo, juegos, fuera, diario, critica: deCritica, sesiones, ahora }), [plan, ano, ritmo, juegos, fuera, diario, deCritica, sesiones, ahora])
   const ratos = useMemo(() => ratosSueltos({ plan: plan ?? [], ano, juegos, fuera, sesiones, ahora }), [plan, ano, juegos, fuera, sesiones, ahora])
+  const deAntes = useMemo(() => ((ajustes.ratosSeguidos ?? 0) >= ano ? 0 : ratosDelAnterior({ plan: plan ?? [], ano, juegos, fuera, ahora }).poner.length), [ajustes.ratosSeguidos, plan, ano, juegos, fuera, ahora])
   // Lo de ratos sueltos no son horas del plan
   const real = useMemo(() => {
     // Los de este año, se mire el que se mire, y los del año de cada partida
@@ -687,13 +689,25 @@ export function Plan({ juegos, fuera, critica, diario, sesiones, caratulas, ahor
           pasado={r.pasado}
           esEste={ano === esteAno}
           caratulas={caratulas}
+          deAntes={deAntes}
+          alSeguir={() =>
+            void hacer(async () => {
+              const deshacer = await seguirConRatos(ano)
+              const eran = ajustes.ratosSeguidos
+              cambiarAjustes({ ratosSeguidos: ano })
+              return async () => {
+                await deshacer()
+                cambiarAjustes({ ratosSeguidos: eran })
+              }
+            }, `${plural(deAntes, 'juego', 'juegos')} de ${ano - 1}, en ratos sueltos`)
+          }
           alAnadir={() => setEligiendo('suelto')}
           alPasarAlPlan={({ p }) => void hacer(() => cambiarASuelto(p, false), `${p.nombre}, en el plan`)}
           alQuitar={({ p }) => quitar([p], `${p.nombre}, quitado de ratos sueltos`)}
           abrirFicha={abrirFicha}
           ponerJugadas={({ p }) => {
             const suyo = fuera.find((x) => x.id === p.id)
-            return suyo && ((horas) => void hacer(() => guardarDeFuera({ ...conHorasPuestas(suyo, horas), cambiado: Date.now() }), undefined, true))
+            return suyo && p.hasta === undefined ? ((horas) => void hacer(() => guardarDeFuera({ ...conHorasPuestas(suyo, horas), cambiado: Date.now() }), undefined, true)) : undefined
           }}
         />
       )}

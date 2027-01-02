@@ -3,6 +3,7 @@
 package main
 
 import (
+	"cmp"
 	"errors"
 	"fmt"
 	"io"
@@ -36,6 +37,10 @@ type Marcha struct {
 	Ms       int64   `json:"ms"`
 	// Menu: el de la app está encima del juego
 	Menu bool `json:"menu,omitempty"`
+	// OtroMando: de dos mandos de Xbox, que en la página se llaman igual, el último que se ha tocado no es el del juego
+	OtroMando bool `json:"otroMando,omitempty"`
+	// Cerrando: se le ha pedido al juego que se cierre
+	Cerrando bool `json:"cerrando,omitempty"`
 	// Con «elegir»: cuándo es cada partida
 	FechaAlli int64    `json:"fechaAlli,omitempty"`
 	FechaAqui int64    `json:"fechaAqui,omitempty"`
@@ -149,6 +154,9 @@ func (s *servidor) hacerJuego(q pedido, parar chan struct{}) error {
 	var e *Emulador
 	espera := false
 	s.hacer("Preparando la partida", func(p *Programa) {
+		if err = p.sinAcabar; err != nil {
+			return
+		}
 		e = deSistema(p.es, p.c, j.Sistema)
 		if x := q.Imagen.Emulador; x != "" {
 			if e = p.emulador(x); e == nil || e.Exe == "" || !slices.Contains(e.Sistemas, j.Sistema) {
@@ -164,6 +172,9 @@ func (s *servidor) hacerJuego(q pedido, parar chan struct{}) error {
 			return
 		}
 		if j.Sistema == "ps3" {
+			// Instalar un .pkg puede ser media hora: se puede cancelar
+			pararPkg = parar
+			defer func() { pararPkg = nil }()
 			serie := j.Serie
 			if strings.EqualFold(filepath.Ext(ruta), ".pkg") {
 				serie = seriePkg(ruta)
@@ -224,6 +235,10 @@ func (s *servidor) hacerJuego(q pedido, parar chan struct{}) error {
 			q.Imagen.extras = carpetaExtras(c)
 		}
 		q.Imagen.Wii, q.Imagen.sistema = j.Sistema == "wii", j.Sistema
+		if q.Imagen.Wii && q.Imagen.MandoWii == "" {
+			// El de la ficha es el que ha visto el usuario en las opciones
+			q.Imagen.MandoWii = mandoWiiDe(cmp.Or(j.Serie, identificarDisco(j, ruta).Serie))
+		}
 		if j.Sistema == "n64" {
 			// Los del iPhone van con un motor de la app, que aquí no está
 			q.Trucos = nil
@@ -258,7 +273,13 @@ func (s *servidor) hacerJuego(q pedido, parar chan struct{}) error {
 		anotar("Otra vez en el mismo punto: %s", e.Nombre)
 	}
 	dejarSdl()
-	traerApp(false)
+	enfoque.Lock()
+	trae := traerApp(false)
+	enfoque.Unlock()
+	if !trae && abrirApp != nil {
+		// Su ventana se ha cerrado mientras se jugaba
+		abrirApp()
+	}
 	apuntarDisco(e, j)
 	fin := time.Now()
 	ms := dejarDeContar().Milliseconds()
@@ -330,7 +351,11 @@ func abrirUnaVez(e *Emulador, j *JuegoApp, ruta, desde string, q pedido, parar <
 		return nil, "", fmt.Errorf("No se ha podido abrir %s: %v", e.Nombre, err)
 	}
 	delJuego.Lock()
-	delJuego.e, delJuego.o, delJuego.otra, delJuego.desde, delJuego.queriendo = e, orden, nil, "", false
+	delJuego.e, delJuego.o, delJuego.otra, delJuego.desde, delJuego.queriendo, delJuego.cerrando = e, orden, nil, "", false, false
+	delJuego.xinput = -1
+	if !q.Imagen.mando.Sdl {
+		delJuego.xinput = q.Imagen.mando.Indice
+	}
 	delJuego.Unlock()
 	acaba := make(chan struct{})
 	go vigilarMenu(acaba, q.Botones["app:menu"])
@@ -424,6 +449,10 @@ func (p *Programa) partidaAntes(j *JuegoApp, elegida string) (espera bool, err e
 	}
 	k := j.Sistema + ":" + j.ID
 	i := slices.IndexFunc(m.Filas, func(f Fila) bool { return f.Clave == k })
+	if x := p.e.Juegos[k]; x != nil && x.Mezclada && elegida == "" {
+		preguntar(motivoMezcla + ".")
+		return true, nil
+	}
 	if i >= 0 && m.Filas[i].Decision == dChoque && elegida != "iphone" && elegida != "windows" {
 		f := m.Filas[i]
 		cambiar(func(x *Marcha) { x.Fase, x.FechaAlli, x.FechaAqui = "elegir", f.FechaAlli, f.FechaAqui })
@@ -445,16 +474,14 @@ func (p *Programa) partidaAntes(j *JuegoApp, elegida string) (espera bool, err e
 		return false, p.guardar()
 	}
 	r, err := p.traer(m, map[string]string{k: elegida}, listaProcesos)
-	if err != nil || i < 0 || slices.Contains(r.Puestas, m.Filas[i].Nombre) {
+	if err != nil || i < 0 || r.clavesPuestas[k] {
 		return false, err
 	}
 	// Elegida la del iPhone, no se juega con otra sin decirlo
 	if d := m.Filas[i].Decision; d == dEntra || (d == dChoque && elegida == "iphone") {
 		por := "Hay un emulador abierto: ciérralo para poner la partida del iPhone."
-		for _, t := range r.Fallos {
-			if strings.HasPrefix(t, m.Filas[i].Nombre+":") {
-				por = t
-			}
+		if t := r.porQue[k]; t != "" {
+			por = t
 		}
 		preguntar(por)
 		return true, nil

@@ -4,6 +4,8 @@ package main
 
 import (
 	"archive/zip"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -16,6 +18,7 @@ import (
 	"slices"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -25,7 +28,7 @@ var deCada = map[string]string{"ps2": "pcsx2", "gc": "dolphin", "wii": "dolphin"
 func bajarTexto(url string) (string, error) {
 	q, _ := http.NewRequest("GET", url, nil)
 	q.Header.Set("User-Agent", "PuchiEmulator")
-	r, err := (&http.Client{Timeout: 30 * time.Second}).Do(q)
+	r, err := (&http.Client{Timeout: 30 * time.Second, CheckRedirect: soloSeguro}).Do(q)
 	if err != nil {
 		return "", err
 	}
@@ -40,7 +43,7 @@ func bajarTexto(url string) (string, error) {
 func bajarFichero(url, destino string) error {
 	q, _ := http.NewRequest("GET", url, nil)
 	q.Header.Set("User-Agent", "PuchiEmulator")
-	r, err := (&http.Client{Timeout: 20 * time.Minute}).Do(q)
+	r, err := (&http.Client{Timeout: 20 * time.Minute, CheckRedirect: soloSeguro}).Do(q)
 	if err != nil {
 		return err
 	}
@@ -52,14 +55,38 @@ func bajarFichero(url, destino string) error {
 	if err != nil {
 		return err
 	}
-	n, err := io.Copy(f, r.Body)
+	h := sha256.New()
+	n, err := io.Copy(io.MultiWriter(f, h), r.Body)
 	if e := f.Close(); err == nil {
 		err = e
 	}
 	if err == nil && r.ContentLength > 0 && n != r.ContentLength {
 		err = errors.New("la descarga se ha cortado")
 	}
+	if s, ok := sumas.Load(url); ok && err == nil && hex.EncodeToString(h.Sum(nil)) != s {
+		err = errors.New("la descarga no es la que publicaron")
+	}
 	return err
+}
+
+// sumas: la de cada fichero, cuando la web de donde sale la dice
+var sumas sync.Map
+
+func apuntarSuma(url, digest string) {
+	if s, ok := strings.CutPrefix(digest, "sha256:"); ok && len(s) == 64 {
+		sumas.Store(url, strings.ToLower(s))
+	}
+}
+
+// soloSeguro: una web segura no puede mandar a una que no lo es
+func soloSeguro(q *http.Request, antes []*http.Request) error {
+	if len(antes) > 10 {
+		return errors.New("demasiadas vueltas")
+	}
+	if antes[0].URL.Scheme == "https" && q.URL.Scheme != "https" {
+		return errors.New("la descarga no es segura")
+	}
+	return nil
 }
 
 var (
@@ -85,10 +112,14 @@ func dondeBajar(clave string) (string, error) {
 			Assets []struct {
 				Name string `json:"name"`
 				URL  string `json:"browser_download_url"`
+				Suma string `json:"digest"`
 			} `json:"assets"`
 		}
 		if err := json.Unmarshal([]byte(t), &v); err != nil {
 			return "", err
+		}
+		for _, a := range v.Assets {
+			apuntarSuma(a.URL, a.Suma)
 		}
 		if forjaDe[clave] != "" {
 			var l []string
@@ -324,19 +355,23 @@ const mandoGc = "[GCPad1]\r\nDevice = XInput/0/Gamepad\r\nButtons/A = `Button A`
 	"Main Stick/Up = `Left Y+`\r\nMain Stick/Down = `Left Y-`\r\nMain Stick/Left = `Left X-`\r\nMain Stick/Right = `Left X+`\r\nC-Stick/Up = `Right Y+`\r\nC-Stick/Down = `Right Y-`\r\nC-Stick/Left = `Right X-`\r\nC-Stick/Right = `Right X+`\r\n" +
 	"Triggers/L = `Trigger L`\r\nTriggers/R = `Trigger R`\r\nTriggers/L-Analog = `Trigger L`\r\nTriggers/R-Analog = `Trigger R`\r\nD-Pad/Up = `Pad N`\r\nD-Pad/Down = `Pad S`\r\nD-Pad/Left = `Pad W`\r\nD-Pad/Right = `Pad E`\r\nRumble/Motor = `Motor L` | `Motor R`\r\n"
 
+// iniPcsx2: la configuración de PCSX2 con todo lo que pregunta la primera vez ya contestado
+func iniPcsx2() string {
+	t := "[UI]\r\nSettingsVersion = 1\r\nSetupWizardIncomplete = false\r\nStartFullscreen = true\r\nConfirmShutdown = false\r\n\r\n" +
+		"[AutoUpdater]\r\nCheckAtStartup = false\r\n\r\n[EmuCore]\r\nEnableWideScreenPatches = false\r\n\r\n[EmuCore/GS]\r\nRenderer = 14\r\nupscale_multiplier = 2\r\nVsyncEnable = true\r\n\r\n" +
+		"[InputSources]\r\nKeyboard = true\r\nMouse = true\r\nSDL = false\r\nXInput = true\r\n\r\n" +
+		"[Filenames]\r\nBIOS = \r\n"
+	pad, teclas := mandoPcsx2(nil)
+	return seccionEntera(seccionEntera(t, "Pad1", pad), "Hotkeys", teclas)
+}
+
 // dejarListo: un emulador recién puesto, con el mando, a pantalla completa y al doble de resolución. Solo se hace con los que
 // instala este programa: los ajustes de los que ya tenía el usuario no se tocan
 func dejarListo(clave, d string) error {
 	poner := func(r, t string) error { return escribir(filepath.Join(d, filepath.FromSlash(r)), []byte(t)) }
 	switch clave {
 	case "pcsx2":
-		t := "[UI]\r\nSettingsVersion = 1\r\nSetupWizardIncomplete = false\r\nStartFullscreen = true\r\nConfirmShutdown = false\r\n\r\n" +
-			"[AutoUpdater]\r\nCheckAtStartup = false\r\n\r\n[EmuCore]\r\nEnableWideScreenPatches = false\r\n\r\n[EmuCore/GS]\r\nRenderer = 14\r\nupscale_multiplier = 2\r\nVsyncEnable = true\r\n\r\n" +
-			"[InputSources]\r\nKeyboard = true\r\nMouse = true\r\nSDL = false\r\nXInput = true\r\n\r\n" +
-			"[Filenames]\r\nBIOS = \r\n"
-		pad, teclas := mandoPcsx2(nil)
-		t = seccionEntera(seccionEntera(t, "Pad1", pad), "Hotkeys", teclas)
-		if err := poner("inis/PCSX2.ini", t); err != nil {
+		if err := poner("inis/PCSX2.ini", iniPcsx2()); err != nil {
 			return err
 		}
 		return poner("portable.ini", "")
@@ -348,7 +383,7 @@ func dejarListo(clave, d string) error {
 			"User/Config/GFX.ini":         "[Settings]\r\nInternalResolution = 2\r\nShaderCompilationMode = 2\r\nWaitForShadersBeforeStarting = False\r\n[Hardware]\r\nVSync = True\r\n",
 			"User/Config/GCPadNew.ini":    pad,
 			"User/Config/Logger.ini":      "[Options]\r\nVerbosity = 2\r\nWriteToFile = True\r\n[Logs]\r\nBOOT = True\r\nCORE = True\r\nVideo = True\r\nHost GPU = True\r\n",
-			"User/Config/WiimoteNew.ini":  mandoWii(),
+			"User/Config/WiimoteNew.ini":  Mando{}.wiimote(wiiNunchuk),
 			"User/Config/Hotkeys.ini":     teclas,
 			"User/GameSettings/.conserva": "",
 		} {
@@ -376,7 +411,7 @@ func dejarListo(clave, d string) error {
 		return poner("portable/controllerProfiles/controller0.xml", mandoCemu(nil))
 	case "retroarch":
 		return poner("retroarch.cfg", "video_fullscreen = \"true\"\r\nvideo_driver = \"vulkan\"\r\nvideo_vsync = \"true\"\r\npause_nonactive = \"false\"\r\nuser_language = \"3\"\r\nquit_press_twice = \"false\"\r\nlog_to_file = \"true\"\r\nlog_to_file_timestamp = \"false\"\r\nlibretro_log_level = \"1\"\r\n"+
-			"input_enable_hotkey_btn = \"7\"\r\ninput_menu_toggle_btn = \"nul\"\r\ninput_save_state_btn = \"4\"\r\ninput_load_state_btn = \"5\"\r\ninput_toggle_fast_forward_axis = \"+5\"\r\nsort_savefiles_enable = \"false\"\r\nautosave_interval = \"10\"\r\nsort_savestates_enable = \"false\"\r\n")
+			"input_enable_hotkey_btn = \"7\"\r\ninput_menu_toggle_btn = \"nul\"\r\ninput_save_state_btn = \"4\"\r\ninput_load_state_btn = \"5\"\r\ninput_toggle_fast_forward_axis = \"+5\"\r\nsort_savefiles_enable = \"true\"\r\nautosave_interval = \"10\"\r\nsort_savestates_enable = \"false\"\r\n")
 	}
 	return nil
 }

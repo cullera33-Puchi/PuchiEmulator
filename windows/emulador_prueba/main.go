@@ -14,7 +14,7 @@ func main() {
 	yo, _ := os.Executable()
 	d := filepath.Dir(yo)
 	v := map[string]any{"args": os.Args[1:]}
-	for _, f := range []string{"inis/PCSX2.ini", "User/Config/GCPadNew.ini", "User/Config/Hotkeys.ini"} {
+	for _, f := range []string{"inis/PCSX2.ini", "User/Config/GCPadNew.ini", "User/Config/Hotkeys.ini", "User/Config/WiimoteNew.ini"} {
 		if b, err := os.ReadFile(filepath.Join(d, f)); err == nil {
 			v[filepath.Base(f)] = string(b)
 		}

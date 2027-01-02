@@ -1001,6 +1001,16 @@ func (p *Programa) apuntarAbierto(e *Emulador, j *JuegoApp, ruta string) error {
 		return nil
 	}
 	c, n := j.Sistema+":"+j.ID, sinExtension(filepath.Base(ruta))
+	// Las instalaciones de antes guardaban todas las consolas juntas: dos juegos que se llaman igual tenían el mismo fichero
+	if r := filepath.Join(d.e.Datos, "retroarch.cfg"); p.suya("retroarch") != "" && leerIni(r)["/sort_savefiles_enable"] == "false" {
+		b, err := os.ReadFile(r)
+		if err == nil {
+			err = escribir(r, reOrden.ReplaceAll(b, []byte(`sort_savefiles_enable = "true"`)))
+		}
+		if err != nil {
+			return fmt.Errorf("No se puede cambiar la configuración de RetroArch: %v", err)
+		}
+	}
 	sabido := p.e.Abiertos[c]
 	k := p.e.Juegos[c]
 	if k == nil {
@@ -1024,6 +1034,9 @@ func (p *Programa) apuntarAbierto(e *Emulador, j *JuegoApp, ruta string) error {
 		i, err := os.Stat(v)
 		if err != nil {
 			return err
+		}
+		if t[0] == ".srm" && p.esDeOtro(c, huella(j.Sistema, []Fichero{{ficheroPartida, b}})) {
+			continue
 		}
 		if aqui != "" {
 			if sabido == "" || sabido == n {
@@ -1063,6 +1076,21 @@ func (p *Programa) apuntarAbierto(e *Emulador, j *JuegoApp, ruta string) error {
 	}
 	p.e.Abiertos[c] = n
 	return p.guardar()
+}
+
+var reOrden = regexp.MustCompile(`(?m)^sort_savefiles_enable = "false"`)
+
+// esDeOtro: una partida que ya se sabe que es de otro juego, y no de este
+func (p *Programa) esDeOtro(c, h string) bool {
+	if k := p.e.Juegos[c]; k != nil && slices.Contains(k.Previas, h) {
+		return false
+	}
+	for x, k := range p.e.Juegos {
+		if x != c && slices.Contains(k.Previas, h) {
+			return true
+		}
+	}
+	return false
 }
 
 func (d *destinoRetro) Leer(j *Conocido) ([]Fichero, time.Time, error) {

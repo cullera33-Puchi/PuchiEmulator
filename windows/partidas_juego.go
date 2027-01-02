@@ -166,10 +166,7 @@ func (p *Programa) copiarPiezas(e *Emulador, j *JuegoApp, piezas []string, nota 
 	if err := os.MkdirAll(d, 0o755); err != nil {
 		return false, err
 	}
-	nombre := time.Now().Format(formaFecha) + ".zip"
-	for i := 1; hay(filepath.Join(d, nombre)); i++ {
-		nombre = time.Now().Add(time.Duration(i)*time.Second).Format(formaFecha) + ".zip"
-	}
+	nombre := siguienteNombre(d, "", time.Now())
 	tmp := filepath.Join(d, nombre+".a-medias")
 	s, err := os.Create(tmp)
 	if err != nil {

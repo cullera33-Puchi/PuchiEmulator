@@ -19,7 +19,7 @@ import { Hoja, useInterfaz } from '../componentes/Interfaz'
 import { useOpcionesJuego } from '../componentes/OpcionesJuego'
 import { altavoz } from '../emulador/audio'
 import { leerAjustes, useAjustes } from '../lib/ajustes'
-import { borrarCaratula, contarPartidas, guardarCaratula, hayEstado, leerCaratula, listarJuegos, listarSesiones, type Juego, type Ranura } from '../lib/almacen'
+import { borrarCaratula, contarPartidas, guardarCaratula, hayEstado, leerCaratula, limpiarPapelera, listarJuegos, listarSesiones, type Juego, type Ranura } from '../lib/almacen'
 import { duracion, type SesionJuego } from '../lib/estadisticas'
 import { reducirImagen } from '../lib/caratulas'
 import { limpiarDiscosQuitados, revisarRoms, ordenarConsolas, prepararBiblioteca, seguirJugando } from '../lib/biblioteca'
@@ -119,6 +119,7 @@ export function Inicio({ activa = true, alEstadisticas, alAbrirConsola, alAbrirT
   useEffect(() => {
     void recargar()
     // Discos de PlayStation de juegos quitados (v0.37.0): se borran al abrir la app
+    void limpiarPapelera().catch((e) => registrar('aviso', 'No se pudo limpiar la papelera de estados', (e as Error)?.message))
     void limpiarDiscosQuitados().catch((e) => registrar('aviso', 'No se pudieron borrar los discos quitados', (e as Error)?.message))
     // Las que quedaron pendientes (por ejemplo, sin conexión al añadir)
     if (leerAjustes().caratulasAuto && navigator.onLine !== false) {
@@ -369,6 +370,7 @@ export function Inicio({ activa = true, alEstadisticas, alAbrirConsola, alAbrirT
           }}
           alOpciones={(j) => void opcionesJuego.abrir(j)}
           alAbrirConsola={alAbrirConsola}
+          alAbrirTodas={alAbrirTodas}
           alOpcionesConsola={setOpciones}
         />
       )}
@@ -521,12 +523,14 @@ export function Inicio({ activa = true, alEstadisticas, alAbrirConsola, alAbrirT
         {opciones && (
           <>
             <div className="lista">
-              <button className="fila text-acento dark:text-acento-oscuro" onClick={() => selectorFoto.current?.click()}>
-                {fotos.has(claveFotoConsola(opciones)) ? 'Cambiar la foto' : 'Poner una foto'}
-              </button>
+              {!EN_ORDENADOR && (
+                <button className="fila text-acento dark:text-acento-oscuro" onClick={() => selectorFoto.current?.click()}>
+                  {fotos.has(claveFotoConsola(opciones)) ? 'Cambiar la foto' : 'Poner una foto'}
+                </button>
+              )}
               {fotos.has(claveFotoConsola(opciones)) && (
                 <>
-                  <div className="separador" />
+                  {!EN_ORDENADOR && <div className="separador" />}
                   <button className="fila text-red-600 dark:text-red-500" onClick={() => void quitarFoto(opciones)}>
                     Volver al dibujo
                   </button>

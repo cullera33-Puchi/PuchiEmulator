@@ -43,6 +43,8 @@ type Programa struct {
 	c  *Config
 	e  *Estado
 	es []*Emulador
+	// sinAcabar: un emulador a medio cambiar de versión. Hasta que acabe no se sabe dónde están sus partidas
+	sinAcabar error
 	// noLeidas: las que no han podido ir en el último fichero para el iPhone
 	noLeidas []string
 }
@@ -50,7 +52,32 @@ type Programa struct {
 func abrirPrograma() *Programa {
 	c := leerConfig()
 	red = ""
-	return &Programa{c: c, e: leerEstado(), es: buscarEmuladores(c)}
+	err := acabarCambio()
+	return &Programa{c: c, e: leerEstado(), es: buscarEmuladores(c), sinAcabar: err}
+}
+
+// acabarCambio, antes de mirar ninguna partida: con las carpetas a medio mover, la del usuario puede estar en la versión de antes
+func acabarCambio() error {
+	var j cambioPendiente
+	if leerJSON(ficheroCambio, &j); j.D == "" {
+		return nil
+	}
+	m, err := listaProcesos()
+	if err == nil {
+		for _, d := range definiciones {
+			if d.clave == j.Clave && slices.ContainsFunc(d.exes, func(x string) bool { return m[x] }) {
+				err = errors.New("está abierto: ciérralo")
+			}
+		}
+	}
+	if err == nil {
+		err = terminarCambio()
+	}
+	if err != nil {
+		anotar("Un emulador a medio cambiar: %v", err)
+		return fmt.Errorf("Un emulador se quedó a medio actualizar: %v", err)
+	}
+	return nil
 }
 
 // Procesos dice qué programas hay abiertos ahora. Se pregunta justo antes de escribir, no al empezar
@@ -65,7 +92,13 @@ func seguroCerrado(e *Emulador, procesos Procesos) (bool, error) {
 	return !abierto(e, m), nil
 }
 
-func (p *Programa) guardar() error { return guardarJSON("estado.json", p.e) }
+func (p *Programa) guardar() error {
+	if p.e.ilegible != nil {
+		// Escribir encima olvidaría todo lo que se sabía
+		return fmt.Errorf("No se puede leer lo guardado por el programa: %v", p.e.ilegible)
+	}
+	return guardarJSON("estado.json", p.e)
+}
 
 // ultimoDelIPhone: el fichero más nuevo que ha dejado el iPhone. Llevan la fecha en el nombre
 func (p *Programa) ultimoDelIPhone() string { return elUltimo(carpetaPartidas(p.c), delIPhone) }
@@ -102,7 +135,7 @@ func clave(j *Juego) string { return j.Sistema + ":" + j.ID }
 func (p *Programa) conocer(ind *Indice) {
 	// Los que ya no están en el iPhone no se llevan
 	for _, k := range p.e.Juegos {
-		k.Aparte, k.Con, k.Compartida = true, "", false
+		k.Aparte, k.Con, k.Compartida, k.Mezclada = true, "", false, false
 	}
 	defer p.repartir(ind)
 	for _, j := range ind.Juegos {
@@ -134,18 +167,63 @@ func sitioDe(j *Juego) string {
 	return j.Sistema + ":" + strings.ToLower(j.Base)
 }
 
+const motivoMezcla = "RetroArch le da el mismo fichero que a un juego de otra consola que se llama igual. En RetroArch, Ajustes, Guardado, activa «Ordenar las partidas guardadas en carpetas según el nombre del núcleo»"
+
+// sitiosDe: todo lo que ocupa en Windows la partida de un juego. En RetroArch, su fichero, que puede ser el de un juego de otra consola con
+// el mismo nombre; en una tarjeta de carpetas, además del código, las carpetas que lleva, que dos discos de un juego comparten
+func (p *Programa) sitiosDe(j *Juego) []string {
+	if e := deSistema(p.es, p.c, j.Sistema); e != nil {
+		if d, ok := e.destino.(*destinoRetro); ok {
+			k := p.e.Juegos[clave(j)]
+			for _, n := range []string{ficheroPartida, "interna.brm", "placa.bin"} {
+				if t := partesRetro(k)[n]; len(t) > 0 {
+					f := d.existente(k, t)
+					if f == "" {
+						f, _ = d.nueva(k, t[0])
+					}
+					if f != "" {
+						return []string{strings.ToLower(f)}
+					}
+				}
+			}
+		}
+	}
+	r := []string{sitioDe(j)}
+	if slices.Contains([]string{"ps2", "psp", "vita"}, j.Sistema) {
+		for _, f := range j.Ficheros {
+			// La configuración de la consola la llevan muchos
+			if x := j.Sistema + "/" + strings.ToLower(elementoDe(j.Sistema, f)); !strings.HasSuffix(x, "system") && !slices.Contains(r, x) {
+				r = append(r, x)
+			}
+		}
+	}
+	return r
+}
+
 // repartir: de los juegos que comparten partida en Windows, solo va el que se ha jugado el último
 func (p *Programa) repartir(ind *Indice) {
 	va := map[string]*Juego{}
 	con := map[string]int{}
-	// RetroArch guarda con el nombre del fichero y no por el código del disco: el mismo juego en otro formato tiene su tarjeta
-	psx := deSistema(p.es, p.c, "psx")
-	sitioDe := func(j *Juego) string {
-		if j.Sistema == "psx" && psx != nil && psx.Clave == "retroarch" {
-			return "psx:" + strings.ToLower(j.Base)
+	// Dos juegos que coinciden en algo son la misma partida, y con ellos los que coincidan con cualquiera de los dos
+	une := map[string]string{}
+	var de func(s string) string
+	de = func(s string) string {
+		if x, ok := une[s]; ok && x != s {
+			return de(x)
 		}
-		return sitioDe(j)
+		return s
 	}
+	suyo := map[*Juego]string{}
+	for i := range ind.Juegos {
+		l := p.sitiosDe(&ind.Juegos[i])
+		suyo[&ind.Juegos[i]] = l[0]
+		for _, x := range l[1:] {
+			if a, b := de(x), de(l[0]); a != b {
+				une[a] = b
+			}
+		}
+	}
+	sitioDe := func(j *Juego) string { return de(suyo[j]) }
 	for i := range ind.Juegos {
 		j := &ind.Juegos[i]
 		s := sitioDe(j)
@@ -163,6 +241,20 @@ func (p *Programa) repartir(ind *Indice) {
 		k.Compartida = con[s] > 1
 		if k.Aparte = va[s] != j; k.Aparte {
 			k.Con = va[s].Nombre
+		}
+	}
+	// Dos juegos de consolas distintas en el mismo fichero de RetroArch. Con uno de los que abre la app de por medio, lo que se guarde al
+	// jugar a uno pasaría por la partida del otro: no va ninguno
+	for i := range ind.Juegos {
+		for l := i + 1; l < len(ind.Juegos); l++ {
+			a, b := &ind.Juegos[i], &ind.Juegos[l]
+			if nucleosDe[a.Sistema] == nil && nucleosDe[b.Sistema] == nil || a.Sistema == b.Sistema || suyo[a] != suyo[b] {
+				continue
+			}
+			for _, x := range [][2]*Juego{{a, b}, {b, a}} {
+				k := p.e.Juegos[clave(x[0])]
+				k.Aparte, k.Mezclada, k.Con = true, true, x[1].Nombre
+			}
 		}
 	}
 }
@@ -233,6 +325,8 @@ func (p *Programa) mirar() (*Mirada, error) {
 		f := Fila{Clave: clave(&l.Juego), Nombre: l.Nombre, Sistema: l.Sistema, FechaAlli: l.Fecha, llega: l}
 		if l.Mal != "" {
 			f.Decision, f.Motivo = "no", l.Mal
+		} else if k.Mezclada {
+			f.Decision, f.Motivo = "no", motivoMezcla
 		} else if k.Aparte {
 			f.Decision, f.Motivo = "no", "en Windows usa la misma partida que «"+k.Con+"», que se ha jugado después"
 		} else if err := p.leerAqui(k, &f); err != nil {
@@ -240,6 +334,13 @@ func (p *Programa) mirar() (*Mirada, error) {
 		} else if f.Decision = decidir(l.Huella, l.Previas, f.huella, k.Previas); f.Decision == dEntra && k.Compartida && len(f.aqui) > 0 {
 			// Puede ser la del otro: se pregunta
 			f.Decision = dChoque
+		}
+		if f.Decision != "no" && p.aMedias(f.Clave, f.huella) {
+			// Lo que hay aquí es una partida a medio poner: la del iPhone, otra vez
+			f.Decision = dEntra
+		} else if f.huella == "" && f.Decision == dEntra && k.Borrada == l.Huella {
+			// Se deshizo, y no había nada
+			f.Decision = dQueda
 		}
 		m.Filas = append(m.Filas, f)
 	}
@@ -271,16 +372,26 @@ func leerConTope(ruta string, tope time.Duration) ([]byte, error) {
 
 // Resultado de traer
 type Resultado struct {
-	Puestas  []string `json:"puestas"`
-	Choques  []string `json:"choques"`
-	Fallos   []string `json:"fallos"`
-	Abiertos []string `json:"abiertos"`
+	// Por juego, que dos se pueden llamar igual: las puestas, y por qué no las otras
+	clavesPuestas map[string]bool
+	porQue        map[string]string
+	Puestas       []string `json:"puestas"`
+	Choques       []string `json:"choques"`
+	Fallos        []string `json:"fallos"`
+	Abiertos      []string `json:"abiertos"`
 }
 
 // traer pone lo que va por delante en el iPhone. `elegido` dice qué hacer con los juegos que se han jugado en los dos sitios:
 // «iphone» o «windows»; los que no estén se quedan como están
 func (p *Programa) traer(m *Mirada, elegido map[string]string, procesos Procesos) (*Resultado, error) {
-	r := &Resultado{}
+	r := &Resultado{clavesPuestas: map[string]bool{}, porQue: map[string]string{}}
+	if p.sinAcabar != nil {
+		return nil, p.sinAcabar
+	}
+	falla := func(f *Fila, motivo string) {
+		r.porQue[f.Clave] = motivo
+		r.Fallos = append(r.Fallos, motivo)
+	}
 	var guardadas []guardada
 	ahora := time.Now()
 	poner := []*Fila{}
@@ -322,39 +433,45 @@ func (p *Programa) traer(m *Mirada, elegido map[string]string, procesos Procesos
 		if err := guardarPrevias(guardadas, ahora); err != nil {
 			return nil, fmt.Errorf("No se ha cambiado nada: no se pudo guardar una copia de lo que había (%v)", err)
 		}
+		// Si se va la luz a mitad, la media partida que quede no es de nadie: ni se lleva al iPhone ni se da por jugada aquí
+		p.e.AMedias = map[string]MediaPartida{}
+		for _, f := range listas {
+			p.e.AMedias[f.Clave] = MediaPartida{f.huella, f.llega.Huella}
+		}
+		if err := p.guardar(); err != nil {
+			return nil, err
+		}
 	}
 	for _, f := range listas {
 		k := p.e.Juegos[f.Clave]
 		// Entre medias se ha podido abrir, y guardar algo
 		if cerrado, err := seguroCerrado(f.e, procesos); err != nil || !cerrado {
 			anadirNombre(&r.Abiertos, f.e.Nombre)
+			delete(p.e.AMedias, f.Clave)
 			continue
 		}
 		if q, _, err := f.e.destino.Leer(k); err != nil || (len(q) > 0 && huella(k.Sistema, q) != f.huella) || (len(q) == 0 && f.huella != "") {
-			r.Fallos = append(r.Fallos, f.Nombre+": acaba de cambiar en este ordenador. Vuelve a probar.")
+			falla(f, f.Nombre+": acaba de cambiar en este ordenador. Vuelve a probar.")
+			delete(p.e.AMedias, f.Clave)
 			continue
 		}
 		if err := f.e.destino.Escribir(k, f.llega.Contenido, time.UnixMilli(f.llega.Fecha)); err != nil {
 			anotar("No se pudo poner una partida de %s: %v", k.Sistema, err)
-			r.Fallos = append(r.Fallos, fmt.Sprintf("%s: %v", f.Nombre, err))
-			// Lo que había, otra vez en su sitio
-			if len(f.aqui) > 0 {
-				if e := f.e.destino.Escribir(k, f.aqui, time.UnixMilli(f.FechaAqui)); e != nil {
-					anotar("Tampoco se pudo devolver una partida de %s: %v", k.Sistema, e)
-				}
-			}
+			falla(f, fmt.Sprintf("%s: %v", f.Nombre, err))
+			p.devolver(f, k)
 			continue
 		}
 		// Lo que ha quedado tiene que ser lo que llegó: si no, la próxima vez parecería jugado aquí
 		k.Elementos = elementos(k.Sistema, f.llega.Contenido)
 		if q, _, err := f.e.destino.Leer(k); err != nil || huella(k.Sistema, q) != f.llega.Huella {
 			anotar("una partida de %s no ha quedado igual que en el iPhone (%d ficheros, %v)", k.Sistema, len(q), err)
-			r.Fallos = append(r.Fallos, f.Nombre+": no ha quedado igual que en el iPhone")
-			if len(f.aqui) > 0 {
-				f.e.destino.Escribir(k, f.aqui, time.UnixMilli(f.FechaAqui))
-			}
+			falla(f, f.Nombre+": no ha quedado igual que en el iPhone")
+			p.devolver(f, k)
 			continue
 		}
+		delete(p.e.AMedias, f.Clave)
+		k.Borrada = ""
+		r.clavesPuestas[f.Clave] = true
 		k.Previas = conHuella(append(append([]string{}, k.Previas...), f.llega.Previas...), f.huella, f.llega.Huella)
 		r.Puestas = append(r.Puestas, f.Nombre)
 	}
@@ -366,6 +483,31 @@ func (p *Programa) traer(m *Mirada, elegido map[string]string, procesos Procesos
 	}
 	anotar("Traído del iPhone (%s): %d puestas, %d por decidir, %d fallos, abiertos %v", m.Fichero, len(r.Puestas), len(r.Choques), len(r.Fallos), r.Abiertos)
 	return r, p.guardar()
+}
+
+// devolver: lo que había, otra vez en su sitio, aunque fuera nada. Si tampoco se puede, sigue apuntada como a medias
+func (p *Programa) devolver(f *Fila, k *Conocido) {
+	if e := f.e.destino.Escribir(k, f.aqui, time.UnixMilli(f.FechaAqui)); e != nil {
+		anotar("Tampoco se pudo devolver una partida de %s: %v", k.Sistema, e)
+	}
+	q, _, err := f.e.destino.Leer(k)
+	h := ""
+	if len(q) > 0 {
+		h = huella(k.Sistema, q)
+	}
+	if err == nil && h == f.huella {
+		delete(p.e.AMedias, f.Clave)
+	}
+}
+
+// aMedias: si lo que hay en el emulador es lo que quedó de poner una partida sin acabar
+func (p *Programa) aMedias(c, h string) bool {
+	m, ok := p.e.AMedias[c]
+	if ok && (h == m.Antes || h == m.Puesta) {
+		delete(p.e.AMedias, c)
+		ok = false
+	}
+	return ok
 }
 
 func anadirNombre(l *[]string, n string) {
@@ -387,6 +529,9 @@ func (p *Programa) llevar(procesos Procesos) (int, bool, error) {
 	d := carpetaPartidas(p.c)
 	if d == "" {
 		return 0, false, errors.New("No encuentro iCloud Drive en este ordenador.")
+	}
+	if p.sinAcabar != nil {
+		return 0, false, p.sinAcabar
 	}
 	claves := make([]string, 0, len(p.e.Juegos))
 	for k := range p.e.Juegos {
@@ -426,6 +571,11 @@ func (p *Programa) llevar(procesos Procesos) (int, bool, error) {
 			}
 			continue
 		}
+		if p.aMedias(c, f.huella) {
+			p.noLeidas = append(p.noLeidas, k.Nombre)
+			anotar("Una partida de %s se quedó a medio poner: no se lleva", k.Sistema)
+			continue
+		}
 		k.Previas = conHuella(k.Previas, f.huella)
 		k.Elementos = elementos(k.Sistema, f.aqui)
 		j := k.Juego
@@ -437,7 +587,7 @@ func (p *Programa) llevar(procesos Procesos) (int, bool, error) {
 	if suya != "" {
 		firma += "biblioteca=" + suya + ";"
 	}
-	if (len(ps) == 0 && suya == "") || firma == p.e.Enviado {
+	if (len(ps) == 0 && suya == "") || (firma == p.e.Enviado && hay(filepath.Join(d, p.e.FicheroEnviado)) && p.e.FicheroEnviado != "") {
 		return len(ps), false, p.guardar()
 	}
 	ahora := time.Now()
@@ -445,10 +595,11 @@ func (p *Programa) llevar(procesos Procesos) (int, bool, error) {
 	if err != nil {
 		return 0, false, err
 	}
-	if err := escribir(filepath.Join(d, siguienteNombre(d, deWindows, ahora)), b); err != nil {
+	n := siguienteNombre(d, deWindows, ahora)
+	if err := escribir(filepath.Join(d, n), b); err != nil {
 		return 0, false, fmt.Errorf("No se pudo dejar el fichero en iCloud: %v", err)
 	}
-	p.e.Enviado, p.e.FechaEnviado = firma, ahora.UnixMilli()
+	p.e.Enviado, p.e.FicheroEnviado, p.e.FechaEnviado = firma, n, ahora.UnixMilli()
 	limpiarViejos(d, deWindows, maxEnvios)
 	limpiarViejos(d, delIPhone, maxEnvios)
 	anotar("Llevado al iPhone: %d partidas, %d KB", len(ps), len(b)/1024)

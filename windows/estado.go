@@ -41,10 +41,20 @@ type Conocido struct {
 	Con string `json:"con,omitempty"`
 	// Compartida: hay más de un juego del iPhone con partida para este sitio
 	Compartida bool `json:"compartida,omitempty"`
+	// Mezclada: con la de un juego de otra consola, en el mismo fichero
+	Mezclada bool `json:"mezclada,omitempty"`
 	// Abierto: el nombre del fichero que se abre aquí, sin extensión, si no es el del iPhone
 	Abierto string `json:"abierto,omitempty"`
+	// Borrada: la del iPhone que se quitó al deshacer, cuando antes no había ninguna. No vuelve sola
+	Borrada string `json:"borrada,omitempty"`
 	// SinPoner: la partida del iPhone que no se ha podido poner, y con la que el usuario ya ha dicho que juega con la de aquí
 	SinPoner string `json:"sinPoner,omitempty"`
+}
+
+// MediaPartida: la que había y la que se iba a poner
+type MediaPartida struct {
+	Antes  string `json:"antes,omitempty"`
+	Puesta string `json:"puesta"`
 }
 
 // Estado es lo que recuerda el programa de una vez a otra
@@ -56,8 +66,13 @@ type Estado struct {
 	UltimoIPhone string `json:"ultimoIPhone,omitempty"`
 	CreadoIPhone int64  `json:"creadoIPhone,omitempty"`
 	// Enviado: las huellas del último fichero que se dejó al iPhone
-	Enviado      string `json:"enviado,omitempty"`
-	FechaEnviado int64  `json:"fechaEnviado,omitempty"`
+	Enviado        string `json:"enviado,omitempty"`
+	FicheroEnviado string `json:"ficheroEnviado,omitempty"`
+	FechaEnviado   int64  `json:"fechaEnviado,omitempty"`
+	// AMedias: las que se están poniendo ahora mismo, o se quedaron sin acabar
+	AMedias map[string]MediaPartida `json:"aMedias,omitempty"`
+	// ilegible: el fichero está y no se ha podido leer
+	ilegible error
 	// FirmaCopia: cómo estaban los ficheros en la última copia de seguridad
 	FirmaCopia string `json:"firmaCopia,omitempty"`
 	FechaCopia int64  `json:"fechaCopia,omitempty"`
@@ -74,14 +89,23 @@ func borrarPropio(n string)  { os.Remove(propio(n)) }
 
 func carpetaPropia() string { return filepath.Join(env("LOCALAPPDATA"), "PuchiSincro") }
 
-func leerJSON(nombre string, v any) {
-	b, err := os.ReadFile(filepath.Join(carpetaPropia(), nombre))
-	if err != nil {
-		return
+// leerJSON insiste un poco: el antivirus puede tenerlo cogido un momento. Da el error si está y no se puede leer; si no está, nada
+func leerJSON(nombre string, v any) error {
+	var b []byte
+	var err error
+	for i := range 10 {
+		if b, err = leerSiHay(filepath.Join(carpetaPropia(), nombre)); err == nil {
+			break
+		}
+		time.Sleep(time.Duration(i*20) * time.Millisecond)
+	}
+	if err != nil || b == nil {
+		return err
 	}
 	if err := json.Unmarshal(b, v); err != nil {
 		anotar("No se entiende %s: %v", nombre, err)
 	}
+	return nil
 }
 
 func guardarJSON(nombre string, v any) error {
@@ -106,7 +130,7 @@ func leerConfig() *Config {
 
 func leerEstado() *Estado {
 	e := &Estado{}
-	leerJSON("estado.json", e)
+	e.ilegible = leerJSON("estado.json", e)
 	if e.Juegos == nil {
 		e.Juegos = map[string]*Conocido{}
 	}

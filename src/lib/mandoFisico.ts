@@ -8,6 +8,7 @@
  * Botones traseros: Safari solo da a la app los botones estándar, así que los del Kishi llegan como el botón que
  * se les asigne en el propio mando. Lo cómodo es L3 y R3 (pulsar las palancas), que casi ningún juego usa.
  */
+import { EN_ORDENADOR } from './ordenador'
 import { dosPantallas } from '../emulador/pantallasDS'
 import { bit, botonesDeMando, botonesDeMandoGc, ZONA_PALANCA, type AjustePalanca, type NombreBoton } from '../emulador/botones'
 import { cambiarAjustes, leerAjustes, type Ajustes } from './ajustes'
@@ -177,9 +178,18 @@ export interface GrupoDestinos {
   opciones: [Destino, string][]
 }
 
+const FUNCIONES_ALLI: Partial<Record<Sistema, readonly FuncionMando[]>> = { ps2: ['menu', 'guardar', 'cargar', 'avance', 'avance-mantener', 'lenta'], gc: ['menu', 'guardar', 'cargar', 'avance-mantener'] }
+
 /** Todo lo que puede hacer un botón en esa consola, por grupos */
 export function destinosDe(sistema: Sistema, c: Contexto): GrupoDestinos[] {
   const funciones: FuncionMando[] = ['menu', ...(SISTEMAS[sistema].sinEstados ? [] : (['guardar', 'cargar'] as const)), 'avance', 'avance-mantener', 'lenta']
+  if (EN_ORDENADOR)
+    // Lo que sabe hacer el emulador con un botón suelto (v0.233.0). Lo demás, con Select
+    return [
+      { titulo: 'Botones de la consola', opciones: botonesConsola(sistema, c).map((b) => [b, nombreEnConsola(sistema, b, c.seis)]) },
+      { titulo: 'De la app', opciones: (FUNCIONES_ALLI[sistema] ?? (['menu'] as const)).map((f) => [`app:${f}`, NOMBRE_FUNCION[f]]) },
+      { titulo: 'Sin uso', opciones: [['nada', 'Nada']] },
+    ]
   if (c.jrpg) funciones.push('correr')
   if (dosPantallas(sistema)) funciones.push('pantalla', 'disposicion')
   if (sistema === 'nds') funciones.push('soplar')

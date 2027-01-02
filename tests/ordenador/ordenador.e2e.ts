@@ -247,6 +247,53 @@ test('el menú encima del juego: cambiar la resolución lo abre otra vez en el m
   }
 })
 
+test('con qué se juega a la Wii: cada juego empieza con el suyo, se cambia desde el menú y el de verdad se empareja (v0.233.0)', async ({ page }) => {
+  const e = await equipo(({ nube, emulacion }) => {
+    poner(join(nube, 'PuchiEmulator', 'PuchiEmulator-partidas-2027-01-01-10.00.00.puchicopia'), copia({ biblioteca: [{ ...ficha(1, 'Prueba de Wii', 'wii', 'Prueba.iso', 4000), serie: 'SMNP01' }] }))
+    const disco = Buffer.alloc(4000)
+    disco.write('SMNP01')
+    Buffer.from([0x5d, 0x1c, 0x9e, 0xa3]).copy(disco, 24)
+    poner(join(emulacion, 'Wii', 'Prueba.iso'), disco)
+    const d = join(emulacion, 'Emuladores', 'Dolphin-x64')
+    poner(join(d, 'portable.txt'), '')
+    copyFileSync(join(bin, 'emulador' + EXE), join(d, 'Dolphin.exe'))
+  })
+  const propia = join(e.d, 'casa', 'AppData', 'Local', 'PuchiSincro')
+  const abierto = () => JSON.parse(readFileSync(join(e.emulacion, 'Emuladores', 'Dolphin-x64', 'abierto.json'), 'utf8')) as { args: string[]; 'WiimoteNew.ini': string }
+  try {
+    await page.goto(e.url)
+    await page.getByRole('button', { name: /Traer mi biblioteca/ }).click()
+    await expect(page.getByTestId('puesta-en-marcha')).toBeVisible({ timeout: 20_000 })
+    await page.goto(e.url)
+    await page.getByRole('button', { name: /^Wii,/ }).first().click()
+    await page.getByRole('button', { name: /^Prueba de Wii/ }).first().click({ delay: 700 })
+    const mando = page.getByTestId('mando-wii')
+    const dice = page.getByTestId('que-hace-wii')
+    await expect(dice).toContainText('«Auto» es el de la Wii cogido de lado')
+    await mando.scrollIntoViewIfNeeded()
+    await page.screenshot({ path: test.info().outputPath('mando-wii.png') })
+    // El de verdad: no lo encuentra, y después sí
+    await mando.getByRole('radio', { name: 'De verdad' }).click()
+    poner(join(propia, 'mandos-wii-prueba.txt'), 'true 0 0')
+    await mando.getByRole('button', { name: /Emparejar/ }).click()
+    await expect(page.getByText(/No se ha encontrado/)).toBeVisible()
+    poner(join(propia, 'mandos-wii-prueba.txt'), 'true 1 1')
+    await mando.getByRole('button', { name: /Emparejar/ }).click()
+    await expect(page.getByText('Mando de la Wii conectado')).toBeVisible()
+    await expect(mando).toContainText('Conectado')
+    await page.screenshot({ path: test.info().outputPath('mando-wii-real.png') })
+    await mando.getByRole('radio', { name: 'Auto' }).click()
+    await page.keyboard.press('Escape')
+    await page.goto(e.url)
+    await page.getByRole('button', { name: /^Wii,/ }).first().click()
+    await page.getByRole('button', { name: /^Prueba de Wii/ }).first().click()
+    await expect(page.getByText(/Jugando en Dolphin/)).toBeVisible({ timeout: 20_000 })
+    await expect.poll(() => abierto()['WiimoteNew.ini']).toContain('Sideways Wiimote = True')
+  } finally {
+    e.cerrar()
+  }
+})
+
 test('la pantalla del mando de la Wii U: con Select y R3 o desde el menú, la palanca la toca (v0.230.0)', async ({ page }) => {
   test.skip(process.platform === 'win32', 'En Windows, el ratón es el de verdad')
   const e = await equipo(({ nube, emulacion }) => {
@@ -587,6 +634,67 @@ test('volver a una partida anterior, cambiar los botones de la Switch y suspende
     await page.screenshot({ path: test.info().outputPath('energia.png') })
     await m.pulsar(MANDO.A)
     await expect.poll(registro).toContain('Energía: suspender')
+  } finally {
+    e.cerrar()
+  }
+})
+
+test('lo que encontró la revisión: pasar por el estado no lo cambia, el nombre y el aviso van con el mando, y todos los juegos juntos (v0.233.0)', async ({ page }) => {
+  const e = await equipo(({ nube, emulacion }) => {
+    poner(
+      join(nube, 'PuchiEmulator', 'PuchiEmulator-partidas-2027-01-01-10.00.00.puchicopia'),
+      copia({
+        biblioteca: [{ ...ficha(1, 'Carrera de prueba', 'gc', 'Carrera.iso', 4000), estado: 'terminado', terminado: 1_700_000_000_000, ultimaVez: Date.now() }, ficha(2, 'Otro de prueba', 'ps2', 'Otro.iso', 4000)],
+        diario: [{ id: id(1), nombre: 'Carrera de prueba', sistema: 'gc', estado: 'terminado', fecha: 1_700_000_000_000, nota: 8.5 }],
+        sesiones: [],
+      }),
+    )
+    poner(join(emulacion, 'GameCube', 'Carrera.iso'), isoGc())
+    conEmulador(emulacion)
+  })
+  try {
+    const m = await mando(page)
+    await page.goto(e.url)
+    await m.pulsar(MANDO.ABAJO)
+    await m.irA(/Traer mi biblioteca/)
+    await m.pulsar(MANDO.A)
+    await cerrarGuia(page, m)
+
+    await m.irA(/Todos los juegos/)
+    await page.screenshot({ path: test.info().outputPath('inicio-todos.png') })
+    await m.pulsar(MANDO.A)
+    await m.irA(/Carrera de prueba/)
+    await m.pulsar(MANDO.X)
+    const hoja = page.getByRole('dialog', { name: 'Carrera de prueba' })
+    await expect(hoja).toBeVisible()
+    await page.waitForTimeout(500)
+    // Con la cruceta por encima de los estados no se quita «Terminado», que borraría la fecha y la nota
+    await m.irA(/^\s*Pendiente/, 90)
+    for (let i = 0; i < 3; i++) await m.pulsar(MANDO.DERECHA)
+    await expect(hoja.getByRole('radio', { name: 'Terminado' })).toBeChecked()
+    await expect(hoja).toContainText('85')
+
+    await m.irA(/Cambiar el nombre/, 90)
+    await m.pulsar(MANDO.A)
+    const nombre = page.getByRole('dialog', { name: 'Cambiar el nombre' })
+    await expect(nombre).toBeVisible()
+    await page.waitForTimeout(400)
+    await page.screenshot({ path: test.info().outputPath('nombre.png') })
+    await m.pulsar(MANDO.B)
+    await expect(nombre).toBeHidden()
+
+    // Un aviso con «Deshacer»: Select lo pulsa, sin tener que llegar a él
+    await m.irA(/Carrera de prueba/)
+    await m.pulsar(MANDO.X)
+    await expect(hoja).toBeVisible()
+    await page.waitForTimeout(500)
+    await m.irA(/Quitar de la biblioteca/, 90)
+    await m.pulsar(MANDO.A)
+    await expect(hoja).toBeHidden()
+    await expect(page.getByText('Deshacer')).toBeVisible()
+    await page.screenshot({ path: test.info().outputPath('aviso.png') })
+    await m.pulsar(MANDO.SELECT)
+    await expect(page.getByRole('button', { name: /^Carrera de prueba/ })).toBeVisible()
   } finally {
     e.cerrar()
   }

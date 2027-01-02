@@ -2,6 +2,7 @@
  * Piezas comunes de la interfaz (guía de usabilidad, apartados 6 y 9): avisos con «Deshacer»,
  * confirmaciones como hoja de acciones y hojas que suben desde abajo y se cierran arrastrando.
  */
+import { usandoMando, useUsoMando } from '../lib/usoMando'
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 import { registrar } from '../lib/registro'
@@ -57,6 +58,7 @@ const GUARDIA_MS = 450
 export function ProveedorInterfaz({ children }: { children: ReactNode }) {
   const [aviso, setAviso] = useState<Aviso | null>(null)
   const [confirmacion, setConfirmacion] = useState<Confirmacion | null>(null)
+  const conMando = useUsoMando().enUso
   const temporizador = useRef(0)
   const conBoton = useRef(false)
   const abiertaDesde = useRef(0)
@@ -65,7 +67,8 @@ export function ProveedorInterfaz({ children }: { children: ReactNode }) {
     clearTimeout(temporizador.current)
     setAviso({ id: Date.now(), texto, accion })
     conBoton.current = !!accion
-    const ms = accion && accion.texto && accion.texto !== 'Deshacer' ? 12000 : 4000
+    // Con el mando se tarda más en llegar
+    const ms = accion && accion.texto && accion.texto !== 'Deshacer' ? 12000 : accion && usandoMando() ? 8000 : 4000
     temporizador.current = window.setTimeout(() => {
       conBoton.current = false
       setAviso(null)
@@ -112,13 +115,15 @@ export function ProveedorInterfaz({ children }: { children: ReactNode }) {
             <span>{aviso.texto}</span>
             {aviso.accion && (
               <button
-                className="shrink-0 font-semibold text-[#0a84ff]"
+                data-accion-aviso=""
+                className="flex shrink-0 items-center gap-2 font-semibold text-[#0a84ff]"
                 onClick={() => {
                   // Antes que su función, que puede poner otro
                   quitarAviso()
                   aviso.accion?.fn()
                 }}
               >
+                {conMando && <span className="rounded-md bg-white/15 px-1.5 py-0.5 texto-12 text-white">Select</span>}
                 {aviso.accion.texto ?? 'Deshacer'}
               </button>
             )}
@@ -306,9 +311,9 @@ export function Interruptor({ activo, alCambiar, etiqueta, desactivado }: { acti
 }
 
 /** Control segmentado al estilo iOS. */
-export function Segmentado<T extends string | number>({ valor, opciones, alCambiar, etiqueta }: { valor: T; opciones: [T, string][]; alCambiar: (v: T) => void; etiqueta: string }) {
+export function Segmentado<T extends string | number>({ valor, opciones, alCambiar, etiqueta, soloA }: { valor: T; opciones: [T, string][]; alCambiar: (v: T) => void; etiqueta: string; /** Con el mando, a los lados solo se marca y la A elige */ soloA?: boolean }) {
   return (
-    <div role="radiogroup" aria-label={etiqueta} className="grid rounded-[9px] bg-zinc-200/80 p-0.5 dark:bg-zinc-800" style={{ gridTemplateColumns: `repeat(${opciones.length}, 1fr)` }}>
+    <div role="radiogroup" aria-label={etiqueta} data-solo-a={soloA ? '' : undefined} className="grid rounded-[9px] bg-zinc-200/80 p-0.5 dark:bg-zinc-800" style={{ gridTemplateColumns: `repeat(${opciones.length}, 1fr)` }}>
       {opciones.map(([v, texto]) => (
         <button
           key={String(v)}

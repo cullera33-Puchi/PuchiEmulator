@@ -5,6 +5,7 @@ package main
 import (
 	"fmt"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 )
@@ -27,6 +28,8 @@ var deChrome = regexp.MustCompile(`(?i)Vendor:\s*([0-9a-f]{4})\s+Product:\s*([0-
 // elegirMando: el que dice la app, que es el último que se ha tocado. Sin él (con el ratón o con el dedo), el que no sea el de la propia
 // máquina si hay uno, porque quien conecta un mando es para jugar con él
 func elegirMando(id string, hay []Mando, xinput int) Mando {
+	// El de la Wii de verdad lo lleva el emulador por su cuenta: aquí no es un mando más
+	hay = slices.DeleteFunc(slices.Clone(hay), func(s Mando) bool { return s.Vid == 0x057e && (s.Pid == 0x0306 || s.Pid == 0x0330) })
 	x := Mando{Indice: max(xinput, 0)}
 	// Ryubing y Eden llevan también los de Xbox por SDL
 	for _, s := range hay {

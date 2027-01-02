@@ -28,15 +28,18 @@ export function TecladoMando() {
       // Solo lo que pulsa el mando: un clic de verdad no abre nada
       if (e.isTrusted || !c.matches?.(CAMPO_TEXTO)) return
       campo.current = c as Campo
-      setTexto((c as Campo).value)
+      setTexto(fecha() ? (c as Campo).value.split('-').reverse().join('/') : (c as Campo).value)
       setMayusculas(!(c as Campo).value)
     }
     document.addEventListener('click', alTocar)
     return () => document.removeEventListener('click', alTocar)
   }, [])
+  const fecha = () => campo.current instanceof HTMLInputElement && campo.current.type === 'date'
   const poner = (t: string) => {
     const c = campo.current
     if (!c?.isConnected) return setTexto(null)
+    // Una fecha a medias no vale: se pone entera al acabar
+    if (fecha()) return setTexto(t)
     const tope = c.maxLength > 0 ? t.slice(0, c.maxLength) : t
     escribir(c, tope)
     setTexto(tope)
@@ -45,13 +48,22 @@ export function TecladoMando() {
     poner((texto ?? '') + (mayusculas ? l.toLocaleUpperCase('es') : l))
     setMayusculas(false)
   }
-  const acabar = () => {
+  const acabar = (listo = false) => {
+    const c = campo.current
     setTexto(null)
-    campo.current?.dispatchEvent(new Event('change', { bubbles: true }))
+    if (!c) return
+    if (fecha()) {
+      const m = /^(\d{1,2})\D(\d{1,2})\D(\d{4})$/.exec((texto ?? '').trim())
+      const t = m ? `${m[3]}-${m[2].padStart(2, '0')}-${m[1].padStart(2, '0')}` : ''
+      if (listo && m && (!(c as HTMLInputElement).max || t <= (c as HTMLInputElement).max)) escribir(c, t)
+    }
+    c.dispatchEvent(new Event('change', { bubbles: true }))
+    // Un buscador no hace nada hasta que se envía
+    if (listo && c.enterKeyHint === 'search') c.form?.requestSubmit()
   }
   const tecla = 'grid h-11 place-items-center rounded-lg bg-white texto-17 dark:bg-zinc-800'
   return (
-    <Hoja abierta={texto !== null} alCerrar={acabar} titulo={campo.current?.getAttribute('aria-label') ?? campo.current?.placeholder ?? 'Escribir'} ancha>
+    <Hoja abierta={texto !== null} alCerrar={() => acabar()} titulo={campo.current?.getAttribute('aria-label') ?? campo.current?.placeholder ?? 'Escribir'} ancha>
       <p className="mb-3 min-h-11 rounded-xl bg-white px-4 py-2.5 texto-17 break-words whitespace-pre-wrap dark:bg-zinc-800" aria-live="polite" data-testid="texto-teclado">
         {texto}
         <span className="text-acento dark:text-acento-oscuro">|</span>
@@ -79,7 +91,7 @@ export function TecladoMando() {
           <button className={`${tecla} disabled:opacity-40`} aria-label="Otra línea" disabled={!(campo.current instanceof HTMLTextAreaElement)} onClick={() => teclear('\n')}>
             <CornerDownLeft size={22} />
           </button>
-          <button className="grid h-11 place-items-center rounded-lg bg-acento text-white dark:bg-acento-oscuro" aria-label="Listo" onClick={acabar}>
+          <button className="grid h-11 place-items-center rounded-lg bg-acento text-white dark:bg-acento-oscuro" aria-label="Listo" onClick={() => acabar(true)}>
             <Check size={22} />
           </button>
         </div>

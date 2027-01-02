@@ -4,6 +4,7 @@
 package main
 
 import (
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -22,12 +23,19 @@ func main() {
 		fmt.Println(version)
 		return
 	}
+	if len(args) > 0 && args[0] == argMandoWii {
+		procesoMandoWii(args[1:])
+		return
+	}
 	enFondo := slices.Contains(args, "fondo")
 	// Desde «Aplicaciones instaladas» de Windows
 	if slices.Contains(args, "quitar") {
-		if otro := servidorEnMarcha(); otro != nil {
-			otro.pedir("cerrar")
+		// El que está abierto acaba lo que tenga a medias: borrarlo en marcha lo dejaría puesto y sin forma de quitarlo
+		p := turno(false)
+		if p == nil {
+			return
 		}
+		p.Close()
 		if err := desinstalarDeWindows(); err != nil {
 			avisoGrave(producto, "No se ha podido quitar: "+err.Error())
 		}
@@ -41,11 +49,13 @@ func main() {
 	// Una versión nueva, recién bajada por la de antes: se instala y sigue la instalada
 	if slices.Contains(args, "actualizar") && !instalado() {
 		err := instalar()
-		if err == nil {
-			err = lanzar(rutaInstalado())
-		}
 		if err != nil {
-			avisoGrave(producto, "No se ha podido actualizar: "+err.Error())
+			// Se sigue con la de antes, que es quien lo dice: aquí solo saldría una ventana de Windows
+			anotar("Sin actualizar: %v", err)
+			escribir(filepath.Join(carpetaPropia(), sinActualizar), []byte(err.Error()))
+		}
+		if e := lanzar(rutaInstalado()); e != nil {
+			avisoGrave(producto, "No se ha podido actualizar: "+errors.Join(err, e).Error())
 		}
 		return
 	}
@@ -67,7 +77,7 @@ func turno(enFondo bool) io.Closer {
 				return nil
 			}
 			// Ya hay uno en marcha: que enseñe su ventana. Uno recién bajado, de otra versión, pide paso para instalarse
-			if (otro.Producto == producto || otro.Producto == "" && laApp == nil) && (instalado() || otro.Version == version) && otro.pedir("ventana") == nil {
+			if !slices.Contains(os.Args[1:], "quitar") && (otro.Producto == producto || otro.Producto == "" && laApp == nil) && (instalado() || otro.Version == version) && otro.pedir("ventana") == nil {
 				return nil
 			}
 			if err := otro.pedir("cerrar"); err != nil && strings.Contains(err.Error(), conJuego) {
@@ -81,6 +91,9 @@ func turno(enFondo bool) io.Closer {
 	avisoGrave(producto, "El programa que ya estaba abierto no termina. Reinicia el ordenador y vuelve a abrirlo.")
 	return nil
 }
+
+// sinActualizar: por qué no se pudo la última vez, para que lo enseñe la app
+const sinActualizar = "sin-actualizar.txt"
 
 func rutaInstalado() string {
 	return filepath.Join(env("LOCALAPPDATA"), "Programs", producto, producto+".exe")

@@ -1,5 +1,25 @@
 # Cambios
 
+## 0.233.0 (02/01/2027)
+
+«¿A qué juego ahora?» rehecho a petición del usuario, papelera de estados, el mando de la Wii de verdad en la ROG Ally y una revisión independiente a fondo, sobre todo del programa del ordenador.
+
+- **«¿A qué juego ahora?»** (petición del usuario: con un rato proponía juegos de rol de 60 horas, y tenía en cuenta los que solo está probando).
+  - Con «Un rato» no sale ningún juego de más de 12 horas, salvo que hoy se pueda terminar, y los más cortos van delante. Con «Una hora», los de más de 30 quedan detrás. «Sin prisa», todos.
+  - Sale de toda la biblioteca: haber abierto un juego para probarlo no lo pone ni delante ni detrás. Solo cuentan como empezados los que están en «Jugando» y los del plan.
+  - Sin mando, solo los que se sabe que van bien con la pantalla o los de consolas que van cómodas. Con mando, los que lo necesitan suben un poco.
+  - Entre los que empatan, cada día salen otros. Cada propuesta dice lo que dura, y la hoja avisa de cuántos juegos no se sabe, porque salen detrás.
+- **Estados borrados hace poco**: borrar un estado, o guardar encima de uno, lo deja siete días en una papelera, de donde se recupera desde las opciones del juego. No pasa de 400 MB y se vacía sola si falta sitio.
+- **Ratos sueltos de un año a otro**: al empezar el año, la app ofrece seguir con los del anterior, sin mezclar las horas.
+- **El mando de la Wii de verdad en la ROG Ally** (Wii y Wii U): se empareja desde la app con el botón rojo y se queda emparejado, también con el Nunchuk. Con un mando normal, cada juego de Wii empieza con lo que mejor le va (Nunchuk, de lado o clásico) y se cambia desde el menú. Las medidas del Bluetooth de Windows se comprueban en GitHub; sin probar con un mando de verdad.
+- **Revisión independiente** (cinco revisiones, unos 60 fallos, corregidos con pruebas). Los que podían costar una partida:
+  - Si se iba la luz mientras se ponía una partida en el emulador, la media partida se tomaba después por una nueva. Ahora se acaba o se devuelve al arrancar.
+  - Con el reloj del ordenador atrasado, una copia podía escribirse encima de otra. Con el adelantado, lo jugado después en el iPhone no se apartaba.
+  - Dos juegos que guardan en el mismo fichero podían pisarse. Ahora van juntos o se pregunta.
+  - Elegir «la del iPhone» no se subía en un juego con muchas partidas pasadas, y se volvía a preguntar cada vez. Una tarjeta vaciada desde el propio juego, también.
+  - Actualizar un emulador borraba lo que hubiera en la carpeta de la versión nueva. Ahora se aparta.
+- **La app del ordenador, con el mando**: pasar por los estados de un juego con la cruceta ya no los cambia (quitaba «Terminado», con su fecha y su nota). Cambiar el nombre va con la app y no con una ventana de Windows. Select pulsa «Deshacer» en los avisos. «Todos los juegos» está en el inicio. Los enlaces se enseñan para abrirlos en el móvil, y no sale nada que pida ratón.
+
 ## 0.232.0 (02/01/2027)
 
 Tercera parte de la noche del 1 al 2 de enero, con el plan que aprobó el usuario («dale a fondo con todos»).

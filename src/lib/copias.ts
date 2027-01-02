@@ -536,6 +536,7 @@ function leerPlan(v: unknown): JuegoPlan[] {
       ...(p.suelto === true ? { suelto: true as const } : {}),
       ...(p.llevaba === 0 || vale(p.llevaba) ? { llevaba: Math.min(p.llevaba, MAXIMO_HORAS) } : {}),
       ...(vale(p.horasFuera) ? { horasFuera: Math.min(p.horasFuera, MAXIMO_HORAS) } : {}),
+      ...(p.hasta === 0 || vale(p.hasta) ? { hasta: Math.min(p.hasta, MAXIMO_HORAS) } : {}),
       ...(vale(p.hecho) ? { hecho: p.hecho } : {}),
       anadido: Number(p.anadido) || 0,
       ...(vale(p.entra) ? { entra: p.entra } : {}),
@@ -938,7 +939,7 @@ async function leerIndice(f: Blob): Promise<{ indice: IndiceCopia; finDatos: num
  * Recupera una copia elegida en Archivos: la binaria (formato 5) de trozo en trozo y la de antes, en
  * JSON, entera.
  */
-export async function importarCopia(f: Blob, alAvanzar?: Avance, conTodo = false, vuelta?: Vuelta, deOtroAparato = false): Promise<Recuperada> {
+export async function importarCopia(f: Blob, alAvanzar?: Avance, conTodo = false, vuelta?: Vuelta, deOtroAparato = false, sinPartidas = false): Promise<Recuperada> {
   const cabeza = texto8(await f.slice(0, MAGIA.length).arrayBuffer())
   if (cabeza !== MAGIA) {
     // La de antes es un JSON: empieza por «{» (quizá con espacios o la marca de UTF-8). Cualquier otra
@@ -958,6 +959,11 @@ export async function importarCopia(f: Blob, alAvanzar?: Avance, conTodo = false
     if (!idValido(e?.id) || !RANURAS.includes(e.ranura) || !trozoValido(e.datos) || (e.captura !== undefined && !trozoValido(e.captura))) throw danada()
   }
   const resto = leerResto(indice)
+  // El ordenador empieza con la biblioteca del iPhone, y las partidas son las de sus emuladores (v0.233.0)
+  if (sinPartidas) {
+    indice.partidas = []
+    indice.estados = []
+  }
   const partidas: Partida[] = []
   for (const p of indice.partidas) {
     partidas.push({ id: p.id, datos: await trozo(p.datos), rtc: p.rtc ? await trozo(p.rtc) : undefined, fecha: Number(p.fecha) || Date.now() })

@@ -449,8 +449,8 @@ export function ratosSueltos({ plan, ano, juegos, fuera, sesiones, ahora }: Pick
     .map((p): RatoSuelto => {
       const [suyo, otro] = [juegos.find((j) => j.id === p.id), fuera.find((j) => j.id === p.id)]
       if (otro) {
-        const total = otro.horas ?? 0
-        return { p: { ...p, nombre: otro.nombre, plataforma: otro.plataforma }, ano: Math.max(0, total - (p.llevaba ?? total - horasDelMes(otro, ahora))), mes: delMes(p, otro, ahora), total }
+        const total = p.hasta ?? otro.horas ?? 0
+        return { p: { ...p, nombre: otro.nombre, plataforma: otro.plataforma }, ano: Math.max(0, total - (p.llevaba ?? total - horasDelMes(otro, ahora))), mes: p.hasta === undefined ? delMes(p, otro, ahora) : 0, total }
       }
       // Uno que era de fuera y ahora está en la app: lo que se jugó fuera desde que se puso también es de este año
       const deFuera = p.horasFuera ?? 0
@@ -464,6 +464,29 @@ export function ratosSueltos({ plan, ano, juegos, fuera, sesiones, ahora }: Pick
       return r
     })
     .sort((a, b) => b.ano - a.ano || enOrden(a.p, b.p))
+}
+
+/**
+ * Los de ratos sueltos del año anterior, para seguir con ellos en este (v0.233.0). Los de allí se quedan, con sus horas: `antes` los
+ * cierra, porque de los de fuera solo se sabe el total y seguirían sumando. Lo jugado en lo que va de mes ya es de este año
+ */
+export function ratosDelAnterior({ plan, ano, juegos, fuera, ahora }: Pick<DatosPlan, 'plan' | 'ano' | 'juegos' | 'fuera' | 'ahora'>): { poner: JuegoPlan[]; antes: JuegoPlan[] } {
+  const r: { poner: JuegoPlan[]; antes: JuegoPlan[] } = { poner: [], antes: [] }
+  // Uno que no ha empezado, no: se llevaría lo que se juegue en lo que queda de este
+  if (ano > new Date(ahora).getFullYear()) return r
+  let orden = siguienteOrden(plan, ano)
+  for (const p of plan.filter((x) => x.suelto && x.ano === ano - 1).sort(enOrden)) {
+    const otro = fuera.find((j) => j.id === p.id)
+    const nueva = plan.find((x) => x.clave === clavePlan(ano, p.id))
+    // Puesto ya a mano en el nuevo: el de antes se cierra igual, o contarían las mismas horas los dos
+    if (nueva && otro && p.hasta === undefined) r.antes.push({ ...p, hasta: nueva.llevaba ?? (otro.horas ?? 0) - horasDelMes(otro, ahora), cambiado: ahora })
+    if (nueva || (!otro && !juegos.some((j) => j.id === p.id))) continue
+    const { hasta: _h, hecho: _f, entra: _e, ...resto } = p
+    const llevaba = otro ? (otro.horas ?? 0) - horasDelMes(otro, ahora) : p.horasFuera
+    r.poner.push({ ...resto, clave: clavePlan(ano, p.id), ano, orden: orden++, ...(llevaba === undefined ? {} : { llevaba }), anadido: ahora, cambiado: ahora })
+    if (otro) r.antes.push({ ...p, hasta: llevaba, cambiado: ahora })
+  }
+  return r
 }
 
 export interface HorasPlataforma {

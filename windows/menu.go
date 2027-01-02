@@ -32,6 +32,10 @@ var delJuego struct {
 	desde string
 	// queriendo: lo ha cerrado el usuario en el menú, y no es que el emulador no arranque
 	queriendo bool
+	// cerrando: ya se le ha pedido. Dos veces, Dolphin lo toma por apagar sin esperar al juego
+	cerrando bool
+	// xinput: el número del mando de Xbox con el que se abrió, o -1
+	xinput int
 }
 
 // Dos a la vez se pisarían el momento
@@ -161,6 +165,8 @@ func seguirJuego() {
 
 // seguirElDeAntes: el que dejó parado este programa si se cayó con el menú abierto, si aún es el mismo
 func seguirElDeAntes() {
+	// Con el menú abierto se había quedado además por encima de todo
+	soltarApp()
 	var p Parado
 	if leerJSON(ficheroParado, &p); p.Pid != 0 && p.Exe != "" && exeDe(p.Pid) == p.Exe {
 		anotar("Un emulador se había quedado parado: sigue")
@@ -186,6 +192,8 @@ func abrirMenu() {
 		return
 	}
 	if _, p := elAbierto(); p != pid {
+		// Se ha cerrado justo ahora: la app no puede quedarse por encima del siguiente
+		soltarApp()
 		return
 	}
 	if sinPausa(e) {
@@ -245,7 +253,15 @@ func estadosRetro(e *Emulador, fin string, hacer func(f string)) {
 // devolverRapidos pone otra vez en su sitio los guardados rápidos apartados. También al abrir, por si se cortó a medias
 func devolverRapidos(e *Emulador) {
 	estadosRetro(e, ".state"+aparte, func(f string) {
-		if err := os.Rename(f, strings.TrimSuffix(f, aparte)); err != nil {
+		suyo := strings.TrimSuffix(f, aparte)
+		if a, err := os.Stat(suyo); err == nil {
+			if b, err := os.Stat(f); err == nil && a.ModTime().After(b.ModTime()) {
+				// Ha guardado otro después, mientras el de antes no se podía devolver: manda el nuevo
+				os.Remove(f)
+				return
+			}
+		}
+		if err := os.Rename(f, suyo); err != nil {
 			anotar("Guardado rápido sin devolver: %v", err)
 		}
 	})
@@ -295,7 +311,8 @@ func (s *servidor) deMenu(que string, q pedido) error {
 	case "cerrar":
 		seguirJuego()
 		delJuego.Lock()
-		delJuego.queriendo = true
+		// También si se iba a abrir otra vez
+		delJuego.queriendo, delJuego.otra = true, nil
 		delJuego.Unlock()
 		go cerrarJuego(pid)
 		return nil
@@ -317,7 +334,7 @@ func (s *servidor) deMenu(que string, q pedido) error {
 		volverAlJuego()
 		mandar(e, t)
 		// Que no crea que ha guardado si no es así
-		if que == "guardar" && e.Clave == "retroarch" && esperarEstado(e, antes, 4*time.Second, ".state") == "" {
+		if que == "guardar" && esperarEstado(e, antes, 6*time.Second, deRapidos[e.Clave]...) == "" {
 			abrirMenu()
 			return errors.New("El emulador no ha guardado. Prueba otra vez.")
 		}
@@ -338,11 +355,16 @@ func (s *servidor) deMenu(que string, q pedido) error {
 		return errors.New("El emulador no ha guardado el momento: nada ha cambiado. Lo nuevo se pondrá la próxima vez que abras el juego.")
 	}
 	delJuego.Lock()
-	delJuego.otra, delJuego.desde = &q, f
+	if !delJuego.queriendo {
+		delJuego.otra, delJuego.desde = &q, f
+	}
 	delJuego.Unlock()
 	cerrarJuego(pid)
 	return nil
 }
+
+// deRapidos: cómo acaban los guardados rápidos de cada uno
+var deRapidos = map[string][]string{"retroarch": {".state"}, "pcsx2": {".p2s"}, "dolphin": {".s01", ".s02", ".s03", ".s04", ".s05", ".s06", ".s07", ".s08"}}
 
 // esperarEstado: el que acaba de escribir el emulador, cuando ya está entero
 func esperarEstado(e *Emulador, desde time.Time, plazo time.Duration, fines ...string) string {
@@ -392,6 +414,13 @@ func argsDesde(e *Emulador, f string) []string {
 
 // cerrarJuego lo pide por las buenas, que es cuando el emulador acaba de escribir la partida, y solo si no hace caso lo corta
 func cerrarJuego(pid int) {
+	delJuego.Lock()
+	ya, e := delJuego.cerrando, delJuego.e
+	delJuego.cerrando = true
+	delJuego.Unlock()
+	if ya {
+		return
+	}
 	pedido := pedirCierre(pid)
 	// RetroArch escribe la partida al cerrarse: se le da tiempo de sobra
 	for i := 0; i < 300; i++ {
@@ -402,6 +431,10 @@ func cerrarJuego(pid int) {
 		if !pedido && i%5 == 4 {
 			// No había ventana a la que pedírselo. Una vez pedido, no se repite: Dolphin lo tomaría por cerrar sin guardar
 			pedido = pedirCierre(pid)
+		}
+		if i == 250 && e != nil && e.Clave == "dolphin" {
+			// El juego no ha hecho caso en 25 segundos: esta vez sí, que apague. Es más limpio que cortarlo
+			pedirCierre(pid)
 		}
 	}
 	if p, err := os.FindProcess(pid); err == nil {
