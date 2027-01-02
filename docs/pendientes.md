@@ -4,7 +4,6 @@ Lista viva, pedida el 31/12/2026. Lo que se confirma se quita de aquí y queda e
 
 ## Por decir
 
-- «¿A qué juego ahora?», rehecho el 2/1 (v0.233.0): si con «Un rato» ya salen juegos que apetecen. Necesita la duración de cada juego.
 - Las notas al volver a un juego olvidado (dos semanas), las listas y el resumen como imagen (v0.229.0): si sirven y qué cambiaría.
 - Capturas en la ficha de los juegos (v0.214.0): cuántas faltan tras buscarlas todas en Ajustes, Carátulas, y si aparecen las carátulas que faltaban.
 - Juegos de la app apuntados fuera (v0.207.0): si era lo que pedía.

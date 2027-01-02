@@ -1,5 +1,11 @@
 # Cambios
 
+## 0.236.0 (02/01/2027)
+
+- **«¿A qué juego ahora?»: tocar la carátula abre la ficha del juego.** Pedido por el usuario. Es la misma ficha de la biblioteca y del inicio (capturas, notas, horas, estados, favorito, plan y listas), encima de la propuesta: al cerrarla se vuelve a ella con el mismo juego a la vista, y lo que se cambie en la ficha ya cuenta en lo que se propone. En la propuesta grande se abre tocando en cualquier parte de ella; en las de debajo, en su carátula, y el resto de la fila sigue abriendo el juego. Si se abre el juego desde la ficha, se cierran las dos.
+- **Con el mando**: subiendo desde «Jugar» se llega a la propuesta, y X o Y abren la ficha de lo marcado. La barra de ayuda lo dice, también en la ROG Ally.
+- **Pruebas**: en el navegador, abrir y cerrar la ficha desde las dos clases de propuesta, un favorito puesto y quitado desde ella, y el camino entero con el mando.
+
 ## 0.235.0 (02/01/2027)
 
 - **PlayStation 2, GameCube y Nintendo 3DS sin el tirón de los guardados.** Cada cinco minutos de juego, la app guarda sola el punto donde se está. En los registros del iPhone, en PlayStation 2 el juego se paraba entonces unos 200 ms (`huecoMax`). Ahora solo se para para copiar el momento y se comprime a ratos de 3 ms entre fotogramas (`EstadoARatos`), como ya hacía el guardado rápido de PlayStation 2 desde la v0.165.0. En GameCube y 3DS, también el guardado rápido. Y cargar un estado ya no espera, en PlayStation 2 y 3DS, a comprimir la copia de «Deshacer».

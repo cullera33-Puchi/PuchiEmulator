@@ -1,6 +1,6 @@
-/** «¿A qué juego ahora?» (v0.229.0): una propuesta grande con sus porqués, «Otro» y dos más debajo. Las cuentas, en `queJuego.ts` */
+/** «¿A qué juego ahora?» (v0.229.0): una propuesta grande con sus porqués, «Otro» y dos más debajo. Tocar una carátula abre su ficha (v0.236.0). Las cuentas, en `queJuego.ts` */
 import { Play, Shuffle } from 'lucide-react'
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useState, type MouseEvent } from 'react'
 import { altavoz } from '../emulador/audio'
 import { leerAjustes } from '../lib/ajustes'
 import { hayEstado, listarCritica, listarDiario, listarFuera, listarJuegos, listarPlan, listarSesiones, type DatosCritica, type Juego } from '../lib/almacen'
@@ -38,22 +38,36 @@ async function leerDatos(): Promise<Datos> {
   return { juegos, sesiones, critica, caratulas, ahora, sueltos: ratosSueltos(delAno), plan: lista.some((p) => p.ano === ano) ? planificar({ ...delAno, ritmo: ritmoValido(leerAjustes().ritmoPlan), diario, critica }) : undefined }
 }
 
-export function HojaQueJuego({ abierta, alCerrar, alJugar }: { abierta: boolean; alCerrar: () => void; alJugar: (juego: Juego, reanudar: boolean) => void }) {
+interface Props {
+  abierta: boolean
+  /** Los de la biblioteca: si cambian con la hoja abierta (desde la ficha de uno), se vuelve a proponer */
+  juegos: Juego[] | null
+  alCerrar: () => void
+  alJugar: (juego: Juego, reanudar: boolean) => void
+  alVerFicha: (juego: Juego) => void
+}
+
+export function HojaQueJuego({ abierta, juegos, alCerrar, alJugar, alVerFicha }: Props) {
   const [datos, setDatos] = useState<Datos | null>(null)
   const [rato, setRato] = useState<Rato>('medio')
   const [mando, setMando] = useState(EN_ORDENADOR)
-  const [va, setVa] = useState(0)
+  // El que se ve, por su identificador: al volver de la ficha sigue siendo el mismo aunque cambie el orden
+  const [visto, setVisto] = useState('')
+  useEffect(() => {
+    if (!abierta) return
+    setVisto('')
+    if (!EN_ORDENADOR) setMando(!!mandoConectado())
+  }, [abierta])
   useEffect(() => {
     if (!abierta) return
     let vivo = true
-    setVa(0)
-    if (!EN_ORDENADOR) setMando(!!mandoConectado())
     void leerDatos().then((d) => vivo && setDatos(d), (e: Error) => registrar('error', 'Sin propuestas de juego', e.message))
     return () => {
       vivo = false
     }
-  }, [abierta])
+  }, [abierta, juegos])
   const lista = useMemo(() => (datos ? proponer({ ...datos, rato, mando }) : []), [datos, rato, mando])
+  const va = Math.max(0, lista.findIndex((p) => p.juego.id === visto))
   // Al acabar la lista se vuelve a empezar
   const de = (n: number): Propuesta | undefined => (n < Math.min(3, lista.length) ? lista[(va + n) % lista.length] : undefined)
   const uno = de(0)
@@ -76,13 +90,18 @@ export function HojaQueJuego({ abierta, alCerrar, alJugar }: { abierta: boolean;
       <NubeJuego juego={j} />
     </span>
   )
+  // Con X o Y del mando, también desde «Jugar» y «Otro» (y desde las filas, por su carátula)
+  const conX = (j: Juego) => (e: MouseEvent) => {
+    e.preventDefault()
+    alVerFicha(j)
+  }
   return (
     <Hoja abierta={abierta} alCerrar={alCerrar} titulo="¿A qué juego ahora?">
       {/* Con los datos ya leídos: si no, el mando marcaba lo primero que había y no «Jugar» */}
       {datos && (
       <div data-testid="que-juego">
         <div className="space-y-2">
-          <Segmentado etiqueta="Cuánto tiempo tienes" valor={rato} opciones={RATOS} alCambiar={(r) => (setRato(r), setVa(0))} />
+          <Segmentado etiqueta="Cuánto tiempo tienes" valor={rato} opciones={RATOS} alCambiar={(r) => (setRato(r), setVisto(''))} />
           {!EN_ORDENADOR && (
             <Segmentado
               etiqueta="Con qué juegas"
@@ -91,30 +110,33 @@ export function HojaQueJuego({ abierta, alCerrar, alJugar }: { abierta: boolean;
                 ['no', 'Sin mando'],
                 ['si', 'Con mando'],
               ]}
-              alCambiar={(v) => (setMando(v === 'si'), setVa(0))}
+              alCambiar={(v) => (setMando(v === 'si'), setVisto(''))}
             />
           )}
         </div>
         {!uno && <p className="mt-8 mb-4 text-center texto-15 text-zinc-500">{datos.juegos.length ? 'Ningún juego encaja. Prueba con otra cosa.' : 'Añade juegos y te propongo uno.'}</p>}
         {uno && (
           <>
-            <div className="mt-4 flex gap-4" data-testid="propuesta">
+            {/* Entera, y no solo la carátula: así el mando llega a ella subiendo desde «Jugar» (v0.236.0) */}
+            <button className="mt-4 flex w-full items-start gap-4 rounded-2xl text-left active:opacity-60" data-testid="propuesta" data-ayuda="Ver la ficha" onClick={() => alVerFicha(uno.juego)}>
               {imagen(uno.juego, 'size-32 rounded-2xl')}
-              <div className="min-w-0 flex-1">
-                <p className="line-clamp-3 texto-20 leading-tight font-bold">{uno.juego.nombre}</p>
-                <p className="mt-1 texto-13 text-zinc-500">{[SISTEMAS[uno.juego.sistema].nombre, dura(uno.juego), tiempo(uno.juego) >= 60_000 ? `${duracion(tiempo(uno.juego))} jugado` : ''].filter(Boolean).join(', ')}</p>
-                <ul className="mt-2 list-none space-y-0.5 texto-15">
+              <span className="min-w-0 flex-1">
+                <span className="line-clamp-3 texto-20 leading-tight font-bold">{uno.juego.nombre}</span>
+                <span className="mt-1 block texto-13 text-zinc-500">{[SISTEMAS[uno.juego.sistema].nombre, dura(uno.juego), tiempo(uno.juego) >= 60_000 ? `${duracion(tiempo(uno.juego))} jugado` : ''].filter(Boolean).join(', ')}</span>
+                <span className="mt-2 block space-y-0.5 texto-15">
                   {uno.razones.map((r) => (
-                    <li key={r}>{r}</li>
+                    <span key={r} className="block">
+                      {r}
+                    </span>
                   ))}
-                </ul>
-              </div>
-            </div>
-            <div className="mt-4 grid grid-cols-2 gap-2">
-              <button className="flex h-12 items-center justify-center gap-2 rounded-xl bg-zinc-200 texto-17 font-semibold disabled:opacity-40 dark:bg-zinc-800" disabled={lista.length < 2} onClick={() => setVa((va + 1) % lista.length)}>
+                </span>
+              </span>
+            </button>
+            <div className="mt-4 grid grid-cols-2 gap-2" onContextMenu={conX(uno.juego)}>
+              <button className="flex h-12 items-center justify-center gap-2 rounded-xl bg-zinc-200 texto-17 font-semibold disabled:opacity-40 dark:bg-zinc-800" disabled={lista.length < 2} data-con-opciones="Ficha" onClick={() => setVisto(lista[(va + 1) % lista.length].juego.id)}>
                 <Shuffle size={19} /> Otro
               </button>
-              <button className="boton-lleno" data-foco-inicial onClick={() => jugar(uno.juego)}>
+              <button className="boton-lleno" data-foco-inicial data-con-opciones="Ficha" onClick={() => jugar(uno.juego)}>
                 <Play size={19} fill="currentColor" /> Jugar
               </button>
             </div>
@@ -127,21 +149,25 @@ export function HojaQueJuego({ abierta, alCerrar, alJugar }: { abierta: boolean;
                       p && (
                         <div key={p.juego.id}>
                           {i > 0 && <div className="separador" />}
-                          <button className="fila gap-3 py-2" data-ayuda="Jugar" onClick={() => jugar(p.juego)}>
-                            {imagen(p.juego, 'size-11 rounded-lg')}
-                            <span className="min-w-0 flex-1">
-                              <span className="block truncate">{p.juego.nombre}</span>
-                              <span className="block truncate texto-13 text-zinc-500">{[p.razones[0], p.razones[0].includes(' h') ? '' : dura(p.juego)].filter(Boolean).join(', ')}</span>
-                            </span>
-                            <Play size={18} className="shrink-0 text-acento dark:text-acento-oscuro" fill="currentColor" />
-                          </button>
+                          <div className="flex items-center">
+                            <button className="shrink-0 py-2 pl-4 active:opacity-60" data-opciones aria-label={`Ficha de ${p.juego.nombre}`} onClick={() => alVerFicha(p.juego)}>
+                              {imagen(p.juego, 'size-11 rounded-lg')}
+                            </button>
+                            <button className="fila min-w-0 flex-1 gap-3 py-2 pl-3" data-ayuda="Jugar" data-con-opciones="Ficha" onClick={() => jugar(p.juego)}>
+                              <span className="min-w-0 flex-1">
+                                <span className="block truncate">{p.juego.nombre}</span>
+                                <span className="block truncate texto-13 text-zinc-500">{[p.razones[0], p.razones[0].includes(' h') ? '' : dura(p.juego)].filter(Boolean).join(', ')}</span>
+                              </span>
+                              <Play size={18} className="shrink-0 text-acento dark:text-acento-oscuro" fill="currentColor" />
+                            </button>
+                          </div>
                         </div>
                       ),
                   )}
                 </div>
               </>
             )}
-            <p className="pie-grupo">Sale de toda tu biblioteca: lo que tienes en «Jugando», tu plan, tus ratos sueltos, lo que dura cada juego y su nota. Haberlo probado no cuenta.</p>
+            <p className="pie-grupo">Toca una carátula para ver su ficha. Las propuestas salen de toda tu biblioteca: lo que tienes en «Jugando», tu plan, tus ratos sueltos, lo que dura cada juego y su nota. Haberlo probado no cuenta.</p>
           </>
         )}
         {sinHoras > 0 && (

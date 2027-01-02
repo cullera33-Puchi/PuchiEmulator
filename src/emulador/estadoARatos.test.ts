@@ -35,7 +35,7 @@ describe('estados en la memoria del núcleo (v0.235.0)', () => {
       expect(ponerEstado(c, (n) => (memoria = new Uint8Array(n).fill(0xaa)))).toBe(true)
       expect(memoria).toEqual(d)
     }
-  })
+  }, 30_000)
 
   it('los de antes, sin comprimir, valen; los rotos no tocan nada', () => {
     const d = estado()

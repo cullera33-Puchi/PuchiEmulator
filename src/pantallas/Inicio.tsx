@@ -174,7 +174,14 @@ export function Inicio({ activa = true, alEstadisticas, alAbrirConsola, alAbrirT
   useJuegosCambiados(recargar)
   useFavoritoConMando(pantalla, recargar)
   // Mantener pulsada una carátula (v0.86.0): las mismas opciones que en la biblioteca
-  const opcionesJuego = useOpcionesJuego({ alJugar, alCambiar: recargar })
+  const opcionesJuego = useOpcionesJuego({
+    alJugar: (...que) => {
+      // Desde la ficha de una propuesta (v0.236.0), la hoja de debajo se cierra también
+      setProponiendo(false)
+      alJugar(...que)
+    },
+    alCambiar: recargar,
+  })
 
   const tiempoDe = (id: string) => sesiones.filter((x) => x.juegoId === id).reduce((a, x) => a + x.ms, 0)
 
@@ -517,7 +524,7 @@ export function Inicio({ activa = true, alEstadisticas, alAbrirConsola, alAbrirT
         </>
       )}
 
-      <HojaQueJuego abierta={proponiendo} alCerrar={() => setProponiendo(false)} alJugar={alJugar} />
+      <HojaQueJuego abierta={proponiendo} juegos={juegos} alCerrar={() => setProponiendo(false)} alJugar={alJugar} alVerFicha={(j) => void opcionesJuego.abrir(j)} />
       {opcionesJuego.elementos}
       <Hoja abierta={!!opciones} alCerrar={() => setOpciones(null)} titulo={opciones ? CONSOLAS_APP[opciones].nombre : undefined}>
         {opciones && (

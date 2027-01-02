@@ -1,5 +1,14 @@
 [
   {
+    "version": "0.236.0",
+    "fecha": "02/01/2027",
+    "cambios": [
+      "«¿A qué juego ahora?»: toca la carátula de un juego propuesto y se abre su ficha, con sus capturas, notas y horas.",
+      "Al cerrar la ficha vuelves a la misma propuesta, con lo que hayas cambiado ya en cuenta.",
+      "Con el mando, X o Y abren la ficha del juego marcado."
+    ]
+  },
+  {
     "version": "0.235.0",
     "fecha": "02/01/2027",
     "cambios": [

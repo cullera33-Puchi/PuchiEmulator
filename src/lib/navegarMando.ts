@@ -83,6 +83,8 @@ function ayudaDeHoja(capa: HTMLElement, foco: HTMLElement | null): Ayuda[] {
   return [
     ...(lados ? [{ boton: 'cruceta', texto: 'Cambiar' } as const] : []),
     ...(foco instanceof HTMLSelectElement ? [] : [{ boton: 'aceptar', texto: foco?.dataset.ayuda ?? 'Elegir' } as const]),
+    // En una hoja, lo que hacen X e Y con lo marcado, si lo dice (v0.236.0)
+    ...(foco?.dataset.conOpciones ? [{ boton: 'opciones', texto: foco.dataset.conOpciones } as const] : []),
     { boton: 'volver', texto: capa.matches('[role="alertdialog"]') ? 'Cancelar' : 'Cerrar' },
   ]
 }
