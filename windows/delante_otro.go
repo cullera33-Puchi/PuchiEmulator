@@ -44,9 +44,15 @@ func estaDelante(int) bool { return true }
 func soltarRaton()         {}
 func cambiarPantallaCemu() { anotarPrueba("pantalla del mando") }
 
-func traerApp(bool) bool  { return true }
-func soltarApp()          {}
-func traerDelante(int)    {}
-func congelar(int, bool)  {}
-func pedirCierre(pid int) { syscall.Kill(pid, syscall.SIGTERM) }
-func hayVentana(int) bool { return true }
+func traerApp(bool) bool { return true }
+func soltarApp()         {}
+func traerDelante(int)   {}
+func congelar(pid int, si bool) {
+	anotarPrueba(fmt.Sprintf("parado %v", si))
+}
+func exeDe(pid int) string {
+	r, _ := os.Readlink(fmt.Sprintf("/proc/%d/exe", pid))
+	return r
+}
+func pedirCierre(pid int) bool { return syscall.Kill(pid, syscall.SIGTERM) == nil }
+func hayVentana(int) bool      { return true }

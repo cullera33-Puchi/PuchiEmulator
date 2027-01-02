@@ -105,6 +105,8 @@ func servir(conVentana bool) error {
 		return err
 	}
 	defer s.quitarFicha()
+	// Al quitar o cambiar el programa con el menú abierto, el juego sigue
+	defer seguirJuego()
 	h := &http.Server{Handler: s, ReadHeaderTimeout: 10 * time.Second}
 	go h.Serve(l)
 	anotar("En marcha, versión %s", version)
@@ -117,6 +119,7 @@ func servir(conVentana bool) error {
 		os.Remove(rutaInstalado() + ".viejo")
 		os.Remove(filepath.Join(carpetaPropia(), producto+"-nuevo.exe"))
 	}
+	seguirElDeAntes()
 	// Si el ordenador se apagó con un juego abierto, sus ajustes de siempre. Con el emulador abierto, no: los escribe él al cerrarse
 	if procesos, err := listaProcesos(); err == nil && !slices.ContainsFunc(definiciones, func(d definicion) bool {
 		return slices.ContainsFunc(d.exes, func(x string) bool { return procesos[x] })

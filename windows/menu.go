@@ -64,8 +64,12 @@ func vigilarMenu(acaba <-chan struct{}, suyos []int) {
 			if m := marcha(); m != nil && !m.Menu {
 				abrirMenu()
 			} else if m != nil {
-				// Puesto ya, pero con otra cosa delante
-				traerApp(true)
+				// Puesto ya, pero con otra cosa delante, o con la ventana de la app cerrada
+				enfoque.Lock()
+				if m := marcha(); m != nil && m.Menu {
+					ponerApp()
+				}
+				enfoque.Unlock()
 			}
 		}
 		antes = ya
@@ -87,7 +91,11 @@ func asomar(pid int, acaba <-chan struct{}) {
 		}
 		if hayVentana(pid) {
 			if visto++; visto == 1 || visto == 6 || visto == 12 {
-				traerDelante(pid)
+				enfoque.Lock()
+				if m := marcha(); m != nil && !m.Menu {
+					traerDelante(pid)
+				}
+				enfoque.Unlock()
 			}
 		}
 	}
@@ -95,6 +103,71 @@ func asomar(pid int, acaba <-chan struct{}) {
 
 // abrirApp abre la ventana de la app; la pone el servidor
 var abrirApp func()
+
+// enfoque: quien cambia de ventana, de uno en uno. El juego que se asoma al abrirse y el menú se quitarían el sitio
+var enfoque sync.Mutex
+
+// ponerApp delante. Si se ha cerrado su ventana, se abre otra vez
+func ponerApp() bool {
+	if traerApp(true) {
+		return true
+	}
+	if abrirApp != nil {
+		abrirApp()
+	}
+	for range 40 {
+		time.Sleep(250 * time.Millisecond)
+		if traerApp(true) {
+			return true
+		}
+	}
+	return false
+}
+
+// Parado: el emulador parado del todo mientras está el menú. También en el disco: si este programa se cayera, nadie lo pondría en marcha
+type Parado struct {
+	Pid int
+	Exe string
+}
+
+var parado struct {
+	sync.Mutex
+	p Parado
+}
+
+const ficheroParado = "parado.json"
+
+// dormirJuego una sola vez: Windows cuenta las veces que se para, y habría que soltarlo otras tantas
+func dormirJuego(pid int) {
+	parado.Lock()
+	defer parado.Unlock()
+	if parado.p.Pid == pid {
+		return
+	}
+	parado.p = Parado{pid, exeDe(pid)}
+	guardarJSON(ficheroParado, parado.p)
+	congelar(pid, true)
+}
+
+func seguirJuego() {
+	parado.Lock()
+	defer parado.Unlock()
+	if parado.p.Pid != 0 {
+		congelar(parado.p.Pid, false)
+		parado.p = Parado{}
+	}
+	os.Remove(filepath.Join(carpetaPropia(), ficheroParado))
+}
+
+// seguirElDeAntes: el que dejó parado este programa si se cayó con el menú abierto, si aún es el mismo
+func seguirElDeAntes() {
+	var p Parado
+	if leerJSON(ficheroParado, &p); p.Pid != 0 && p.Exe != "" && exeDe(p.Pid) == p.Exe {
+		anotar("Un emulador se había quedado parado: sigue")
+		congelar(p.Pid, false)
+	}
+	os.Remove(filepath.Join(carpetaPropia(), ficheroParado))
+}
 
 func abrirMenu() {
 	e, pid := elAbierto()
@@ -104,28 +177,20 @@ func abrirMenu() {
 	cambiar(func(m *Marcha) { m.Menu = true })
 	// Antes de que la app esté delante, o lo recibiría ella
 	soltarRaton()
-	if !traerApp(true) {
-		// Se ha cerrado la ventana de la app: se abre otra vez. Sin ella no se para el juego, que se quedaría parado y sin menú
-		if abrirApp != nil {
-			abrirApp()
-		}
-		esta := false
-		for i := 0; i < 40 && !esta; i++ {
-			time.Sleep(250 * time.Millisecond)
-			esta = traerApp(true)
-		}
-		if !esta {
-			cambiar(func(m *Marcha) { m.Menu = false })
-			traerDelante(pid)
-			return
-		}
+	enfoque.Lock()
+	defer enfoque.Unlock()
+	if !ponerApp() {
+		// Sin ella no se para el juego, que se quedaría parado y sin menú
+		cambiar(func(m *Marcha) { m.Menu = false })
+		traerDelante(pid)
+		return
 	}
 	if _, p := elAbierto(); p != pid {
 		return
 	}
 	if sinPausa(e) {
 		// Los que no se paran solos
-		congelar(pid, true)
+		dormirJuego(pid)
 	}
 }
 
@@ -135,11 +200,15 @@ func volverAlJuego() {
 	for i := 0; i < 50 && botonesDelMando() != 0; i++ {
 		time.Sleep(20 * time.Millisecond)
 	}
+	enfoque.Lock()
+	defer enfoque.Unlock()
 	if e != nil {
-		if sinPausa(e) {
-			congelar(pid, false)
-		}
+		seguirJuego()
 		soltarApp()
+		// Recién puesto en marcha puede tardar en tener otra vez su ventana
+		for i := 0; i < 20 && !hayVentana(pid); i++ {
+			time.Sleep(100 * time.Millisecond)
+		}
 		traerDelante(pid)
 	}
 	cambiar(func(m *Marcha) { m.Menu = false })
@@ -224,9 +293,7 @@ func (s *servidor) deMenu(que string, q pedido) error {
 		abrirMenu()
 		return nil
 	case "cerrar":
-		if sinPausa(e) {
-			congelar(pid, false)
-		}
+		seguirJuego()
 		delJuego.Lock()
 		delJuego.queriendo = true
 		delJuego.Unlock()
@@ -325,13 +392,17 @@ func argsDesde(e *Emulador, f string) []string {
 
 // cerrarJuego lo pide por las buenas, que es cuando el emulador acaba de escribir la partida, y solo si no hace caso lo corta
 func cerrarJuego(pid int) {
-	pedirCierre(pid)
+	pedido := pedirCierre(pid)
 	// RetroArch escribe la partida al cerrarse: se le da tiempo de sobra
 	for i := 0; i < 300; i++ {
 		if _, p := elAbierto(); p != pid {
 			return
 		}
 		time.Sleep(100 * time.Millisecond)
+		if !pedido && i%5 == 4 {
+			// No había ventana a la que pedírselo. Una vez pedido, no se repite: Dolphin lo tomaría por cerrar sin guardar
+			pedido = pedirCierre(pid)
+		}
 	}
 	if p, err := os.FindProcess(pid); err == nil {
 		anotar("El emulador no se cerraba: cortado")

@@ -196,4 +196,27 @@ func congelar(pid int, si bool) {
 	dNt.NewProc(f).Call(uintptr(h))
 }
 
-func pedirCierre(pid int) { dUser.NewProc("PostMessageW").Call(ventanaDe(pid), 0x10, 0, 0) }
+// pedirCierre: o no tiene ventana ahora mismo
+func pedirCierre(pid int) bool {
+	h := ventanaDe(pid)
+	if h == 0 {
+		return false
+	}
+	r, _, _ := dUser.NewProc("PostMessageW").Call(h, 0x10, 0, 0)
+	return r != 0
+}
+
+// exeDe: el programa de un proceso, o nada si ya no está
+func exeDe(pid int) string {
+	h, err := windows.OpenProcess(windows.PROCESS_QUERY_LIMITED_INFORMATION, false, uint32(pid))
+	if err != nil {
+		return ""
+	}
+	defer windows.CloseHandle(h)
+	b := make([]uint16, 1024)
+	n := uint32(len(b))
+	if windows.QueryFullProcessImageName(h, 0, &b[0], &n) != nil {
+		return ""
+	}
+	return windows.UTF16ToString(b[:n])
+}

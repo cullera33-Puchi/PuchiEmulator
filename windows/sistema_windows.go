@@ -6,6 +6,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"syscall"
 	"unsafe"
@@ -291,6 +292,8 @@ func enGrande() bool {
 	if t := leerConfig().Tamano; t != "" {
 		return t == "grande"
 	}
+	runtime.LockOSThread()
+	defer runtime.UnlockOSThread()
 	u, g := windows.NewLazySystemDLL("user32.dll"), windows.NewLazySystemDLL("gdi32.dll")
 	dc, _, _ := u.NewProc("GetDC").Call(0)
 	if dc == 0 {
@@ -305,13 +308,36 @@ func enGrande() bool {
 // ponerEnergia suspende, apaga o reinicia
 func ponerEnergia(que string) error {
 	if que == "suspender" {
-		return oculto("rundll32.exe", "powrprof.dll,SetSuspendState", "0,0,0").Start()
+		// Vuelve al despertar
+		go dormir()
+		return nil
 	}
 	return oculto("shutdown.exe", map[string]string{"apagar": "/s", "reiniciar": "/r"}[que], "/t", "0").Start()
 }
 
+// dormir: suspender y no hibernar. Con rundll32 los números no llegan y Windows hiberna. Las consolas como la Ally no tienen la
+// suspensión de siempre, sino la de los móviles, y a esa se entra apagando la pantalla
+func dormir() {
+	var t windows.Token
+	if windows.OpenProcessToken(windows.CurrentProcess(), windows.TOKEN_ADJUST_PRIVILEGES|windows.TOKEN_QUERY, &t) == nil {
+		p := windows.Tokenprivileges{PrivilegeCount: 1}
+		p.Privileges[0].Attributes = windows.SE_PRIVILEGE_ENABLED
+		if windows.LookupPrivilegeValue(nil, windows.StringToUTF16Ptr("SeShutdownPrivilege"), &p.Privileges[0].Luid) == nil {
+			windows.AdjustTokenPrivileges(t, false, &p, 0, nil, nil)
+		}
+		t.Close()
+	}
+	if r, _, err := windows.NewLazySystemDLL("powrprof.dll").NewProc("SetSuspendState").Call(0, 0, 0); r&0xff == 0 {
+		anotar("Suspender, apagando la pantalla (%v)", err)
+		const todas, orden, pantalla, apagada = 0xFFFF, 0x112, 0xF170, 2
+		windows.NewLazySystemDLL("user32.dll").NewProc("PostMessageW").Call(todas, orden, pantalla, apagada)
+	}
+}
+
 // altoPantalla: los puntos de verdad de la pantalla principal, sin el tamaño de texto de Windows. 0 si no se sabe
 func altoPantalla() int {
+	runtime.LockOSThread()
+	defer runtime.UnlockOSThread()
 	u, g := windows.NewLazySystemDLL("user32.dll"), windows.NewLazySystemDLL("gdi32.dll")
 	dc, _, _ := u.NewProc("GetDC").Call(0)
 	if dc == 0 {

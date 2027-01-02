@@ -227,7 +227,14 @@ func mandosSdl() []Mando {
 		anotar("SDL no contesta")
 		return nil
 	}
-	return <-r
+	select {
+	case m := <-r:
+		return m
+	case <-time.After(5 * time.Second):
+		// Un mando a medio desconectar: el juego se abre igual
+		anotar("SDL no dice qué mandos hay")
+		return nil
+	}
 }
 
 func botonesSdl() uint32 {

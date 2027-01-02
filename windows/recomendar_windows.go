@@ -1,6 +1,7 @@
 package main
 
 import (
+	"runtime"
 	"strings"
 	"time"
 	"unsafe"
@@ -17,6 +18,9 @@ var (
 
 func situacion() Situacion {
 	s := Situacion{Bateria: -1, Enchufada: true}
+	// Lo que da GetDC lo tiene que devolver el mismo hilo
+	runtime.LockOSThread()
+	defer runtime.UnlockOSThread()
 	if dc, _, _ := dUser.NewProc("GetDC").Call(0); dc != 0 {
 		de := func(n uintptr) int { r, _, _ := dGdi.NewProc("GetDeviceCaps").Call(dc, n); return int(int32(r)) }
 		// VERTSIZE, en milímetros; DESKTOPVERTRES, y VREFRESH

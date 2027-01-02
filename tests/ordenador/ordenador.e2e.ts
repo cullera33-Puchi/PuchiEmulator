@@ -273,6 +273,8 @@ test('la pantalla del mando de la Wii U: con Select y R3 o desde el menú, la pa
     await expect(page.getByText(/Jugando en Cemu/)).toBeVisible({ timeout: 20_000 })
     // La orden de cerrar de Cemu era la misma que la del menú
     expect(readFileSync(join(e.emulacion, 'Emuladores', 'Cemu', 'portable', 'settings.xml'), 'utf8')).toContain('<ExitApplication>0 -1<')
+    // «Jugando» sale justo antes de arrancar el emulador, y lo que ya estaba pulsado al abrirse no cuenta
+    await aMano(0, '0 0', 500)
     await aMano(256 + 2048)
     await aMano(0)
     await aMano(0, '0.8 0', 400)
